@@ -1,6 +1,6 @@
 # Creating presets for Claudio Symphony
 
-A preset is a **room** — a self-contained tonal world that responds to Claude Code hook events with a coherent set of sounds. Forty ship in the box (meadow, cathedral, rainfall, koto, and 36 more — `claudio preset list`). This doc walks you through making your own in code; for the no-code path, hit **✚ Build a preset** in `claudio web`.
+A preset is a **room** — a self-contained tonal world that responds to coding-agent lifecycle events with a coherent set of sounds. Forty ship in the box (meadow, cathedral, rainfall, koto, and 36 more — `claudio preset list`). This doc walks you through making your own in code; for the no-code path, hit **✚ Build a preset** in `claudio web`.
 
 The bar to clear is not novelty but **cohesion**: every voice in a preset should belong to the same room. A bright kalimba next to a dusty granular pad is fine; a buzzy FM bell next to a warm piano is not.
 
@@ -43,7 +43,7 @@ Full schema, with every field documented. Required fields are bold.
   "drone": null,
 
   // Optional default gains. Users can override via `claudio volume <0..1>`.
-  // Defaults: 0.5 / 0.45. Bryan's runtime tunings tend to sit at 0.55 / 0.0.
+  // Defaults: 0.5 / 0.45. Current runtime tunings tend to sit at 0.55 / 0.0.
   "master_gain": 0.55,
   "drone_gain": 0.0,
 
@@ -113,7 +113,7 @@ Pick voice names that describe **what they sound like**, not what fires them. `p
 
 ### Event mapping
 
-Every Claude Code hook event can map to a voice (or `null` for silence). The router resolves in this order: `events.<event>.by_tool.<tool>` → `events.<event>.on_failure` (PostToolUse only) → `events.<event>.default`. Omit any field to fall through.
+Every supported agent event can map to a voice (or `null` for silence). The router resolves in this order: `events.<event>.by_tool.<tool>` → `events.<event>.on_failure` (PostToolUse only) → `events.<event>.default`. `PermissionRequest`, `SubagentStart`, and `PostCompact` inherit the `Notification`, `SubagentStop`, and `PreCompact` mappings respectively until explicitly configured. See [Agent integrations](INTEGRATIONS.md) for the complete event surface.
 
 Common mapping shape:
 
@@ -369,7 +369,7 @@ The TUI (`claudio tune`) is the right place to taste-tune. It writes back to `pr
 - A 60-second `claudio demo` should feel **like a moment**, not a checklist.
 - Switch to your preset, then to one of the shipped presets — does the transition feel like changing rooms or like an abrupt cut? Same A-root → continuous; mixed roots → discontinuous (sometimes intentional).
 - Run `claudio test` with no song mode, no quant. The Markov picker should produce melodic motion, not random pitch leaps.
-- After 5 minutes of normal Claude Code use, the preset should fade into the background — not because it's quiet, but because your nervous system stops tracking it as "music" and starts tracking it as "the room."
+- After 5 minutes of normal coding-agent use, the preset should fade into the background — not because it's quiet, but because your nervous system stops tracking it as "music" and starts tracking it as "the room."
 
 If after 5 minutes you're still consciously hearing it as a notification, gain or MIOI is too high somewhere.
 

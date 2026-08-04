@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE))
 import song as song_mod  # noqa: E402  (sibling module, must come after sys.path)
 import audio  # noqa: E402  (cross-platform playback backend; same path insert)
 import timeline as timeline_mod  # noqa: E402  (owns the timeline dir + safe_sid; reader must match this writer)
+import hook_events  # noqa: E402  (normalizes Claude/Codex/Gemini lifecycle names)
 PRESETS = HERE / "presets"
 STATE = HERE / "state"
 LOGS = HERE / "logs"
@@ -747,7 +748,11 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
 def is_failure(payload):
     resp = payload.get("tool_response")
     if isinstance(resp, dict):
-        if resp.get("is_error") or resp.get("error"):
+        if (resp.get("is_error") or resp.get("isError") or resp.get("error")
+                or resp.get("success") is False):
+            return True
+        exit_code = resp.get("exit_code", resp.get("exitCode"))
+        if isinstance(exit_code, int) and exit_code != 0:
             return True
     if payload.get("tool_error"):
         return True
@@ -755,13 +760,16 @@ def is_failure(payload):
 
 def resolve_voice(preset, event_name, payload):
     events = preset.get("events", {})
-    spec = events.get(event_name)
+    spec = hook_events.event_spec(events, event_name)
     if not spec:
         return None
     if event_name == "PostToolUse" and is_failure(payload):
         return spec.get("on_failure") or spec.get("default")
     tool = payload.get("tool_name", "")
+    runtime_tool = payload.get("runtime_tool_name", "")
     by_tool = spec.get("by_tool") or {}
+    if runtime_tool and runtime_tool in by_tool:
+        return by_tool[runtime_tool]
     if tool and tool in by_tool:
         return by_tool[tool]
     return spec.get("default")
@@ -769,8 +777,20 @@ def resolve_voice(preset, event_name, payload):
 # ---------- main handler ----------
 
 def handle(payload):
-    event = payload.get("hook_event_name") or payload.get("event") or "unknown"
-    tool = payload.get("tool_name", "")
+    raw_event = payload.get("hook_event_name") or payload.get("event") or "unknown"
+    raw_tool = payload.get("tool_name", "")
+    event = hook_events.canonical_event_name(raw_event)
+    tool = hook_events.canonical_tool_name(raw_tool)
+    # Route every supported runtime through one stable preset vocabulary. Keep
+    # the originals available for logs/debugging without making presets learn
+    # Gemini's or Codex's transport-specific names.
+    payload = dict(payload)
+    payload["hook_event_name"] = event
+    payload["tool_name"] = tool
+    if raw_event != event:
+        payload["runtime_event_name"] = raw_event
+    if raw_tool != tool:
+        payload["runtime_tool_name"] = raw_tool
     session = payload.get("session_id", "")
     cwd = payload.get("cwd", "")
 
@@ -851,7 +871,7 @@ def handle(payload):
 
     # Per-event effect block: preset.json events.<name> may carry an
     # `effect: {delay: {ms, feedback, count}}` block, applied at trigger time.
-    spec = preset.get("events", {}).get(event, {}) if isinstance(preset.get("events"), dict) else {}
+    spec = hook_events.event_spec(preset.get("events", {}), event) or {}
     event_effect = spec.get("effect") if isinstance(spec, dict) else None
 
     voice = resolve_voice(preset, event, payload)
@@ -867,9 +887,14 @@ def main():
         payload = json.loads(raw) if raw.strip() else {}
     except Exception as e:
         log(f"json parse error: {e}; raw={raw[:200]!r}")
-        return 0
-    try: handle(payload)
-    except Exception as e: log(f"handle error: {e}")
+        payload = None
+    if payload is not None:
+        try: handle(payload)
+        except Exception as e: log(f"handle error: {e}")
+    # Codex Stop hooks and Gemini hooks expect JSON when a command exits 0.
+    # An empty object means "observed successfully; do not steer the agent"
+    # and is also a valid no-op response for Claude Code.
+    sys.stdout.write("{}\n")
     return 0
 
 if __name__ == "__main__":

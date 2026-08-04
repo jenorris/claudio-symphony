@@ -1,11 +1,11 @@
 ---
 name: claudio
-description: Use when the user wants to control or understand Claudio Symphony — the ambient music that plays on Claude Code hook events. Covers opening the live web console, switching the sound "preset"/room, muting, recording a clip, jamming with the mic, and troubleshooting silence. Triggers on "claudio", "the music", "change the sound", "open the console", "mute the sounds".
+description: Use when the user wants to control or understand Claudio Symphony — ambient music for Claude Code, Codex, and Gemini CLI lifecycle events. Covers opening the live web console, switching the sound "preset"/room, muting, recording a clip, jamming with the mic, installing agent hooks, and troubleshooting silence. Triggers on "claudio", "the music", "change the sound", "open the console", "mute the sounds".
 ---
 
 # Claudio Symphony
 
-Claudio turns Claude Code hook events into soft, in-key ambient music. It's installed as a plugin (hooks already wired) or via `./bin/claudio install`. The `claudio` CLI is on PATH when the plugin is active; otherwise call `./bin/claudio` from the repo.
+Claudio turns Claude Code, Codex, and Gemini CLI hook events into soft, in-key ambient music. It's installed as a plugin (hooks already wired) or via `./bin/claudio install`, which auto-detects installed agents. Target one explicitly with `./bin/claudio install claude`, `codex`, or `gemini`. The `claudio` CLI is on PATH when the plugin is active; otherwise call `./bin/claudio` from the repo.
 
 ## Most common things people ask for
 

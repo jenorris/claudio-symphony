@@ -1,18 +1,50 @@
 {
   "hooks": {
     "SessionStart": [
-      { "matcher": "*", "hooks": [
-        { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/bootstrap.py\"" },
-        { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\"" }
-      ] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/bootstrap.py\"",
+            "timeout": 1
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\" --runtime plugin",
+            "timeout": 1
+          }
+        ]
+      }
     ],
-    "SessionEnd":       [ { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\"" } ] } ],
-    "UserPromptSubmit": [ { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\"" } ] } ],
-    "PreToolUse":       [ { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\"" } ] } ],
-    "PostToolUse":      [ { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\"" } ] } ],
-    "SubagentStop":     [ { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\"" } ] } ],
-    "Stop":             [ { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\"" } ] } ],
-    "Notification":     [ { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\"" } ] } ],
-    "PreCompact":       [ { "matcher": "*", "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\"" } ] } ]
+    "SessionEnd": [
+      { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\" --runtime plugin", "timeout": 1 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\" --runtime plugin", "timeout": 1 } ] }
+    ],
+    "PreToolUse": [
+      { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\" --runtime plugin", "timeout": 1 } ] }
+    ],
+    "PermissionRequest": [
+      { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\" --runtime plugin", "timeout": 1 } ] }
+    ],
+    "PostToolUse": [
+      { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\" --runtime plugin", "timeout": 1 } ] }
+    ],
+    "SubagentStart": [
+      { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\" --runtime plugin", "timeout": 1 } ] }
+    ],
+    "SubagentStop": [
+      { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\" --runtime plugin", "timeout": 1 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\" --runtime plugin", "timeout": 1 } ] }
+    ],
+    "PreCompact": [
+      { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\" --runtime plugin", "timeout": 1 } ] }
+    ],
+    "PostCompact": [
+      { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/event.py\" --runtime plugin", "timeout": 1 } ] }
+    ]
   }
 }

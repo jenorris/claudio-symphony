@@ -1,6 +1,6 @@
 # Claudio Symphony — Sonic Framework
 
-A composer's brief for an ambient generative system that sonifies the moment-to-moment life of Claude Code sessions. The performers are stochastic: tool calls, agent stops, file edits, bash spawns, sub-agent births and deaths. Our job is to build an instrument and a tuning system such that *no matter what they play*, the room sounds beautiful.
+A composer's brief for an ambient generative system that sonifies the moment-to-moment life of coding-agent sessions. The performers are stochastic: tool calls, agent stops, file edits, shell commands, and sub-agent births and deaths across Codex, Claude Code, and Gemini CLI. Our job is to build an instrument and a tuning system such that *no matter what they play*, the room sounds beautiful.
 
 ---
 

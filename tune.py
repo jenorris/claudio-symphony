@@ -35,6 +35,7 @@ except ImportError:
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import audio  # noqa: E402  (cross-platform playback + process helpers)
+import hook_events  # noqa: E402
 PRESETS = HERE / "presets"
 STATE = HERE / "state"
 CONFIG = HERE / "config.json"
@@ -127,10 +128,9 @@ class TuneUI:
     def voice_names(self):
         return list(self.preset.get("voices", {}).keys())
 
-    # Every Claude Code hook event Claudio can sonify — always shown so any
-    # event can be mapped even if the preset doesn't define it yet.
-    ALL_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
-                  "SubagentStop", "Stop", "SessionEnd", "Notification", "PreCompact"]
+    # Every supported agent event — always shown so any event can be mapped
+    # even if the preset doesn't define it yet.
+    ALL_EVENTS = hook_events.ALL_EVENTS
 
     def events_flat(self):
         rows = []
@@ -145,7 +145,7 @@ class TuneUI:
                 rows.append((ev, "on_failure", spec.get("on_failure")))
 
         for ev in self.ALL_EVENTS:
-            _emit(ev, evmap.get(ev))
+            _emit(ev, hook_events.event_spec(evmap, ev))
         for ev, spec in evmap.items():          # any non-canonical extras
             if ev not in self.ALL_EVENTS:
                 _emit(ev, spec)
@@ -215,7 +215,7 @@ class TuneUI:
         return sorted(p.stem for p in d.iterdir() if p.suffix == ".json")
 
     def _event_delay(self, ev):
-        spec = self.preset.get("events", {}).get(ev, {}) or {}
+        spec = hook_events.event_spec(self.preset.get("events", {}), ev) or {}
         if not isinstance(spec, dict): return None
         eff = spec.get("effect")
         if not isinstance(eff, dict): return None
@@ -376,7 +376,7 @@ class TuneUI:
         self._addstr(y, 1, " Sessions (last 4h) ".ljust(w - 2, "─"), attr); y += 1
         sessions = self.sessions()
         if not sessions:
-            self._addstr(y, 1, "   (no active sessions yet — fire any tool call from any Claude Code terminal)")
+            self._addstr(y, 1, "   (no active sessions yet — fire a tool call from a supported agent)")
             y += 1
         for i, (sid, s) in enumerate(sessions):
             if y >= h - 2: break

@@ -11,7 +11,7 @@ This will:
   2. Render samples for every preset under presets/.
   3. Write a starter config.json (preset=meadow, master 0.55, drone 0.0)
      unless one already exists.
-  4. Print the next steps (./bin/claudio install / start / tune).
+  4. Print the next steps (multi-agent hooks / start / tune).
 
 Re-run any time to regenerate samples (existing samples are overwritten).
 """
@@ -103,8 +103,10 @@ print("─" * 60)
 print(" Done. Next steps:")
 print("─" * 60)
 print()
-print(f"  Add hooks to ~/.claude/settings.json:")
+print("  Add hooks for detected agents (Claude Code, Codex, Gemini CLI):")
 print(f"    {claudio} install")
+print("  Or target one explicitly:")
+print(f"    {claudio} install codex")
 print()
 print(f"  Start the drone (cathedral preset has a continuous bed):")
 print(f"    {claudio} start")

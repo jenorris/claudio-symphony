@@ -1,5 +1,9 @@
 # Claude Code Trigger Surface: Complete Technical Reference for Ambient Audio
 
+> **Platform scope:** This document is the Claude Code-specific hook reference.
+> Claudio's shared runtime also supports Codex and Gemini CLI; see
+> [Integrations](INTEGRATIONS.md) for their event mappings and installation.
+
 ## Vision
 
 An ambient music project where each Claude Code event triggers a tone. A developer with one or more Claude Code terminals hears a continuous, pleasing wash of sounds reflecting every action—tool calls starting/ending, files edited, bash running, subagents spawning, the agent stopping, errors, notifications—creating a sonic feedback layer for development work.
@@ -912,4 +916,3 @@ exit 0
 **Lowest-latency architecture**: Hook script (bash) → `afplay` directly, with `async: true` to avoid blocking. Scales to ~50 PreToolUse events per second without audio stalling.
 
 **Recommended for multi-terminal**: Hook script → Unix socket → daemon (Python/Node) that maintains session-to-sound mapping and queues overlapping events.
-

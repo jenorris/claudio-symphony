@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import audio  # noqa: E402  (cross-platform playback + process helpers)
+import hook_events  # noqa: E402
 PRESETS = HERE / "presets"
 STATE = HERE / "state"
 CONFIG = HERE / "config.json"
@@ -88,8 +89,7 @@ def save_preset(name, d): save_json(PRESETS / name / "preset.json", d)
 
 def clamp(x, lo, hi): return max(lo, min(hi, x))
 
-ALL_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
-              "SubagentStop", "Stop", "SessionEnd", "Notification", "PreCompact"]
+ALL_EVENTS = hook_events.ALL_EVENTS
 
 # ---------- audio (play on the host, like Claudio itself) ----------
 
@@ -209,8 +209,11 @@ def fire_test(preset_hint=None):
     """Fire one of each event through event.py (uses the active routing)."""
     seq = [("SessionStart", {}), ("UserPromptSubmit", {}),
            ("PreToolUse", {"tool_name": "Read"}), ("PreToolUse", {"tool_name": "Edit"}),
-           ("PostToolUse", {"tool_name": "Bash"}), ("SubagentStop", {}),
-           ("Stop", {}), ("Notification", {}), ("SessionEnd", {})]
+           ("PermissionRequest", {"tool_name": "Bash"}),
+           ("PostToolUse", {"tool_name": "Bash"}),
+           ("SubagentStart", {}), ("SubagentStop", {}),
+           ("Stop", {}), ("Notification", {}),
+           ("PreCompact", {}), ("PostCompact", {}), ("SessionEnd", {})]
     def _run():
         for name, extra in seq:
             payload = {"hook_event_name": name, "session_id": "webtest", **extra}
@@ -341,7 +344,7 @@ def create_custom_preset(spec):
             return {"ok": False, "msg": "none of the chosen sounds had samples"}
 
         # event map: keep base's; for a blank preset, auto-spread voices across
-        # the 9 events so it makes sound immediately (refine later in the Sounds tab).
+        # every event so it makes sound immediately (refine later in the Sounds tab).
         evmap = preset.setdefault("events", {})
         if not base:
             vlist = list(voices.keys())
@@ -463,11 +466,12 @@ def preset_detail(name):
                        "brightness": rv.get("brightness")},
             "delay": dl, "regenable": (PRESETS / name / "render.py").exists(),
         })
-    # events: always include all 9
+    # Always include the full cross-agent event surface. Newer events inherit
+    # a musically equivalent legacy mapping until customized explicitly.
     evmap = p.get("events", {}) or {}
     events = []
     for ev in ALL_EVENTS + [e for e in evmap if e not in ALL_EVENTS]:
-        spec = evmap.get(ev) or {}
+        spec = hook_events.event_spec(evmap, ev) or {}
         events.append({
             "event": ev, "default": spec.get("default"),
             "by_tool": spec.get("by_tool") or {},

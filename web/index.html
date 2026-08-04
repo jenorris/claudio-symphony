@@ -90,7 +90,7 @@
         <div class="stage-body">
           <div class="constellation">
             <canvas id="sky"></canvas>
-            <div class="const-hint" id="constHint">live voices · click an orb to hear it · orbs bloom as Claude plays</div>
+            <div class="const-hint" id="constHint">live voices · click an orb to hear it · orbs bloom as your agent works</div>
             <div class="viz-switch" id="vizSwitch">
               <button data-viz="orbs" title="Constellation — orbs that bloom and nudge each other">✦</button>
               <button data-viz="pond" title="Pond — every sound is a ripple">◍</button>
@@ -110,7 +110,7 @@
             <!-- Sounds: the cause-and-effect view. Events (what plays when) lead;
                  the voice rack follows right below, one scroll, cross-linked. -->
             <section class="tabpanel on" data-panel="sounds">
-              <div class="panel"><h3>What plays when <span class="hint">Claude does this → you hear that</span></h3><div id="events"></div></div>
+              <div class="panel"><h3>What plays when <span class="hint">your agent does this → you hear that</span></h3><div id="events"></div></div>
               <div class="panel"><h3>Voices <span class="hint" id="voiceHint"></span></h3><div id="voices"></div></div>
             </section>
             <section class="tabpanel" data-panel="music" hidden>
@@ -263,14 +263,14 @@
     <div class="wel-panel">
       <div class="wel-orbs"><i></i><i></i><i></i><i></i><i></i></div>
       <div class="wel-title">Welcome to Claudio <span class="wel-note">🎼</span></div>
-      <p class="wel-lead">It turns your Claude Code session into calm, generative music. Every tool call, file edit, and finished reply becomes a soft, in-key sound — so you can <em>hear</em> what your agent is doing without staring at it.</p>
+      <p class="wel-lead">It turns your Codex, Claude Code, or Gemini CLI session into calm, generative music. Every tool call, file edit, and finished reply becomes a soft, in-key sound — so you can <em>hear</em> what your agent is doing without staring at it.</p>
       <div class="wel-cards">
-        <div class="wel-card"><div class="wel-ico">🌌</div><div class="wel-h">Watch it play</div><div class="wel-b">Each glowing orb is an instrument — a <b>voice</b> — that blooms when Claude triggers it. Big moments (a finished turn) break across the screen as light. Click any orb to hear it; try the <b>views</b> ✦◍≈❋✸ top-right.</div></div>
+        <div class="wel-card"><div class="wel-ico">🌌</div><div class="wel-h">Watch it play</div><div class="wel-b">Each glowing orb is an instrument — a <b>voice</b> — that blooms when your agent triggers it. Big moments (a finished turn) break across the screen as light. Click any orb to hear it; try the <b>views</b> ✦◍≈❋✸ top-right.</div></div>
         <div class="wel-card"><div class="wel-ico">🎚️</div><div class="wel-h">Make it yours</div><div class="wel-b">The <b>Sounds</b> tab shows what plays when. Swap sounds, switch between 37 rooms, or build your own. Changes are live — nothing to save.</div></div>
         <div class="wel-card"><div class="wel-ico">🎤</div><div class="wel-h">Jam with it</div><div class="wel-b">Hit <b>Listen</b> and it tunes to whatever you hum. Add a drone, a chord progression, headphones — and play along.</div></div>
       </div>
       <div class="wel-foot">
-        <span class="wel-tip">New here? Just let Claude work in the <b>meadow</b> room and listen for a few minutes.</span>
+        <span class="wel-tip">New here? Just let your agent work in the <b>meadow</b> room and listen for a few minutes.</span>
         <button class="wel-go" id="welGo">Start listening →</button>
       </div>
       <div class="wel-reopen">You can reopen this anytime from the <b>⋯</b> menu → “What is this?”</div>

@@ -67,7 +67,7 @@ function renderRail() {
 
   if (!sess.length) {
     const e = document.createElement('div'); e.className = 'rempty'; e.style.padding = '14px 4px';
-    e.textContent = 'no open Claude sessions yet — start one in any project and it appears here.';
+    e.textContent = 'no open agent sessions yet — start one in any project and it appears here.';
     wrap.appendChild(e); return;
   }
   sess.forEach(s => {
@@ -454,7 +454,7 @@ function renderRecBody(s) {
           <span class="rec-drone-txt">🌫️ Add a drone bed <em>· fades in &amp; out, for a more song-like clip</em></span>
         </button>
         <button class="rec-go" id="recGo">● Start recording</button>
-        <div class="rec-hint">Then go work in your Claude sessions — sounds are captured as Claude plays them.</div>
+        <div class="rec-hint">Then go work in your agent sessions — sounds are captured as your agent plays them.</div>
       </div>`;
     body.querySelectorAll('.rec-chip').forEach(c => c.onclick = () => { recPick = +c.dataset.v; renderRecBody(s); });
     body.querySelector('#recDrone').onclick = () => { recDrone = !recDrone; renderRecBody(s); };
@@ -503,12 +503,12 @@ const WEB_HELP = [
     "Swap any voice's samples for a sound from any other preset.",
     'Build your own preset from sounds across all presets (Browse → Build).'] },
   { heading: 'Routing — who plays where', items: [
-    'Left rail lists live Claude sessions; click one to focus and edit it.',
+    'Left rail lists live agent sessions; click one to focus and edit it.',
     'Pin a preset, scale, or MIDI song to just one session; Unpin to release.',
     'Setup tab: path-glob rules auto-select a preset when the cwd matches.',
     'Global-default pseudo-session plays when no pin or rule matches.'] },
   { heading: 'Events & music', items: [
-    'Sounds tab: map each of the 9 hook events to a voice, with by-tool and on-failure overrides.',
+    'Sounds tab: map lifecycle events to a voice, with by-tool and on-failure overrides.',
     'Sort events by fire frequency and reset counters.',
     'Music tab: pick a global scale and a MIDI song to drive melodies (off = Markov).',
     'Chord progression: cycle the room through the four-chord song (or your own changes) — the live chord glows and sweeps toward the next.',
@@ -551,27 +551,31 @@ function openHelp() {
 function closeHelp() { $('#helpModal').hidden = true; }
 
 /* ---------------- jukebox: perform a MIDI through the preset (easter egg) ---------------- */
-// Plain-language for Claude Code's hook events — newcomers shouldn't have to
+// Plain-language for cross-agent hook events — newcomers shouldn't have to
 // know the API names. title = what shows; tech = the raw hook name (small);
 // desc = a one-liner so nobody has to guess what triggers it.
 const EVENT_INFO = {
-  SessionStart:     { title: 'Session starts',        tech: 'SessionStart',     desc: 'Claude Code opens in a project' },
+  SessionStart:     { title: 'Session starts',        tech: 'SessionStart',     desc: 'your coding agent opens in a project' },
   UserPromptSubmit: { title: 'You send a message',    tech: 'UserPromptSubmit', desc: 'every time you hit enter' },
-  PreToolUse:       { title: 'Before a tool runs',    tech: 'PreToolUse',       desc: 'Claude is about to read, edit, or run something' },
+  PreToolUse:       { title: 'Before a tool runs',    tech: 'PreToolUse',       desc: 'the agent is about to read, edit, or run something' },
+  PermissionRequest:{ title: 'Permission requested',  tech: 'PermissionRequest',desc: 'the agent is waiting for approval' },
   PostToolUse:      { title: 'After a tool runs',     tech: 'PostToolUse',      desc: 'a read / edit / command just finished' },
-  SubagentStop:     { title: 'A sub-agent finishes',  tech: 'SubagentStop',     desc: 'a helper task Claude spawned returns' },
-  Stop:             { title: 'Claude finishes',       tech: 'Stop',             desc: 'the reply is done — your move' },
-  SessionEnd:       { title: 'Session ends',          tech: 'SessionEnd',       desc: 'the Claude Code session closes' },
-  Notification:     { title: 'Claude needs you',      tech: 'Notification',     desc: 'waiting on input or permission' },
+  SubagentStart:    { title: 'A sub-agent starts',    tech: 'SubagentStart',    desc: 'a helper task begins working' },
+  SubagentStop:     { title: 'A sub-agent finishes',  tech: 'SubagentStop',     desc: 'a helper task returns' },
+  Stop:             { title: 'Agent finishes',        tech: 'Stop',             desc: 'the reply is done — your move' },
+  SessionEnd:       { title: 'Session ends',          tech: 'SessionEnd',       desc: 'the agent session closes' },
+  Notification:     { title: 'Agent needs you',       tech: 'Notification',     desc: 'waiting on input or permission' },
   PreCompact:       { title: 'Before summarizing',    tech: 'PreCompact',       desc: 'the conversation is being compacted' },
+  PostCompact:      { title: 'After summarizing',     tech: 'PostCompact',      desc: 'conversation compaction finished' },
 };
 const evTitle = (e) => (EVENT_INFO[e] && EVENT_INFO[e].title) || e;
 const evDesc  = (e) => (EVENT_INFO[e] && EVENT_INFO[e].desc) || '';
 // kept for the jukebox's compact channel labels
 const EVENT_LABELS = {
   PostToolUse: 'after a tool', Stop: 'turn ends', PreToolUse: 'before a tool',
-  UserPromptSubmit: 'you prompt', Notification: 'notification', SubagentStop: 'subagent ends',
-  SessionStart: 'session start', SessionEnd: 'session end', PreCompact: 'compaction',
+  UserPromptSubmit: 'you prompt', Notification: 'notification', PermissionRequest: 'permission',
+  SubagentStart: 'subagent starts', SubagentStop: 'subagent ends',
+  SessionStart: 'session start', SessionEnd: 'session end', PreCompact: 'pre-compact', PostCompact: 'post-compact',
 };
 const JCOLS = ['#e8b25c', '#8ab6d6', '#8fc0a6', '#e58c66', '#ffd98a', '#c98c34', '#9ec9b0', '#d9b07a', '#b39ddb'];
 // JUKE.preset = the "sound kit": the preset the performance plays through,
@@ -930,7 +934,7 @@ function renderEvents() {
     .concat(DETAIL.voice_names.map(n => `<option ${n === sel ? 'selected' : ''}>${n}</option>`)).join('');
 
   const tools = document.createElement('div'); tools.className = 'etools';
-  tools.innerHTML = `<span class="etools-note">each row is a moment in Claude's work → the sound it plays. A dot glows when it just fired; the bar shows how often.</span>
+  tools.innerHTML = `<span class="etools-note">each row is a moment in your agent's work → the sound it plays. A dot glows when it just fired; the bar shows how often.</span>
     <button class="esort${SORT_BY_FREQ ? ' on' : ''}" id="esort" title="reorder with the most-used events on top">↕ most used</button>
     <button class="ereset" id="ereset" title="reset the usage bars to zero">reset</button>`;
   tools.querySelector('#esort').onclick = () => { SORT_BY_FREQ = !SORT_BY_FREQ; renderEvents(); };
@@ -1502,7 +1506,7 @@ function spawnMotes(n, count) {
       r: (0.8 + Math.random() * 1.5) * DPR, ph: Math.random() * 7 });
   }
 }
-/* ---- event-aware FX: the visuals narrate WHAT Claude did, not just that a
+/* ---- event-aware FX: the visuals narrate WHAT the agent did, not just that a
    voice fired. A finished turn (Stop) breaks like a wave of light; a sub-agent
    return is a smaller echo; "needs you" pulses the edges; session start/end
    sweep and fade. Drawn as a full-canvas overlay so it works in every mode. */
@@ -1511,9 +1515,12 @@ const EVENT_FX = {
   Stop:         { type: 'shock',   big: true, veil: 0.14, life: 2300, col: () => ACCENT.hi },
   SubagentStop: { type: 'shock',              life: 1500, col: () => '#8fc0a6' },
   Notification: { type: 'edge',               life: 1500, col: () => '#e58c66' },
+  PermissionRequest: { type: 'edge',           life: 1500, col: () => '#e58c66' },
+  SubagentStart:{ type: 'shock',               life: 900,  col: () => '#8fc0a6' },
   SessionStart: { type: 'sweep',              life: 1700, col: () => ACCENT.gold },
   SessionEnd:   { type: 'veil',               life: 1700, col: () => '#8ab6d6' },
   PreCompact:   { type: 'implode',            life: 1300, col: () => '#b39ddb' },
+  PostCompact:  { type: 'sweep',              life: 1100, col: () => '#b39ddb' },
 };
 function eventFX(name) {
   const d = EVENT_FX[name]; if (!d) return;            // tool calls stay calm so big moments pop
@@ -1570,7 +1577,7 @@ sky.addEventListener('click', (e) => { const hit = skyHit(e); if (hit) { api.pos
 let hover = null;
 sky.addEventListener('mousemove', (e) => { hover = skyHit(e); sky.style.cursor = hover ? 'pointer' : 'default'; });
 const VIZ_HINTS = {
-  orbs:    'each orb is a voice · it blooms (and nudges its neighbours) when Claude plays it · click to hear it',
+  orbs:    'each orb is a voice · it blooms (and nudges its neighbours) when your agent plays it · click to hear it',
   pond:    'still water · every sound rings out as a ripple · click a seed to hear it',
   tides:   'each ribbon is a voice · a swell rolls down it when it sounds · click one to hear it',
   flow:    'a flowing current · each sound sprays particles that ride the stream · click a source to hear it',

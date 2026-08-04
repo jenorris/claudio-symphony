@@ -1,0 +1,29 @@
+{
+  "name": "claudio-symphony",
+  "version": "1.1.0",
+  "description": "Ambient music that follows Codex, Claude Code, and Gemini CLI lifecycle events.",
+  "author": {
+    "name": "rmtbb",
+    "url": "https://github.com/rmtbb"
+  },
+  "homepage": "https://github.com/rmtbb/claudio-symphony",
+  "repository": "https://github.com/rmtbb/claudio-symphony",
+  "license": "MIT",
+  "keywords": ["audio", "ambient", "music", "sonification", "hooks", "codex"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Claudio Symphony",
+    "shortDescription": "Hear your coding agent work as ambient music",
+    "longDescription": "Turn tool calls, edits, subagents, permission requests, and completed turns into calm, always-in-key ambient music.",
+    "developerName": "rmtbb",
+    "category": "Developer Tools",
+    "capabilities": ["Lifecycle hooks", "Local audio", "Interactive tuning"],
+    "websiteURL": "https://github.com/rmtbb/claudio-symphony",
+    "brandColor": "#E8B25C",
+    "defaultPrompt": [
+      "Open the Claudio web console.",
+      "Check why Claudio is silent.",
+      "Switch Claudio to the cathedral preset."
+    ]
+  }
+}

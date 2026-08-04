@@ -1,26 +1,28 @@
 # Claudio Symphony 🎼
 
-> **Hear your Claude Code sessions.** Every tool call, file edit, and finished thought becomes a soft, in-key sound — ambient music that moves with your AI pair-programmer.
+> **Hear your coding-agent sessions.** Every tool call, file edit, and finished thought becomes a soft, in-key sound — ambient music that moves with Codex, Claude Code, or Gemini CLI.
 
-Claudio listens to Claude Code's hook events and turns them into generative, always-in-key ambient music. Twenty tool calls in three seconds become one soft blur of tones, not twenty separate dings — because that's the difference between music and Slack notifications.
+Claudio listens to lifecycle hook events and turns them into generative, always-in-key ambient music. Twenty tool calls in three seconds become one soft blur of tones, not twenty separate dings — because that's the difference between music and Slack notifications.
 
-It is **not** a notification system. It's a room your Claude session is happening inside. After about twenty minutes you stop hearing it as *music* and start hearing it as *the room* — and the room moves with your work.
+It is **not** a notification system. It's a room your agent session is happening inside. After about twenty minutes you stop hearing it as *music* and start hearing it as *the room* — and the room moves with your work.
 
-![Claudio web console — a living constellation of voices that bloom in real time as Claude plays them](docs/web-console.png)
-> *The `claudio web` console: each voice is a glowing orb that lights up the instant Claude triggers it. Tune everything live; switch any of 40 presets with a click.*
+![Claudio web console — a living constellation of voices that bloom in real time as an agent works](docs/web-console.png)
+> *The `claudio web` console: each voice is a glowing orb that lights up the instant your agent triggers it. Tune everything live; switch any of 40 presets with a click.*
 
 ---
 
 ## ⚡ Quick start
 
-Install it as a Claude Code plugin — two lines, pasted right into Claude Code:
+Claude Code users can install the plugin in two lines:
 
 ```
 /plugin marketplace add rmtbb/claudio-symphony
 /plugin install claudio-symphony
 ```
 
-The hooks wire themselves and your next session starts playing — no editing `settings.json`. Each preset renders its sounds the first time it's used, so switching rooms just works. One prerequisite: **Python 3 + numpy** (`pip install numpy`); Claudio tries to install numpy for you on first run, and **`claudio doctor`** verifies everything anytime. Prefer a hands-on setup, or not using plugins? See [Install](#-install).
+Codex and Gemini CLI are native too. For the universal manual setup, clone the repo and run `./bin/claudio install`; it auto-detects all three agents. Or target one explicitly with `./bin/claudio install codex` or `./bin/claudio install gemini`. See [Install](#-install) for the complete setup.
+
+The hooks wire themselves and your next session starts playing. Each preset renders its sounds the first time it's used, so switching rooms just works. One prerequisite: **Python 3 + numpy** (`pip install numpy`); Claudio tries to install numpy for plugin installs, and **`claudio doctor`** verifies everything anytime.
 
 > **macOS / Linux.** The plugin hooks call `python3`, which is standard there. On Windows `python3` often isn't on PATH — use the [manual install](#-install) (or alias `python3`) for now.
 
@@ -28,14 +30,14 @@ The hooks wire themselves and your next session starts playing — no editing `s
 
 ## ✨ Why you'll love it
 
-- 🎧 **It's calm, not noisy.** No beeps, no buzzes, no notification DNA. Soothing tones, soft mallets, distant bells — everything tuned to the same key (A = 432 Hz) so it never clashes, no matter how fast Claude is moving.
-- 👂 **You can *hear* what your agent is doing.** A pluck for a tool call, a chime when a sub-agent returns, a slow bloom when a turn finishes. Without looking, you know whether Claude is grinding, waiting, or done.
-- 🪟 **Hear every session at once.** Running Claude in five terminals? Give each project its own room. Now the chord of your whole workspace is audible — you can tell the quiet one finished and the busy one hit an error, eyes closed.
+- 🎧 **It's calm, not noisy.** No beeps, no buzzes, no notification DNA. Soothing tones, soft mallets, distant bells — everything tuned to the same key (A = 432 Hz) so it never clashes, no matter how fast your agent is moving.
+- 👂 **You can *hear* what your agent is doing.** A pluck for a tool call, a chime when a sub-agent returns, a slow bloom when a turn finishes. Without looking, you know whether it is grinding, waiting, or done.
+- 🪟 **Hear every session at once.** Running five agents or terminals? Give each project its own room. Now the chord of your whole workspace is audible — you can tell the quiet one finished and the busy one hit an error, eyes closed.
 - 🎹 **40 presets, each a complete world.** Sunlit music box, lush cathedral, near-silent rainfall, plucked koto, vibraphone lounge, handbell carillon, Rhodes warmth… switch live, mid-session, with one command.
-- 🖥️ **A console you'll leave open just to watch.** A living constellation of your voices blooms in real time as Claude plays them — and the canvas *narrates the work*: a finished turn breaks across the screen as a slow wave of light, a sub-agent return is a smaller echo, "needs you" pulses the edges. Five physics-driven views (orbs that nudge each other, ripples, ribbons, a particle current, orbiting stars). Click an orb to hear it; drag a slider to tune.
+- 🖥️ **A console you'll leave open just to watch.** A living constellation of your voices blooms in real time as your agent plays them — and the canvas *narrates the work*: a finished turn breaks across the screen as a slow wave of light, a sub-agent return is a smaller echo, "needs you" pulses the edges. Five physics-driven views (orbs that nudge each other, ripples, ribbons, a particle current, orbiting stars). Click an orb to hear it; drag a slider to tune.
 - 🎤 **It jams with the room.** Hit **Listen** and Claudio detects what you're humming — or what music you're playing — and re-keys its whole palette to match, live. Put on headphones, enable **mic monitor**, and your own voice or instrument comes back drenched in Claudio's reverb and delay: you're not listening to your agent anymore, you're *in the band with it*. Turn on a chord progression and the room cycles changes underneath you while you play.
 - 🎚️ **Tune everything, or nothing.** Sensible defaults out of the box — or open the TUI / web panel and shape every voice, reverb tail, and event mapping to taste.
-- 🪶 **Featherweight & private.** Pure Python, one dependency (numpy), no daemon, no telemetry, no network. Hooks fire async with a 1-second timeout, so they *never* slow Claude down.
+- 🪶 **Featherweight & private.** Pure Python, one dependency (numpy), no daemon, no telemetry, no network. Hooks have a 1-second cap and audio playback detaches immediately, so they stay out of the agent's way.
 
 ---
 
@@ -52,7 +54,7 @@ A few of the flagship rooms:
 ### 🌳  `meadow` — the happy one *(default)*
 > *Wooden felt-mallets and kalimba in a sunlit room. A-major pentatonic — universal happy mode, no possible dissonance.*
 
-Bright, satisfying, soft attacks. The "thock" of felt on wood for tool calls, kalimba tines for file edits, a small bird-chirp for shell commands, a 9-second major-triad bloom when Claude finishes. Like a music box in a sunny room.
+Bright, satisfying, soft attacks. The "thock" of felt on wood for tool calls, kalimba tines for file edits, a small bird-chirp for shell commands, a 9-second major-triad bloom when the agent finishes. Like a music box in a sunny room.
 
 ### 🏛️  `cathedral` — the lush one
 > *Modal drone bed with a full event palette. Eight voices. Always-on. The Eno / Budd / Frahm lane.*
@@ -103,11 +105,11 @@ claudio web      # opens a local, no-deps control panel in your browser
 
 A "warm nocturne observatory" you'll actually want to leave open:
 
-- 🌠 **A living constellation** — each voice is a glowing orb in a slow-drifting galaxy that **blooms in real time** the instant Claude triggers it — and when one bursts, it *pushes* its neighbours, so the whole sky wobbles like one fabric. Watch your session play itself.
+- 🌠 **A living constellation** — each voice is a glowing orb in a slow-drifting galaxy that **blooms in real time** the instant your agent triggers it — and when one bursts, it *pushes* its neighbours, so the whole sky wobbles like one fabric. Watch your session play itself.
 - 🌊 **Five ways to watch** — hover the canvas for the ✦ ◍ ≈ ❋ ✸ switcher: the orb **constellation** (orbs bloom and nudge their neighbours), a **still pond** of ripples, **flowing tides** of silk ribbons, a **flow field** that sprays particles into a drifting current, and **gravity** where each voice is a star and sounds fling orbiters that slingshot around it — all real-time physics.
-- ✨ **The light reacts to the work** — on top of every view, the moments that matter announce themselves: when Claude **finishes a turn** a luminous shockwave rolls out across the canvas; a **sub-agent** returning is a quieter ripple; a **notification** glows the edges; session start sweeps, session end fades. Tool calls stay calm, so the big beats land. You can feel the shape of a session from across the room.
+- ✨ **The light reacts to the work** — on top of every view, the moments that matter announce themselves: when your agent **finishes a turn** a luminous shockwave rolls out across the canvas; a **sub-agent** returning is a quieter ripple; a **notification or permission request** glows the edges; session start sweeps, session end fades. Tool calls stay calm, so the big beats land. You can feel the shape of a session from across the room.
 - 🎚️ **Tune anything live** — per-voice gain, reverb, echo; remap any event; switch presets; set per-session rules — all written to the same files the CLI and hooks read, so every change is instant.
-- 🔊 **The Sounds tab puts cause and effect in one view** — "Claude does this → you hear that" up top, the full voice rack right below. Hover any event and hit **✎** to jump straight to that voice's controls; clicking a constellation orb does the same. Three tabs total: **Sounds · Music · Setup**.
+- 🔊 **The Sounds tab puts cause and effect in one view** — "your agent does this → you hear that" up top, the full voice rack right below. Hover any event and hit **✎** to jump straight to that voice's controls; clicking a constellation orb does the same. Three tabs total: **Sounds · Music · Setup**.
 - 🔭 **Browse 40 presets** in a searchable gallery, audition with one click.
 - 🎵 **Music tab** — global scale override, quantize-to-tempo, MIDI song mode, and a live **root-note** readout.
 - 🎶 **Chord progressions** — cycle the whole room through the four-chord pop song (I–V–vi–IV), doo-wop, the Andalusian cadence, Pachelbel's Canon, or a lo-fi ii–V–I–vi — or build your own from thirteen chords. The live chord glows in the Music tab and sweeps toward the next change. No daemon, no clock process: the chord is pure wall-time math, so every session and the browser always agree on where you are in the cycle. The drone holds its A pedal underneath — the classic ambient move — or flip **Drone follows chords** (Setup tab, `claudio drone follow on`) and the bed walks the progression's roots with you. And if you've mic-jammed to a new key, the whole progression transposes too. CLI: `claudio chords pop`, `claudio chords Am F C G`, `claudio chords every 12`, `claudio chords off`.
@@ -150,9 +152,9 @@ Here's the neat part: because Claudio already knows every sound it plays, record
 
 Prefer buttons? Hit **● Rec** in `claudio web` — pick a length, optionally flip on the drone bed, go work in your sessions, and grab the clip with a built-in player and download link.
 
-**🎹 Jukebox (a little easter egg).** Don't want to wait for Claude to make sounds? *Perform* a whole MIDI file through Claudio's voices. Pick the **sound kit** in the header — any of the 40 presets, independent of the room you're working in. Four are purpose-built song kits with real drums, bass and melodic voices: **`studio`** (clean drums · bass · synth), **`dnb`** (breakbeats, sub + reese bass, stabs & pad), **`synthwave`** (gated-snare 80s with saw bass, lead, arp & poly pad), and **`lofi`** (dusty kit, upright bass, Rhodes-y keys & a hazy pad). Each track shows its register, note range, and a density bar, then maps to a sound however you like: to an **event** (with live fire counts, so the melody can ride whatever your sessions use most), to **any voice directly**, or **⊞ any sound from any preset**. Preview a row with ▶, or hit **✨ smart arrange** and Claudio matches drums to percussive sounds and melodies to voices in the right register. Pitch always comes from the MIDI — pitched voices land exactly on every note. The Sounds tab and constellation bloom in time as it plays; start a recording first and you've captured a whole song in your palette; and when a mix sounds right, **💾 save as preset** turns it into a self-contained room you can use anywhere. Open it with the **`.`** after *Claudio* (or the Music-tab **🎹 Jukebox** button), drop in any `.mid`, and press play. CLI: `claudio play <song>` (`claudio song import <file.mid>` to add one).
+**🎹 Jukebox (a little easter egg).** Don't want to wait for your agent to make sounds? *Perform* a whole MIDI file through Claudio's voices. Pick the **sound kit** in the header — any of the 40 presets, independent of the room you're working in. Four are purpose-built song kits with real drums, bass and melodic voices: **`studio`** (clean drums · bass · synth), **`dnb`** (breakbeats, sub + reese bass, stabs & pad), **`synthwave`** (gated-snare 80s with saw bass, lead, arp & poly pad), and **`lofi`** (dusty kit, upright bass, Rhodes-y keys & a hazy pad). Each track shows its register, note range, and a density bar, then maps to a sound however you like: to an **event** (with live fire counts, so the melody can ride whatever your sessions use most), to **any voice directly**, or **⊞ any sound from any preset**. Preview a row with ▶, or hit **✨ smart arrange** and Claudio matches drums to percussive sounds and melodies to voices in the right register. Pitch always comes from the MIDI — pitched voices land exactly on every note. The Sounds tab and constellation bloom in time as it plays; start a recording first and you've captured a whole song in your palette; and when a mix sounds right, **💾 save as preset** turns it into a self-contained room you can use anywhere. Open it with the **`.`** after *Claudio* (or the Music-tab **🎹 Jukebox** button), drop in any `.mid`, and press play. CLI: `claudio play <song>` (`claudio song import <file.mid>` to add one).
 
-**🎬 Session mini-tracks — replay your workflow.** Every Claude session is quietly captured as a tiny **symbolic timeline** (a few KB of JSON — just *what happened, when*, no audio). In `claudio web`, each session in the left rail gets a **heavy-traffic sparkline** (see the dense, bursty stretches at a glance) and a **▶ replay** button. Replay re-runs your actual workflow as music through *any* preset — so you can audition the same session across presets and tune until it sounds great. Idle gaps are compressed so the busy parts stay punchy. Then **● render WAV** bounces it to a shareable clip, or **⤓ score** saves the tiny `.score.json` (far lighter to share than a WAV, and replayable anywhere). From the CLI: `claudio replay list`, `claudio replay <session|latest> [--preset X] [--tempo 1] [--loop] [--render]`.
+**🎬 Session mini-tracks — replay your workflow.** Every agent session is quietly captured as a tiny **symbolic timeline** (a few KB of JSON — just *what happened, when*, no audio). In `claudio web`, each session in the left rail gets a **heavy-traffic sparkline** (see the dense, bursty stretches at a glance) and a **▶ replay** button. Replay re-runs your actual workflow as music through *any* preset — so you can audition the same session across presets and tune until it sounds great. Idle gaps are compressed so the busy parts stay punchy. Then **● render WAV** bounces it to a shareable clip, or **⤓ score** saves the tiny `.score.json` (far lighter to share than a WAV, and replayable anywhere). From the CLI: `claudio replay list`, `claudio replay <session|latest> [--preset X] [--tempo 1] [--loop] [--render]`.
 
 > **Share it! 🎧** Post your clip with the preset name so others can hear how their sessions could sound. The more sounds people share, the richer Claudio gets — and if you tune a combination you love, [open a PR with the preset](#-make-your-own-preset) too.
 
@@ -160,7 +162,7 @@ Prefer buttons? Hit **● Rec** in `claudio web` — pick a length, optionally f
 
 ## 📦 Install
 
-### Easiest: as a Claude Code plugin (two lines)
+### Claude Code plugin
 
 Paste these into Claude Code:
 
@@ -171,18 +173,40 @@ Paste these into Claude Code:
 
 That's it — the hooks wire themselves, and on your next session Claudio renders the default room and starts playing. The `claudio` command is on your PATH (`claudio web` opens the console). One prerequisite: **Python 3 with numpy** (`pip install numpy`); if it's missing, Claudio drops a one-line note in `logs/SETUP_NEEDED.txt` telling you exactly that.
 
-> Prefer to drive it by hand, or not using plugins? Use the manual install below — just don't do both (you'd get double sounds).
+### Codex plugin
 
-### Manual
+Claudio ships a native `.codex-plugin/plugin.json` and a Codex-compatible lifecycle hook bundle. Install it from the CLI (or add the marketplace and choose **Claudio Symphony** from the Plugins directory in the Codex app):
+
+```bash
+codex plugin marketplace add rmtbb/claudio-symphony
+codex plugin add claudio-symphony@claudio
+```
+
+On first use, review and trust the Claudio hook definitions when Codex prompts you (or open `/hooks` in the Codex CLI). Codex deliberately requires trust again whenever a hook definition changes.
+
+> Prefer to drive it by hand, use Gemini CLI, or avoid plugins? Use the universal manual install below. Don't install both plugin and manual hooks for the same agent, or each event will play twice.
+
+### Universal manual install
 
 ```bash
 git clone https://github.com/rmtbb/claudio-symphony.git
 cd claudio-symphony
 python3 install.py            # deps + render samples + write starter config
-./bin/claudio install         # adds hooks to ~/.claude/settings.json
+./bin/claudio install         # auto-detect Claude Code, Codex, and Gemini CLI
 ```
 
-Open a new Claude Code session and listen. That's it.
+Target agents explicitly when you want tighter control:
+
+```bash
+./bin/claudio install codex
+./bin/claudio install claude gemini
+./bin/claudio install all
+./bin/claudio uninstall codex
+```
+
+The installer preserves unrelated hooks and backs up every settings file it changes. It writes Claude Code hooks to `~/.claude/settings.json`, Codex hooks to `~/.codex/hooks.json`, and Gemini CLI hooks to `~/.gemini/settings.json`. Start a new agent session and listen. For Codex, open `/hooks` once to trust the new definitions.
+
+Gemini's `BeforeTool`, `AfterTool`, `BeforeAgent`, `AfterAgent`, and `PreCompress` events are normalized to the same musical vocabulary as the other agents, so presets remain portable. Other command-hook systems can use the [generic JSON bridge](docs/INTEGRATIONS.md).
 
 > **👉 There's a full UI.** Run **`claudio web`** to open the browser control panel — a live constellation of your voices where you can tune everything, browse and switch all 40 presets, build your own, and record clips. No build step, runs locally on `127.0.0.1`. See [The web control panel](#️-the-web-control-panel).
 
@@ -205,7 +229,7 @@ Tip: add `alias claudio='~/path/to/claudio-symphony/bin/claudio'` to your shell 
 ```bash
 claudio status                          # what's installed and active
 claudio preset list                     # see all 40 presets
-claudio preset use cathedral            # switch live (no Claude restart)
+claudio preset use cathedral            # switch live (no agent restart)
 claudio off / claudio on                # silence everything / restore
 claudio web                             # the browser control panel
 claudio tune                            # interactive terminal tuner (TUI)
@@ -234,7 +258,7 @@ claudio coffee                          # ☕ support the project (see below)
 ─ TAB pane │ ↑↓ row │ ←→ value │ SPC play │ s save │ q ──────
 ```
 
-Arrow keys move sliders, SPACE previews, `s` saves, `q` saves + quits. Changes are live — the next event picks them up without restarting Claude.
+Arrow keys move sliders, SPACE previews, `s` saves, `q` saves + quits. Changes are live — the next event picks them up without restarting your agent.
 
 ### Power-user CLI
 
@@ -276,8 +300,8 @@ There's a full [composer's brief](docs/SONIC_FRAMEWORK.md) covering scale choice
 ## ⚙️ How it actually works
 
 ```
-Claude Code event
-       │  hook fires (async, timeout 1s — never blocks the agent)
+Codex / Claude Code / Gemini CLI event
+       │  command hook fires (1s cap; Gemini names are normalized)
        ▼
 event.py  (~50 ms total)
        │  ├─ reads the event JSON from stdin
@@ -309,9 +333,9 @@ Read [the full composer's brief](docs/SONIC_FRAMEWORK.md) — it's worth your ti
 
 ## 💛 Why I built this
 
-I wanted my Claude Code sessions to make soothing, pleasant sounds — all in key, all cohesive — so that AI-assisted coding simply felt nicer to sit inside.
+I wanted my coding-agent sessions to make soothing, pleasant sounds — all in key, all cohesive — so that AI-assisted coding simply felt nicer to sit inside.
 
-Then something happened while I was building it: I started to *rely* on it. I could suddenly hear what was happening across all of my active coding sessions — which one was busy, which had gone quiet, which just finished. What began as a small idea turned into something I genuinely can't use Claude Code without.
+Then something happened while I was building it: I started to *rely* on it. I could suddenly hear what was happening across all of my active coding sessions — which one was busy, which had gone quiet, which just finished. What began as a small idea turned into something I genuinely don't want to use a coding agent without.
 
 Slack pings condition you to flinch. A cathedral does not. A bell tuned to the room you're working in becomes a *fact about the room*, not an interruption. The hope is that the room starts to move with your work — and that you fall for it the way I did. 🌙
 

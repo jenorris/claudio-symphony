@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Claudio plugin bootstrap — runs once on SessionStart (alongside event.py) when
-Claudio is installed as a Claude Code plugin.
+Claudio is installed as a Claude Code or Codex plugin.
 
 Its ONE job is the numpy gap: a fresh plugin clone may not have numpy, which is
 needed to synthesize the sound samples. event.py renders presets on demand (so

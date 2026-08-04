@@ -2,8 +2,8 @@
 """
 Claudio Symphony — control CLI.
 
-Ambient music that sonifies Claude Code hook events. Commands below tune what
-you hear, where it plays, and how to capture and share it.
+Ambient music that sonifies Claude Code, Codex, and Gemini CLI hook events.
+Commands below tune what you hear, where it plays, and how to capture it.
 
 Quick on/off
   off                              Silence everything (hooks short-circuit, kills drone + afplay)
@@ -11,8 +11,8 @@ Quick on/off
   toggle                           Flip between on and off
 
 Setup
-  install                          Add claudio hooks to ~/.claude/settings.json
-  uninstall                        Remove claudio hooks from ~/.claude/settings.json
+  install [agent...]               Add hooks (auto-detect; claude/codex/gemini/all)
+  uninstall [agent...]             Remove Claudio hooks without touching others
   status                           Show install + drone + preset state, hooks, sessions, songs, quant
   doctor [--fix]                   Preflight check (python/numpy/player/samples/hooks); --fix renders if needed
   start                            Start the drone daemon for the active preset (no-op if no drone)
@@ -121,7 +121,7 @@ Control surfaces
 Support
   coffee                           Show on-chain tip addresses (alias: tip, donate)
 """
-import os, sys, json, time, fnmatch, shlex
+import os, sys, json, time, fnmatch, shlex, shutil, subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -130,12 +130,14 @@ import song as song_mod  # noqa: E402
 import audio  # noqa: E402  (cross-platform playback + process helpers)
 import midiplay as midiplay_mod  # noqa: E402
 import timeline as timeline_mod  # noqa: E402
+import hook_events  # noqa: E402
 
 PRESETS = HERE / "presets"
 STATE = HERE / "state"
 LOGS = HERE / "logs"
-SETTINGS = Path.home() / ".claude" / "settings.json"
-BACKUPS = Path.home() / ".claude" / "backups"
+CLAUDE_SETTINGS = Path.home() / ".claude" / "settings.json"
+CODEX_HOOKS = Path.home() / ".codex" / "hooks.json"
+GEMINI_SETTINGS = Path.home() / ".gemini" / "settings.json"
 CONFIG = HERE / "config.json"
 SESSIONS_FILE = STATE / "sessions.json"
 RULES_FILE = STATE / "rules.json"
@@ -145,12 +147,19 @@ TUNE_PATH = str(HERE / "tune.py")
 PID_FILE = STATE / "drone.pid"
 
 MARKER = "__claudio_symphony__"
-
-HOOK_EVENTS = [
-    "SessionStart", "SessionEnd", "UserPromptSubmit", "Stop",
-    "PreToolUse", "PostToolUse", "SubagentStop",
-    "Notification", "PreCompact",
-]
+GEMINI_MARKER = "claudio-symphony"
+SUPPORTED_RUNTIMES = ("claude", "codex", "gemini")
+RUNTIME_LABELS = {
+    "claude": "Claude Code",
+    "codex": "Codex",
+    "gemini": "Gemini CLI",
+}
+RUNTIME_EXECUTABLES = {"claude": "claude", "codex": "codex", "gemini": "gemini"}
+RUNTIME_EVENTS = {
+    "claude": hook_events.CLAUDE_EVENTS,
+    "codex": hook_events.CODEX_EVENTS,
+    "gemini": hook_events.GEMINI_EVENTS,
+}
 
 # ---------- json helpers ----------
 
@@ -182,75 +191,222 @@ def load_preset(name):
     return load_json(p, None) if p.exists() else None
 def save_preset(name, d): save_json(PRESETS / name / "preset.json", d)
 
-# ---------- settings.json hook install ----------
+# ---------- multi-agent hook install ----------
 
-def load_settings():
-    if SETTINGS.exists(): return json.loads(SETTINGS.read_text())
+def runtime_settings_path(runtime):
+    return {
+        "claude": CLAUDE_SETTINGS,
+        "codex": CODEX_HOOKS,
+        "gemini": GEMINI_SETTINGS,
+    }[runtime]
+
+
+def load_settings(path):
+    if path.exists():
+        return json.loads(path.read_text())
     return {}
 
-def save_settings(d):
-    BACKUPS.mkdir(exist_ok=True)
-    if SETTINGS.exists():
-        ts = time.strftime("%Y%m%d-%H%M%S")
-        (BACKUPS / f"settings.json.claudio-{ts}").write_bytes(SETTINGS.read_bytes())
-    SETTINGS.write_text(json.dumps(d, indent=2) + "\n")
 
-def hook_block_for():
-    return {
-        "matcher": "*",
-        "hooks": [{
-            "type": "command",
-            # shell-quoted so an install path containing spaces (e.g. a repo at
-            # "…/Claudio Symphony/event.py") still execs correctly. shlex.quote
-            # is a no-op for space-free paths, so existing installs are unchanged.
-            "command": shlex.quote(EVENT_PATH),
-            "async": True,
-            "timeout": 1,
-            MARKER: True,
-        }],
+def save_settings(path, data):
+    """Preserve the existing file and atomically write one agent config."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        backups = path.parent / "backups"
+        backups.mkdir(exist_ok=True)
+        ts = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 1_000_000_000:09d}"
+        (backups / f"{path.name}.claudio-{ts}").write_bytes(path.read_bytes())
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    if path.exists():
+        os.chmod(tmp, path.stat().st_mode & 0o777)
+    tmp.replace(path)
+
+
+def hook_command(runtime):
+    argv = [sys.executable, EVENT_PATH, "--runtime", runtime]
+    if os.name == "nt":
+        return subprocess.list2cmdline(argv)
+    return " ".join(shlex.quote(part) for part in argv)
+
+
+def handler_is_claudio(handler, runtime):
+    if not isinstance(handler, dict):
+        return False
+    if runtime == "claude" and handler.get(MARKER):  # legacy/manual Claude hook
+        return True
+    if runtime == "gemini" and handler.get("name") == GEMINI_MARKER:
+        return True
+    command = handler.get("command", "")
+    return (isinstance(command, str)
+            and f"--runtime {runtime}" in command
+            and "event.py" in command)
+
+
+def block_has_claudio(block, runtime):
+    return (isinstance(block, dict)
+            and any(handler_is_claudio(h, runtime)
+                    for h in block.get("hooks", [])))
+
+
+def hook_block_for(runtime):
+    handler = {
+        "type": "command",
+        "command": hook_command(runtime),
     }
+    if runtime == "claude":
+        # Claude supports true asynchronous side-effect hooks.
+        handler.update({"async": True, "timeout": 1, MARKER: True})
+        return {"matcher": "*", "hooks": [handler]}
+    if runtime == "codex":
+        # Codex timeouts are seconds and async command hooks are not yet
+        # supported. event.py detaches playback before this process exits.
+        handler["timeout"] = 1
+        if os.name == "nt":
+            handler["commandWindows"] = hook_command(runtime)
+        return {"hooks": [handler]}
+    # Gemini CLI timeouts are milliseconds; a name gives us a schema-supported
+    # marker for safe uninstall without custom fields.
+    handler.update({
+        "name": GEMINI_MARKER,
+        "description": "Play Claudio Symphony lifecycle audio",
+        "timeout": 1000,
+    })
+    return {"hooks": [handler]}
 
-def cmd_install():
-    s = load_settings()
-    hooks = s.setdefault("hooks", {})
+
+def installed_hook_events(runtime):
+    path = runtime_settings_path(runtime)
+    try:
+        data = load_settings(path)
+    except Exception:
+        return []
+    return sorted(
+        event for event, blocks in (data.get("hooks", {}) or {}).items()
+        if isinstance(blocks, list)
+        and any(block_has_claudio(block, runtime) for block in blocks)
+    )
+
+
+def install_runtime(runtime):
+    path = runtime_settings_path(runtime)
+    data = load_settings(path)
+    hooks = data.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise ValueError(f"{path}: hooks must be an object")
     added = []
-    for ev in HOOK_EVENTS:
-        existing = hooks.get(ev, [])
-        already = any(any(h.get(MARKER) for h in b.get("hooks", [])) for b in existing)
-        if already: continue
-        existing.append(hook_block_for())
-        hooks[ev] = existing
-        added.append(ev)
-    save_settings(s)
-    print(f"installed hooks for: {', '.join(added) if added else '(none — already present)'}")
-    print(f"settings written: {SETTINGS}")
-    print()
-    print("Note: only NEW Claude Code sessions pick up hook changes (settings.json).")
-    print("Preset/voice/mapping/session changes ARE live — no Claude restart needed.")
+    for event in RUNTIME_EVENTS[runtime]:
+        blocks = hooks.get(event, [])
+        if not isinstance(blocks, list):
+            raise ValueError(f"{path}: hooks.{event} must be an array")
+        if any(block_has_claudio(block, runtime) for block in blocks):
+            continue
+        blocks.append(hook_block_for(runtime))
+        hooks[event] = blocks
+        added.append(event)
+    save_settings(path, data)
+    return path, added
 
-def cmd_uninstall():
-    s = load_settings()
-    hooks = s.get("hooks", {})
+
+def uninstall_runtime(runtime):
+    path = runtime_settings_path(runtime)
+    if not path.exists():
+        return path, []
+    data = load_settings(path)
+    hooks = data.get("hooks", {})
+    if not isinstance(hooks, dict):
+        raise ValueError(f"{path}: hooks must be an object")
     removed = []
-    for ev in list(hooks.keys()):
-        new_blocks = []
-        for block in hooks[ev]:
-            new_handlers = [h for h in block.get("hooks", []) if not h.get(MARKER)]
-            if new_handlers != block.get("hooks", []):
+    for event in list(hooks):
+        blocks = hooks[event]
+        if not isinstance(blocks, list):
+            continue
+        kept_blocks = []
+        for block in blocks:
+            if not isinstance(block, dict):
+                kept_blocks.append(block)
+                continue
+            old_handlers = block.get("hooks", [])
+            new_handlers = [h for h in old_handlers
+                            if not handler_is_claudio(h, runtime)]
+            if len(new_handlers) != len(old_handlers):
+                removed.append(event)
                 if new_handlers:
-                    block["hooks"] = new_handlers
-                    new_blocks.append(block)
-                removed.append(ev)
+                    updated = dict(block)
+                    updated["hooks"] = new_handlers
+                    kept_blocks.append(updated)
             else:
-                new_blocks.append(block)
-        if new_blocks:
-            hooks[ev] = new_blocks
+                kept_blocks.append(block)
+        if kept_blocks:
+            hooks[event] = kept_blocks
         else:
-            del hooks[ev]
+            del hooks[event]
     if not hooks:
-        s.pop("hooks", None)
-    save_settings(s)
-    print(f"removed claudio hooks from: {', '.join(sorted(set(removed))) if removed else '(none)'}")
+        data.pop("hooks", None)
+    if removed:
+        save_settings(path, data)
+    return path, sorted(set(removed))
+
+
+def detected_runtimes():
+    found = []
+    for runtime in SUPPORTED_RUNTIMES:
+        path = runtime_settings_path(runtime)
+        if path.parent.exists() or shutil.which(RUNTIME_EXECUTABLES[runtime]):
+            found.append(runtime)
+    return found
+
+
+def requested_runtimes(args, *, uninstall=False):
+    names = [arg[2:] if arg.startswith("--") else arg for arg in args]
+    if names and "all" in names:
+        return list(SUPPORTED_RUNTIMES)
+    if names:
+        unknown = [name for name in names if name not in SUPPORTED_RUNTIMES]
+        if unknown:
+            print(f"unknown agent: {', '.join(unknown)}")
+            print("usage: claudio install [claude|codex|gemini|all] ...")
+            return []
+        return list(dict.fromkeys(names))
+    if uninstall:
+        return [runtime for runtime in SUPPORTED_RUNTIMES
+                if runtime_settings_path(runtime).exists()]
+    # Preserve the old zero-argument behavior when nothing can be detected,
+    # while installing every agent that is actually present on mixed setups.
+    return detected_runtimes() or ["claude"]
+
+
+def cmd_install(args):
+    runtimes = requested_runtimes(args)
+    if not runtimes:
+        return
+    installed_codex = False
+    for runtime in runtimes:
+        try:
+            path, added = install_runtime(runtime)
+        except Exception as exc:
+            print(f"✗ {RUNTIME_LABELS[runtime]}: {exc}")
+            continue
+        installed_codex = installed_codex or runtime == "codex"
+        detail = f"{len(added)} events" if added else "already installed"
+        print(f"✓ {RUNTIME_LABELS[runtime]}: {detail}  — {path}")
+    print("\nStart a new agent session to load hook changes; sound settings stay live.")
+    if installed_codex:
+        print("Codex: open /hooks once and trust the Claudio hook definitions.")
+
+
+def cmd_uninstall(args):
+    runtimes = requested_runtimes(args, uninstall=True)
+    if not runtimes:
+        print("no supported agent settings found")
+        return
+    for runtime in runtimes:
+        try:
+            path, removed = uninstall_runtime(runtime)
+        except Exception as exc:
+            print(f"✗ {RUNTIME_LABELS[runtime]}: {exc}")
+            continue
+        detail = f"{len(removed)} events" if removed else "not installed"
+        print(f"✓ {RUNTIME_LABELS[runtime]}: {detail}  — {path}")
 
 # ---------- drone control ----------
 
@@ -391,17 +547,17 @@ def cmd_doctor(args):
         cfg = load_config(); save_config(cfg); line(True, "config writable")
     except Exception as e:
         line(False, "config writable", str(e))
-    # 6. hooks (manual install only — plugin hooks are managed by Claude Code)
-    s = load_settings(); wired = []
-    for ev, blocks in s.get("hooks", {}).items():
-        for b in blocks:
-            if any(h.get(MARKER) for h in b.get("hooks", [])): wired.append(ev); break
+    # 6. hooks (manual installs only; plugin hooks are host-managed)
+    wired = {runtime: installed_hook_events(runtime)
+             for runtime in SUPPORTED_RUNTIMES}
+    wired = {runtime: events for runtime, events in wired.items() if events}
     if wired:
-        line(True, "hooks wired (manual install)", f"{len(set(wired))} events")
+        for runtime, events in wired.items():
+            line(True, f"{RUNTIME_LABELS[runtime]} hooks", f"{len(events)} events")
     else:
-        print("  • hooks: none in ~/.claude/settings.json — that's expected if you")
-        print("        installed the plugin (Claude Code manages those). Otherwise run")
-        print("        ./bin/claudio install")
+        print("  • hooks: no manual Claudio hooks found — that's expected for a")
+        print("        plugin install. Otherwise run `claudio install` (auto-detect),")
+        print("        or `claudio install codex` / `claudio install gemini`.")
 
     if fix and not wavs and have_np:
         render = PRESETS / name / "render.py"
@@ -410,7 +566,7 @@ def cmd_doctor(args):
             r = subprocess_run_render(render)
             print("  done." if r else "  render failed — see output above.")
 
-    print("\n" + ("✓ all set — start (or restart) a Claude Code session and listen."
+    print("\n" + ("✓ all set — start (or restart) an agent session and listen."
                   if ok else "✗ fix the ✗ items above, then run `claudio doctor` again."))
     return 0 if ok else 1
 
@@ -426,14 +582,6 @@ def subprocess_run_render(render_path):
         print(f"  {e}", file=sys.stderr); return False
 
 def cmd_status():
-    s = load_settings()
-    hooks = s.get("hooks", {})
-    events = []
-    for ev, blocks in hooks.items():
-        for b in blocks:
-            for h in b.get("hooks", []):
-                if h.get(MARKER):
-                    events.append(ev); break
     cfg = load_config()
     name = cfg.get("preset", "meadow")
     preset = load_preset(name)
@@ -446,7 +594,12 @@ def cmd_status():
         print(f"  drone:         {preset.get('drone') or 'none'}")
         print(f"  voices:        {', '.join(preset.get('voices', {}).keys())}")
     print(f"available:       {', '.join(list_preset_names()) or '(none)'}")
-    print(f"hooks installed: {', '.join(sorted(set(events))) if events else '(none)'}")
+    hook_bits = []
+    for runtime in SUPPORTED_RUNTIMES:
+        events = installed_hook_events(runtime)
+        if events:
+            hook_bits.append(f"{RUNTIME_LABELS[runtime]} ({len(events)})")
+    print(f"manual hooks:    {', '.join(hook_bits) if hook_bits else '(none; plugin hooks may be active)'}")
     print(f"drone:           {'running pid='+str(pid) if pid else 'stopped'}")
     print(f"master_gain:     {cfg.get('master_gain', preset.get('master_gain', 0.5) if preset else 0.5)}")
     print(f"drone_gain:      {cfg.get('drone_gain', preset.get('drone_gain', 0.45) if preset else 0.45)}")
@@ -974,19 +1127,22 @@ def cmd_test(voice=None):
     clear_mioi(name)
     events = preset.get("events", {})
     sequence = []
-    if "SessionStart" in events:     sequence.append({"hook_event_name": "SessionStart", "session_id": "test"})
-    if "UserPromptSubmit" in events: sequence.append({"hook_event_name": "UserPromptSubmit", "session_id": "test"})
-    if "PreToolUse" in events:
+    has_event = lambda event: bool(hook_events.event_spec(events, event))
+    if has_event("SessionStart"):     sequence.append({"hook_event_name": "SessionStart", "session_id": "test"})
+    if has_event("UserPromptSubmit"): sequence.append({"hook_event_name": "UserPromptSubmit", "session_id": "test"})
+    if has_event("PreToolUse"):
         sequence.append({"hook_event_name": "PreToolUse", "tool_name": "Read", "session_id": "test"})
         for t in (events["PreToolUse"].get("by_tool") or {}):
             sequence.append({"hook_event_name": "PreToolUse", "tool_name": t, "session_id": "test"})
-    if "PostToolUse" in events:
+    if has_event("PermissionRequest"): sequence.append({"hook_event_name": "PermissionRequest", "tool_name": "Bash", "session_id": "test"})
+    if has_event("PostToolUse"):
         sequence.append({"hook_event_name": "PostToolUse", "tool_name": "Read", "session_id": "test"})
         for t in (events["PostToolUse"].get("by_tool") or {}):
             sequence.append({"hook_event_name": "PostToolUse", "tool_name": t, "session_id": "test"})
-    if "SubagentStop" in events:     sequence.append({"hook_event_name": "SubagentStop", "session_id": "test"})
-    if "Stop" in events:             sequence.append({"hook_event_name": "Stop", "session_id": "test"})
-    if "SessionEnd" in events:       sequence.append({"hook_event_name": "SessionEnd", "session_id": "test"})
+    for event in ("SubagentStart", "SubagentStop", "Stop", "Notification",
+                  "PreCompact", "PostCompact", "SessionEnd"):
+        if has_event(event):
+            sequence.append({"hook_event_name": event, "session_id": "test"})
 
     if voice:
         from importlib.util import spec_from_file_location, module_from_spec
@@ -1542,7 +1698,7 @@ def cmd_event(args):
 _DEMO_SCRIPT = [
     ("SessionStart",     None,           1.6, "session begins"),
     ("UserPromptSubmit", None,           1.1, "you ask a question"),
-    ("PreToolUse",       "Read",         0.3, "claude opens a file"),
+    ("PreToolUse",       "Read",         0.3, "agent opens a file"),
     ("PostToolUse",      "Read",         1.6, "  …reads it"),
     ("PreToolUse",       "Bash",         0.3, "shell command"),
     ("PostToolUse",      "Bash",         1.4, "  …completes"),
@@ -1557,7 +1713,7 @@ _DEMO_SCRIPT = [
     ("PostToolUse",      "MultiEdit",    2.5, "  …complete"),
     ("PreToolUse",       "Bash",         0.3, "test command"),
     ("PostToolUse",      "Bash",         3.5, "  …passes"),
-    ("Stop",             None,           5.0, "claude finishes"),
+    ("Stop",             None,           5.0, "agent finishes"),
     ("SessionEnd",       None,           0.0, "session over"),
 ]
 
@@ -1777,7 +1933,7 @@ def cmd_record(args):
             return
     secs = max(1, min(rec.MAX_SECS, secs))
     drone_note = "  🌫️ drone bed: on (fades in/out)" if drone else ""
-    print(f"🔴 Recording up to {secs}s of Claudio — go drive your Claude sessions. "
+    print(f"🔴 Recording up to {secs}s of Claudio — go drive your agent sessions. "
           f"Ctrl-C to stop early.{drone_note}\n")
     def prog(rem, n):
         sys.stdout.write(f"\r   ⏺  {rem:5.1f}s left  ·  {n} sound{'s' if n != 1 else ''} captured    ")
@@ -1801,8 +1957,8 @@ def cmd_record(args):
 def main(argv):
     if not argv: argv = ["status"]
     cmd = argv[0]; args = argv[1:]
-    if   cmd == "install":              cmd_install()
-    elif cmd == "uninstall":            cmd_uninstall()
+    if   cmd == "install":              cmd_install(args)
+    elif cmd == "uninstall":            cmd_uninstall(args)
     elif cmd == "start":                cmd_start()
     elif cmd == "stop":                 cmd_stop()
     elif cmd == "drone":                cmd_drone(args)
