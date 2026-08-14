@@ -34,7 +34,18 @@ TIMELINE = timeline_mod.TIMELINE                      # shared with timeline.py 
 TIMELINE_MAX_EVENTS = 20000                          # cap a marathon session's file growth
 STATE.mkdir(exist_ok=True); LOGS.mkdir(exist_ok=True)
 
-DEFAULT_PRESET = "meadow"
+DEFAULT_PRESET = "whittle"
+# Out-of-box config, used whenever config.json doesn't exist yet — which is
+# every fresh install, including Codex/Gemini plugin installs that never run
+# install.py. One source of truth: cli.py, webui.py, and install.py import it.
+# No master_gain here on purpose: the preset's own master_gain governs.
+DEFAULT_CONFIG = {
+    "preset": DEFAULT_PRESET,
+    "drone_gain": 0.0,
+    "quant": {"enabled": False, "bpm": 120.0, "grid": 0.5},
+    "progression": {"preset": "pop", "steps": ["A", "E", "F#m", "D"],
+                    "enabled": True},
+}
 SESSION_TTL_S = 4 * 3600   # prune sessions idle longer than this
 
 def log(msg):
@@ -85,7 +96,9 @@ def _save(p, d):
     tmp.write_text(json.dumps(d, indent=2))
     tmp.rename(p)
 
-def read_config(): return _load(CONFIG, {})
+def read_config():
+    cfg = _load(CONFIG, None)
+    return cfg if isinstance(cfg, dict) else json.loads(json.dumps(DEFAULT_CONFIG))
 
 def root_offset(cfg=None):
     """Global live transpose in semitones off A (the rendered root), clamped to

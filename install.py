@@ -9,8 +9,8 @@ Run from a fresh clone:
 This will:
   1. Verify dependencies (Python 3, numpy, and an audio player for your OS).
   2. Render samples for every preset under presets/.
-  3. Write a starter config.json (preset=meadow, master 0.55, drone 0.0)
-     unless one already exists.
+  3. Write a starter config.json (preset=whittle, pop chord cycle on,
+     drone 0.0) unless one already exists.
   4. Print the next steps (multi-agent hooks / start / tune).
 
 Re-run any time to regenerate samples (existing samples are overwritten).
@@ -22,15 +22,11 @@ HERE = Path(__file__).resolve().parent
 PRESETS = HERE / "presets"
 CONFIG = HERE / "config.json"
 
-# Ships with these defaults. Mirrors the curator's working setup:
-# meadow as the default preset, master 0.55, drone fully off, quant primed
-# but disabled. Users can `claudio reset` to restore this exact state.
-DEFAULT_CONFIG = {
-    "preset": "meadow",
-    "master_gain": 0.55,
-    "drone_gain": 0.0,
-    "quant": {"enabled": False, "bpm": 120.0, "grid": 0.5},
-}
+# Shipped defaults mirror the curator's working setup: whittle as the default
+# preset (volume follows the preset), drone fully off, quant primed but
+# disabled, and the pop chord cycle (A E F#m D) on. The dict itself lives in
+# event.py (imported below, after the sys.path insert) so hooks, CLI, web,
+# and installer can't drift. Users can `claudio reset` to restore this state.
 
 def step(msg):
     print(f"\n→ {msg}")
@@ -92,10 +88,11 @@ step("Writing starter config (only if config.json doesn't exist)")
 if CONFIG.exists():
     print(f"  config.json already present — leaving it alone")
 else:
-    CONFIG.write_text(json.dumps(DEFAULT_CONFIG, indent=2) + "\n")
-    print(f"  wrote {CONFIG.name} with preset={DEFAULT_CONFIG['preset']}, "
-          f"master_gain={DEFAULT_CONFIG['master_gain']}, "
-          f"drone_gain={DEFAULT_CONFIG['drone_gain']}")
+    import event as event_mod
+    CONFIG.write_text(json.dumps(event_mod.DEFAULT_CONFIG, indent=2) + "\n")
+    print(f"  wrote {CONFIG.name} with preset={event_mod.DEFAULT_CONFIG['preset']}, "
+          f"drone_gain={event_mod.DEFAULT_CONFIG['drone_gain']}, "
+          f"chords=pop (A E F#m D)")
 
 claudio = HERE / "bin" / ("claudio.cmd" if sys.platform.startswith("win") else "claudio")
 print()

@@ -43,7 +43,7 @@ The hooks wire themselves and your next session starts playing. Each preset rend
 
 ## 🎧 Listen first
 
-Pick the room you want to work in. **`meadow` is the default** — bright, friendly, no drone. Switch any time, live, no restart:
+Pick the room you want to work in. **`whittle` is the default** — warm wooden taps and celeste chimes, no drone, with a gentle four-chord cycle turning underneath. Switch any time, live, no restart:
 
 ```bash
 claudio preset use cathedral
@@ -51,7 +51,12 @@ claudio preset use cathedral
 
 A few of the flagship rooms:
 
-### 🌳  `meadow` — the happy one *(default)*
+### 🪵  `whittle` — the default one
+> *Warm felt taps and knuckle knocks on a wooden desk, answered by celeste chimes and a singing kalimba-mallet over a soft sub-bass. A-major pentatonic — cozy, tactile, never harsh.*
+
+The room every fresh install wakes up in — on Claude Code, Codex, and Gemini CLI alike. Dry, in-the-room wood carries the tool calls; bright melodic voices float above it; the bass grounds it without ever turning dark or busy. Out of the box the four-chord pop cycle (A–E–F♯m–D) turns slowly underneath, so a long session quietly becomes a song.
+
+### 🌳  `meadow` — the happy one
 > *Wooden felt-mallets and kalimba in a sunlit room. A-major pentatonic — universal happy mode, no possible dissonance.*
 
 Bright, satisfying, soft attacks. The "thock" of felt on wood for tool calls, kalimba tines for file edits, a small bird-chirp for shell commands, a 9-second major-triad bloom when the agent finishes. Like a music box in a sunny room.
@@ -84,12 +89,12 @@ This is the part you didn't know you wanted. Claudio routes sound **per session*
 
 1. **Session pin** — `claudio session pin <id> cathedral` → that one terminal, forever
 2. **Directory rule** — `claudio rule add "/Users/me/quiet*" rainfall` → every session under that path
-3. **Global default** — `claudio preset use meadow` → the catch-all
+3. **Global default** — `claudio preset use whittle` → the catch-all
 
 ```bash
 claudio sessions
 #  #  sid       pin  preset      ago    src       cwd
-#  1  33159931       meadow      0m     default   ~/Projects/shipping-app
+#  1  33159931       whittle     0m     default   ~/Projects/shipping-app
 #  2  ab12cd34  📌    rainfall    3m     pin       ~/Projects/quiet-stuff
 ```
 
@@ -112,7 +117,7 @@ A "warm nocturne observatory" you'll actually want to leave open:
 - 🔊 **The Sounds tab puts cause and effect in one view** — "your agent does this → you hear that" up top, the full voice rack right below. Hover any event and hit **✎** to jump straight to that voice's controls; clicking a constellation orb does the same. Three tabs total: **Sounds · Music · Setup**.
 - 🔭 **Browse 40 presets** in a searchable gallery, audition with one click.
 - 🎵 **Music tab** — global scale override, quantize-to-tempo, MIDI song mode, and a live **root-note** readout.
-- 🎶 **Chord progressions** — cycle the whole room through the four-chord pop song (I–V–vi–IV), doo-wop, the Andalusian cadence, Pachelbel's Canon, or a lo-fi ii–V–I–vi — or build your own from thirteen chords. The live chord glows in the Music tab and sweeps toward the next change. No daemon, no clock process: the chord is pure wall-time math, so every session and the browser always agree on where you are in the cycle. The drone holds its A pedal underneath — the classic ambient move — or flip **Drone follows chords** (Setup tab, `claudio drone follow on`) and the bed walks the progression's roots with you. And if you've mic-jammed to a new key, the whole progression transposes too. CLI: `claudio chords pop`, `claudio chords Am F C G`, `claudio chords every 12`, `claudio chords off`.
+- 🎶 **Chord progressions** — cycle the whole room through the four-chord pop song (I–V–vi–IV), doo-wop, the Andalusian cadence, Pachelbel's Canon, or a lo-fi ii–V–I–vi — or build your own from thirteen chords. The live chord glows in the Music tab and sweeps toward the next change. No daemon, no clock process: the chord is pure wall-time math, so every session and the browser always agree on where you are in the cycle. The drone holds its A pedal underneath — the classic ambient move — or flip **Drone follows chords** (Setup tab, `claudio drone follow on`) and the bed walks the progression's roots with you. And if you've mic-jammed to a new key, the whole progression transposes too. The pop cycle is on out of the box; `claudio chords off` returns the room to a static A. CLI: `claudio chords pop`, `claudio chords Am F C G`, `claudio chords every 12`, `claudio chords off`.
 - 🎤 **Jam with the room** — hit **Listen** and Claudio tunes its key to whatever's around you. (See below.)
 - 🎨 **Make it yours** — the **⋯ → Options** menu re-skins the whole console to any accent color (six presets or a custom hue — orbs, glows, sparklines, everything), and sets headphone mode, mic monitoring, and how lively the constellation feels. Saved per-browser.
 

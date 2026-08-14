@@ -172,15 +172,13 @@ def save_json(p, d):
     tmp.write_text(json.dumps(d, indent=2) + "\n")
     tmp.rename(p)
 
-DEFAULT_PRESET = "meadow"
-DEFAULT_CONFIG = {
-    "preset": DEFAULT_PRESET,
-    "master_gain": 0.55,
-    "drone_gain": 0.0,
-    "quant": {"enabled": False, "bpm": 120.0, "grid": 0.5},
-}
+import event as event_mod  # noqa: E402  (owns DEFAULT_CONFIG so hooks/CLI/web can't drift)
+DEFAULT_PRESET = event_mod.DEFAULT_PRESET
+DEFAULT_CONFIG = event_mod.DEFAULT_CONFIG
 
-def load_config(): return load_json(CONFIG, {})
+def load_config():
+    cfg = load_json(CONFIG, None)
+    return cfg if isinstance(cfg, dict) else json.loads(json.dumps(DEFAULT_CONFIG))
 def save_config(d): save_json(CONFIG, d)
 def active_preset_name(): return load_config().get("preset", DEFAULT_PRESET)
 def list_preset_names():
@@ -492,7 +490,7 @@ def cmd_on():
     cfg = load_config()
     cfg.pop("muted", None)
     save_config(cfg)
-    name = cfg.get("preset", "meadow")
+    name = cfg.get("preset", DEFAULT_PRESET)
     preset = load_preset(name)
     # auto-start drone if active preset has one
     if preset and preset.get("drone") and not drone_pid():
@@ -583,7 +581,7 @@ def subprocess_run_render(render_path):
 
 def cmd_status():
     cfg = load_config()
-    name = cfg.get("preset", "meadow")
+    name = cfg.get("preset", DEFAULT_PRESET)
     preset = load_preset(name)
     pid = drone_pid()
     muted = cfg.get("muted", False)
@@ -704,7 +702,8 @@ def cmd_reset(args):
         print("This will:")
         print(f"  · restore preset.json for ALL presets from preset.default.json")
         print(f"  · rewrite config.json to shipped defaults "
-              f"(preset={DEFAULT_PRESET}, master_gain=0.55, drone_gain=0.0)")
+              f"(preset={DEFAULT_PRESET}, drone_gain=0.0, chords=pop on, "
+              f"volume follows the preset)")
         print(f"  · clear song positions, channel overrides, global song")
         print(f"  · clear session pins (sessions.json) and cwd rules (rules.json)")
         print(f"  · NOT touch installed hooks, samples, imported songs, or logs")
@@ -1754,6 +1753,7 @@ def cmd_demo(args):
 
 def _audition_blurbs():
     return {
+        "whittle":   "warm felt taps + celeste chimes + soft sub-bass — the default",
         "meadow":    "bright, happy, felt-mallets in a sunlit room",
         "cathedral": "modal drone bed; airy plucks; the lush one",
         "rainfall":  "sparse drops, near-silence — silence as canvas",
@@ -1766,7 +1766,7 @@ def cmd_audition(args):
     Doesn't change config.json unless --pick is passed and the user chooses.
     Safe to run any time."""
     blurbs = _audition_blurbs()
-    order = ["meadow", "cathedral", "rainfall", "koto"]
+    order = ["whittle", "meadow", "cathedral", "rainfall", "koto"]
     available = [n for n in order if n in list_preset_names()]
     if not available:
         print("no presets installed"); return

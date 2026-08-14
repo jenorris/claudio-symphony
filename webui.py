@@ -18,6 +18,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import audio  # noqa: E402  (cross-platform playback + process helpers)
 import hook_events  # noqa: E402
+import event as event_mod  # noqa: E402  (owns DEFAULT_CONFIG/DEFAULT_PRESET)
+DEFAULT_PRESET = event_mod.DEFAULT_PRESET
+DEFAULT_CONFIG = event_mod.DEFAULT_CONFIG
 PRESETS = HERE / "presets"
 STATE = HERE / "state"
 CONFIG = HERE / "config.json"
@@ -73,9 +76,11 @@ def save_json(p, d):
     tmp.write_text(json.dumps(d, indent=2) + "\n")
     tmp.rename(p)
 
-def load_config(): return load_json(CONFIG, {})
+def load_config():
+    cfg = load_json(CONFIG, None)
+    return cfg if isinstance(cfg, dict) else json.loads(json.dumps(DEFAULT_CONFIG))
 def save_config(d): save_json(CONFIG, d)
-def active_preset_name(): return load_config().get("preset", "meadow")
+def active_preset_name(): return load_config().get("preset", DEFAULT_PRESET)
 
 def list_preset_names():
     if not PRESETS.exists(): return []
@@ -243,7 +248,7 @@ def drone_state(cfg, active):
 
 def full_state():
     cfg = load_config()
-    active = cfg.get("preset", "meadow")
+    active = cfg.get("preset", DEFAULT_PRESET)
     return {
         "active": active,
         "muted": bool(cfg.get("muted")),
@@ -366,10 +371,10 @@ def delete_custom_preset(name):
         return {"ok": False, "msg": "not found"}
     if not _is_custom(name):
         return {"ok": False, "msg": "only presets you built can be deleted"}
-    # if it's the global default, fall back to meadow
+    # if it's the global default, fall back to the shipped default preset
     cfg = load_config()
     if cfg.get("preset") == name:
-        cfg["preset"] = "meadow" if (PRESETS / "meadow").exists() else (list_preset_names() or ["meadow"])[0]
+        cfg["preset"] = DEFAULT_PRESET if (PRESETS / DEFAULT_PRESET).exists() else (list_preset_names() or [DEFAULT_PRESET])[0]
         save_config(cfg)
     # drop references in sessions pins + cwd rules
     try:
@@ -650,7 +655,7 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = load_config(); cfg["drone_gain"] = round(clamp(float(b["gain"]), 0, 1), 3); save_config(cfg)
                 return self._send(200, {"ok": True, "drone_gain": cfg["drone_gain"]})
             if path == "/api/drone/start":
-                cfg = load_config(); active = cfg.get("preset", "meadow")
+                cfg = load_config(); active = cfg.get("preset", DEFAULT_PRESET)
                 p = load_preset(active) or {}
                 if not p.get("drone"):
                     return self._send(200, {"ok": False, "msg": f"'{active}' has no drone"})
@@ -670,7 +675,7 @@ class Handler(BaseHTTPRequestHandler):
                     time.sleep(0.3)
                 audio.stop_drone()        # silence the in-flight player now
                 cfg = load_config()
-                return self._send(200, {"ok": True, "drone": drone_state(cfg, cfg.get("preset", "meadow"))})
+                return self._send(200, {"ok": True, "drone": drone_state(cfg, cfg.get("preset", DEFAULT_PRESET))})
             if path == "/api/drone/follow":
                 # drone walks the chord progression's roots instead of holding A
                 cfg = load_config(); cfg["drone_chords"] = bool(b.get("on")); save_config(cfg)
