@@ -23,6 +23,8 @@ import song as song_mod  # noqa: E402  (sibling module, must come after sys.path
 import audio  # noqa: E402  (cross-platform playback backend; same path insert)
 import timeline as timeline_mod  # noqa: E402  (owns the timeline dir + safe_sid; reader must match this writer)
 import hook_events  # noqa: E402  (normalizes Claude/Codex/Gemini lifecycle names)
+import hook_adapter  # noqa: E402  (adapter: agent hook payloads → SpanEvent)
+import spans  # noqa: E402  (the normalized event the engine consumes)
 import stateio  # noqa: E402  (cross-process JSON transactions)
 import config_store  # noqa: E402
 import music  # noqa: E402
@@ -695,18 +697,7 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
 
 # ---------- event mapping ----------
 
-def is_failure(payload):
-    resp = payload.get("tool_response")
-    if isinstance(resp, dict):
-        if (resp.get("is_error") or resp.get("isError") or resp.get("error")
-                or resp.get("success") is False):
-            return True
-        exit_code = resp.get("exit_code", resp.get("exitCode"))
-        if isinstance(exit_code, int) and exit_code != 0:
-            return True
-    if payload.get("tool_error"):
-        return True
-    return False
+is_failure = hook_adapter.is_failure   # back-compat alias
 
 def mapping_event_name(event_name):
     """Reuse the existing PostToolUse mapping for Claude's failure event.
@@ -718,16 +709,20 @@ def mapping_event_name(event_name):
     """
     return music.mapping_event_name(event_name)
 
-def resolve_voice(preset, event_name, payload):
+def resolve_voice(preset, span, payload=None):
+    """Pick the voice a span plays. ``span`` is a ``spans.SpanEvent``; the
+    legacy ``(preset, hook_event_name, payload)`` form is adapted first."""
+    if not isinstance(span, spans.SpanEvent):
+        span = hook_adapter.to_span(dict(payload or {}, hook_event_name=span))
+    slot = spans.slot(span)
     events = preset.get("events", {})
-    spec = hook_events.event_spec(events, mapping_event_name(event_name))
+    spec = hook_events.event_spec(events, mapping_event_name(slot))
     if not spec:
         return None
-    if event_name == "PostToolUseFailure" or (event_name == "PostToolUse" and is_failure(payload)):
+    if span.failed and mapping_event_name(slot) == "PostToolUse":
         return spec.get("on_failure") or spec.get("default")
-    tool = payload.get("tool_name", "")
-    runtime_tool = payload.get("runtime_tool_name", "")
     by_tool = spec.get("by_tool") or {}
+    runtime_tool, tool = span.runtime_tool, span.tool
     if runtime_tool and runtime_tool in by_tool:
         return by_tool[runtime_tool]
     if tool and tool in by_tool:
@@ -737,22 +732,16 @@ def resolve_voice(preset, event_name, payload):
 # ---------- main handler ----------
 
 def handle(payload):
-    raw_event = payload.get("hook_event_name") or payload.get("event") or "unknown"
-    raw_tool = payload.get("tool_name", "")
-    event = hook_events.canonical_event_name(raw_event)
-    tool = hook_events.canonical_tool_name(raw_tool)
-    # Route every supported runtime through one stable preset vocabulary. Keep
-    # the originals available for logs/debugging without making presets learn
-    # Gemini's or Codex's transport-specific names.
-    payload = dict(payload)
-    payload["hook_event_name"] = event
-    payload["tool_name"] = tool
-    if raw_event != event:
-        payload["runtime_event_name"] = raw_event
-    if raw_tool != tool:
-        payload["runtime_tool_name"] = raw_tool
-    session = payload.get("session_id", "")
-    cwd = payload.get("cwd", "")
+    """Hook entry point: adapt an agent hook payload, then play it."""
+    handle_span(hook_adapter.to_span(payload))
+
+def handle_span(span):
+    """Play one normalized event. Every adapter ends here."""
+    event = spans.label(span)
+    slot = spans.slot(span)
+    tool = span.tool
+    session = span.session
+    cwd = span.cwd
 
     # Global mute — short-circuit before any work. Toggled via `claudio off/on`.
     if read_config().get("muted"):
@@ -809,7 +798,7 @@ def handle(payload):
     # you can replay your whole workflow through any preset, spot the heavy
     # traffic, and share a few-KB file instead of a WAV. (Audio capture for the
     # WAV path stays separate, in play() → events.jsonl.)
-    _timeline_log(session, event, tool, is_failure(payload))
+    _timeline_log(session, event, tool, span.failed)
 
     # Per-preset quant override: preset.json may carry a "quant" block that
     # overrides the global config.json quant settings on a per-preset basis,
@@ -832,10 +821,10 @@ def handle(payload):
 
     # Per-event effect block: preset.json events.<name> may carry an
     # `effect: {delay: {ms, feedback, count}}` block, applied at trigger time.
-    spec = hook_events.event_spec(preset.get("events", {}), mapping_event_name(event)) or {}
+    spec = hook_events.event_spec(preset.get("events", {}), mapping_event_name(slot)) or {}
     event_effect = spec.get("effect") if isinstance(spec, dict) else None
 
-    voice = resolve_voice(preset, event, payload)
+    voice = resolve_voice(preset, span)
     trigger(preset_name, preset, voice, song_name=song_name,
             quant_override=preset_quant,
             scale_override_pcs=override_pcs,

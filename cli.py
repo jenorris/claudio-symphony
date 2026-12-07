@@ -24,6 +24,7 @@ Setup
   cache clear preset <name>        Clear generated samples for one built-in preset
   start                            Start the drone daemon for the active preset (no-op if no drone)
   stop                             Stop the drone process and kill afplay
+  otel [start|stop|status] [--port N]  OTLP/HTTP JSON span receiver on 127.0.0.1 (adapter 2)
   drone [on|off|status]            Drone bed — always follows the live root note (~½s retune)
   drone follow on|off              Drone also walks the chord progression's roots (off = A pedal)
   regen [preset]                   Re-render samples for a preset (active if unspecified)
@@ -165,6 +166,7 @@ RULES_FILE = paths.RULES_FILE
 EVENT_PATH = str(HERE / "event.py")
 DRONE_PATH = str(HERE / "drone.py")
 TUNE_PATH = str(HERE / "tune.py")
+OTLP_PATH = str(HERE / "otlp_adapter.py")
 RENDER_WORKER_PATH = str(HERE / "render_worker.py")
 PID_FILE = STATE / "drone.pid"
 
@@ -446,6 +448,54 @@ def cmd_start():
     time.sleep(0.4)
     pid = drone_pid()
     print(f"drone started pid={pid}" if pid else f"launch attempted; check {LOGS / 'drone.log'}")
+
+def otel_pid():
+    import otlp_adapter
+    pid_file, _ = otlp_adapter._paths()
+    try:
+        pid = int(pid_file.read_text().strip())
+        return pid if audio.pid_alive(pid) else None
+    except Exception:
+        return None
+
+def cmd_otel(args):
+    """OTLP receiver (adapter 2): claudio otel [start|stop|status] [--port N]."""
+    import otlp_adapter
+    sub = args[0] if args else "status"
+    cfg = otlp_adapter.settings(load_config())
+    port = int(args[args.index("--port") + 1]) if "--port" in args else int(cfg["port"])
+    pid = otel_pid()
+    if sub == "start":
+        if pid:
+            print(f"otel receiver already running pid={pid}"); return
+        LOGS.mkdir(parents=True, exist_ok=True)
+        audio.spawn_python(OTLP_PATH, ["--port", port], detached=True,
+                           log_file=str(LOGS / "otel.out"))
+        for _ in range(20):
+            time.sleep(0.1)
+            pid = otel_pid()
+            if pid: break
+        print(f"otel receiver started pid={pid} on http://127.0.0.1:{port}/v1/traces"
+              if pid else f"launch attempted; check {LOGS / 'otel.out'}")
+        return
+    if sub == "stop":
+        if not pid:
+            print("otel receiver not running"); return
+        audio.terminate_pid(pid)
+        print(f"otel receiver stopped pid={pid}")
+        return
+    _, status_file = otlp_adapter._paths()
+    stats = load_json(status_file, {}) if pid else {}
+    if not pid:
+        print(f"otel receiver: off · port {port} · rate {cfg['rate_per_s']}/s burst {cfg['burst']}"
+              f" sample {cfg['sample']}")
+        return
+    print(f"otel receiver: running pid={pid} · http://127.0.0.1:{stats.get('port', port)}/v1/traces")
+    print(f"  spans received {stats.get('received', 0)} · played {stats.get('played', 0)}"
+          f" · dropped {stats.get('dropped', 0)} · rate-limited {stats.get('limited', 0)}"
+          f" · errors {stats.get('errors', 0)}")
+    print(f"  rate {cfg['rate_per_s']}/s burst {cfg['burst']} sample {cfg['sample']}"
+          f" · span_map {len(cfg['span_map'])} · drop rules {len(cfg['drop'])}")
 
 def cmd_drone(args):
     """Drone bed control. The drone always follows the live root note (mic-jam
@@ -2108,6 +2158,7 @@ def main(argv):
     elif cmd == "start":                cmd_start()
     elif cmd == "stop":                 cmd_stop()
     elif cmd == "drone":                cmd_drone(args)
+    elif cmd == "otel":                 cmd_otel(args)
     elif cmd in ("doctor", "check"):    sys.exit(cmd_doctor(args))
     elif cmd == "migrate":              cmd_migrate(args)
     elif cmd == "cache":                sys.exit(cmd_cache(args) or 0)

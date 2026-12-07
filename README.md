@@ -1,6 +1,8 @@
 # Claudio Symphony 🎼
 
 > **This is a fork.** Claudio Symphony was created by **[rmtbb](https://github.com/rmtbb)** — the original lives at **[rmtbb/claudio-symphony](https://github.com/rmtbb/claudio-symphony)**, and all the music, presets, and design are theirs. This fork grafts in **Ryan Decker**'s ([@allaspectsdev](https://github.com/allaspectsdev)) open PR [rmtbb/claudio-symphony#2](https://github.com/rmtbb/claudio-symphony/pull/2), "Harden web hooks and concurrent state" (authenticated loopback-only web console, path-traversal guards, cross-process state locking, preset import/export/undo, cache controls, no auto `pip install`), merged onto upstream `main` with its Codex and Gemini support intact. Please send improvements upstream.
+>
+> **Adapter split (proposed for upstream).** The sound engine now reads one normalized, OpenTelemetry-shaped event (`spans.SpanEvent`: name, kind start/end/event, status ok/error, duration, attributes, resource with `service.name` → Claudio session) instead of raw hook payloads. Sources plug in through adapters: `hook_adapter.py` maps Claude Code / Codex / Gemini hook payloads (`PreToolUse` → span start, `PostToolUse` → span end ok, `PostToolUseFailure` → span end error, `Stop` → root span end, everything else → span events), and `otlp_adapter.py` is a single local OTLP/HTTP JSON receiver (`claudio otel start`) so any instrumented app or collector can drive the music. Presets are unchanged (`events`, `by_tool`, `on_failure`, event fallbacks all work as before), plugin `hooks.json` and `claudio install` behave exactly as before, and there are no new dependencies. See [OpenTelemetry input](#-opentelemetry-input).
 
 > **Hear your coding-agent sessions.** Every tool call, file edit, and finished thought becomes a soft, in-key sound — ambient music that moves with Codex, Claude Code, or Gemini CLI.
 
@@ -339,6 +341,56 @@ presets/<your-preset>/
 There's a full [composer's brief](docs/SONIC_FRAMEWORK.md) covering scale choices, palette design, and the anti-machine-gun strategies (per-voice MIOI, pressure accumulators, voice stealing, reverb-as-glue). **If you build a room you love, open a PR — we'd genuinely love to hear it.**
 
 ---
+
+## 📡 OpenTelemetry input
+
+Agent hooks are one adapter; OTLP traces are another. Run one local receiver and point a collector (or any OTLP/HTTP exporter) at it:
+
+```bash
+claudio otel start            # 127.0.0.1:4319, POST /v1/traces (JSON)
+claudio otel status           # pid, port, received / played / dropped / rate-limited
+claudio otel stop
+```
+
+Each finished span plays like a tool call:
+
+| Span | Plays |
+|---|---|
+| has a parent | `PostToolUse` — tool slot is the `tool.name` (or `gen_ai.tool.name`) attribute, else the span name, so `by_tool` works |
+| error status | `PostToolUse`'s `on_failure` voice |
+| no parent (root) | `Stop` — the end of a turn or request |
+| listed in `otel.span_map` | the named event, e.g. `SessionStart`, `PreToolUse` |
+
+The resource's `service.name` is the Claudio session, so pins, rules and per-session scales apply per service. The receiver binds 127.0.0.1 only, accepts `Content-Type: application/json` (gzip OK), rejects browser `Origin`s and non-loopback `Host` headers (plus `host.docker.internal` for a collector in Docker Desktop), and caps bodies (4 MB by default, checked again after decompression). Protobuf is not decoded, so set the exporter's `encoding: json`.
+
+Collector exporter:
+
+```yaml
+exporters:
+  otlphttp/claudio:
+    endpoint: http://127.0.0.1:4319     # http://host.docker.internal:4319 from a Docker collector
+    encoding: json
+    compression: gzip
+service:
+  pipelines:
+    traces:
+      exporters: [otlphttp/claudio]     # add alongside your existing exporters
+```
+
+Tune it under `"otel"` in `config.json` (all keys optional):
+
+```json
+"otel": {
+  "port": 4319,
+  "rate_per_s": 4, "burst": 8, "sample": 1.0,
+  "span_map": { "agent.turn.end": "Stop", "agent.session.start": "SessionStart", "agent.tool.pre": "PreToolUse" },
+  "drop": [ { "agent.host": "claude-code" } ]
+}
+```
+
+- **Volume guard:** spans first pass `drop` (a rule matches when all its keys equal the span's attributes or resource), then `sample` (keep probability), then a per-`service.name` token bucket (`rate_per_s` sustained, `burst` peak). Failures and spans that play `Stop` always pass, so a noisy service thins out but never loses its errors or turn ends.
+- **`span_map`** is for sources that export lifecycle moments as parentless spans; without it, every root span would play `Stop`.
+- **Don't double up:** if the same agent drives both the hooks and a trace exporter, `drop` its spans here (or skip one of the two installs), or every tool call plays twice.
 
 ## ⚙️ How it actually works
 

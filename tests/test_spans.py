@@ -1,0 +1,236 @@
+import gzip
+import http.client
+import json
+import random
+import threading
+import unittest
+from http.server import HTTPServer
+
+import event
+import hook_adapter
+import otlp_adapter
+import spans
+
+PRESET = {
+    "events": {
+        "PreToolUse": {"default": "tap", "by_tool": {"Bash": "knock"}},
+        "PostToolUse": {"default": "chime", "on_failure": "thud", "by_tool": {"Bash": "bell"}},
+        "Stop": {"default": "bloom"},
+        "Notification": {"default": "ping"},
+        "SubagentStop": {"default": "bird"},
+    }
+}
+
+
+class HookNormalizerTests(unittest.TestCase):
+    def span(self, **payload):
+        return hook_adapter.to_span(dict({"session_id": "s1", "cwd": "/w"}, **payload))
+
+    def test_pre_tool_is_span_start(self):
+        s = self.span(hook_event_name="PreToolUse", tool_name="Bash")
+        self.assertEqual((s.kind, s.tool, s.session, s.cwd), (spans.START, "Bash", "s1", "/w"))
+        self.assertEqual(spans.slot(s), "PreToolUse")
+
+    def test_post_tool_ok_and_error(self):
+        ok = self.span(hook_event_name="PostToolUse", tool_name="Bash")
+        bad = self.span(hook_event_name="PostToolUse", tool_name="Bash",
+                        tool_response={"exit_code": 2})
+        self.assertEqual((ok.kind, ok.status, spans.slot(ok)), (spans.END, spans.OK, "PostToolUse"))
+        self.assertEqual((bad.status, spans.slot(bad)), (spans.ERROR, "PostToolUseFailure"))
+        self.assertEqual(spans.label(bad), "PostToolUse")    # timeline/activity unchanged
+
+    def test_failure_event_is_error_end(self):
+        s = self.span(hook_event_name="PostToolUseFailure", tool_name="Bash")
+        self.assertEqual((s.kind, s.status), (spans.END, spans.ERROR))
+
+    def test_stop_is_root_end(self):
+        s = self.span(hook_event_name="Stop")
+        self.assertTrue(s.is_root)
+        self.assertEqual((s.kind, spans.slot(s), s.tool), (spans.END, "Stop", ""))
+
+    def test_other_hooks_are_span_events(self):
+        for name in ("SessionStart", "UserPromptSubmit", "Notification", "SubagentStop",
+                     "PermissionRequest", "PreCompact", "SessionEnd"):
+            s = self.span(hook_event_name=name)
+            self.assertEqual((s.kind, spans.slot(s)), (spans.EVENT, name))
+
+    def test_gemini_names_normalize(self):
+        s = self.span(hook_event_name="AfterTool", tool_name="run_shell_command")
+        self.assertEqual((spans.slot(s), s.tool, s.runtime_tool),
+                         ("PostToolUse", "Bash", "run_shell_command"))
+        self.assertEqual(spans.slot(self.span(hook_event_name="AfterAgent")), "Stop")
+
+    def test_resolve_voice_parity_with_legacy_signature(self):
+        cases = [
+            ("PreToolUse", {"tool_name": "Bash"}, "knock"),
+            ("PreToolUse", {"tool_name": "Read"}, "tap"),
+            ("PostToolUse", {"tool_name": "Bash"}, "bell"),
+            ("PostToolUse", {"tool_name": "Bash", "tool_response": {"is_error": True}}, "thud"),
+            ("PostToolUseFailure", {"tool_name": "Bash"}, "thud"),
+            ("Stop", {}, "bloom"),
+            ("PermissionRequest", {}, "ping"),      # falls back to Notification
+            ("SubagentStart", {}, "bird"),          # falls back to SubagentStop
+            ("SessionStart", {}, None),
+        ]
+        for name, payload, voice in cases:
+            with self.subTest(name=name, payload=payload):
+                self.assertEqual(event.resolve_voice(PRESET, name, payload), voice)
+                span = hook_adapter.to_span(dict(payload, hook_event_name=name))
+                self.assertEqual(event.resolve_voice(PRESET, span), voice)
+
+
+def otlp_batch(*spans_, service="svc"):
+    return {"resourceSpans": [{
+        "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": service}}]},
+        "scopeSpans": [{"spans": list(spans_)}],
+    }]}
+
+
+def otlp_span(name, parent="", code=0, attrs=None, start=1_000_000_000, end=1_250_000_000):
+    return {
+        "traceId": "0af7651916cd43dd8448eb211c80319c", "spanId": "b7ad6b7169203331",
+        "parentSpanId": parent, "name": name, "kind": 1,
+        "startTimeUnixNano": str(start), "endTimeUnixNano": str(end),
+        "attributes": [{"key": k, "value": v} for k, v in (attrs or {}).items()],
+        "status": {"code": code} if code else {},
+    }
+
+
+class OtlpMappingTests(unittest.TestCase):
+    def test_child_span_maps_to_tool_end(self):
+        (s,) = otlp_adapter.spans_from_otlp(otlp_batch(otlp_span("Bash", parent="00f067aa0ba902b7")))
+        self.assertEqual((s.kind, s.status, s.is_root, s.session), (spans.END, spans.UNSET, False, "svc"))
+        self.assertEqual((spans.slot(s), s.tool), ("PostToolUse", "Bash"))
+        self.assertAlmostEqual(s.duration_s, 0.25)
+        self.assertEqual(event.resolve_voice(PRESET, s), "bell")
+
+    def test_tool_name_attribute_beats_span_name(self):
+        (s,) = otlp_adapter.spans_from_otlp(otlp_batch(otlp_span(
+            "cursor.tool", parent="00f067aa0ba902b7",
+            attrs={"tool.name": {"stringValue": "Read"}, "n": {"intValue": "3"}})))
+        self.assertEqual((s.tool, s.attributes["n"]), ("Read", 3))
+
+    def test_error_status_plays_failure_voice(self):
+        for code in (2, "STATUS_CODE_ERROR"):
+            (s,) = otlp_adapter.spans_from_otlp(otlp_batch(otlp_span("Bash", parent="ab", code=code)))
+            self.assertTrue(s.failed)
+            self.assertEqual(event.resolve_voice(PRESET, s), "thud")
+
+    def test_root_span_end_is_stop(self):
+        for parent in ("", "0000000000000000"):
+            (s,) = otlp_adapter.spans_from_otlp(otlp_batch(otlp_span("GET /", parent=parent)))
+            self.assertTrue(s.is_root)
+            self.assertEqual((spans.slot(s), event.resolve_voice(PRESET, s)), ("Stop", "bloom"))
+
+    def test_span_map_overrides_root_rule(self):
+        batch = otlp_batch(otlp_span("cursor.tool.pre", attrs={"tool.name": {"stringValue": "Bash"}}),
+                           otlp_span("cursor.session.start"))
+        pre, start = otlp_adapter.spans_from_otlp(
+            batch, {"cursor.tool.pre": "PreToolUse", "cursor.session.start": "SessionStart"})
+        self.assertEqual((spans.slot(pre), event.resolve_voice(PRESET, pre)), ("PreToolUse", "knock"))
+        self.assertEqual(spans.slot(start), "SessionStart")
+
+    def test_malformed_input_is_ignored(self):
+        for body in (None, [], {"resourceSpans": "x"}, {"resourceSpans": [{"scopeSpans": [{"spans": [1]}]}]}):
+            self.assertEqual(otlp_adapter.spans_from_otlp(body), [])
+
+    def test_drop_rules_match_attributes_or_resource(self):
+        (s,) = otlp_adapter.spans_from_otlp(otlp_batch(otlp_span(
+            "cursor.tool", parent="ab", attrs={"agent.host": {"stringValue": "claude-code"}})))
+        self.assertTrue(otlp_adapter.dropped(s, [{"agent.host": "claude-code"}]))
+        self.assertTrue(otlp_adapter.dropped(s, [{"service.name": "svc"}]))
+        self.assertFalse(otlp_adapter.dropped(s, [{"agent.host": "cursor"}, {}]))
+
+    def test_settings_merge_ignores_unknown_keys(self):
+        cfg = otlp_adapter.settings({"otel": {"port": 5000, "bogus": 1}})
+        self.assertEqual(cfg["port"], 5000)
+        self.assertNotIn("bogus", cfg)
+        self.assertEqual(otlp_adapter.settings(None)["port"], otlp_adapter.DEFAULTS["port"])
+
+
+class FakeClock:
+    def __init__(self): self.t = 100.0
+    def __call__(self): return self.t
+
+
+def child(service="svc", code=0):
+    (s,) = otlp_adapter.spans_from_otlp(otlp_batch(otlp_span("Bash", parent="ab", code=code), service=service))
+    return s
+
+
+class RateLimiterTests(unittest.TestCase):
+    def test_burst_then_refill_per_service(self):
+        clock = FakeClock()
+        rl = otlp_adapter.RateLimiter(rate_per_s=2, burst=3, clock=clock)
+        self.assertEqual([rl.allow(child()) for _ in range(5)], [True, True, True, False, False])
+        self.assertTrue(rl.allow(child("other")))           # separate bucket
+        clock.t += 0.5                                       # +1 token at 2/s
+        self.assertEqual([rl.allow(child()) for _ in range(2)], [True, False])
+
+    def test_errors_and_stop_always_pass(self):
+        rl = otlp_adapter.RateLimiter(rate_per_s=0, burst=1, sample=0.0, clock=FakeClock())
+        (root,) = otlp_adapter.spans_from_otlp(otlp_batch(otlp_span("turn")))
+        self.assertTrue(all(rl.allow(child(code=2)) for _ in range(10)))
+        self.assertTrue(all(rl.allow(root) for _ in range(10)))
+        self.assertFalse(rl.allow(child()))                 # sample=0 drops the rest
+
+    def test_sampling_thins_ordinary_spans(self):
+        rl = otlp_adapter.RateLimiter(rate_per_s=1e9, burst=1e9, sample=0.25,
+                                      rng=random.Random(7), clock=FakeClock())
+        kept = sum(rl.allow(child()) for _ in range(2000))
+        self.assertTrue(350 < kept < 650, kept)
+
+
+class ReceiverHttpTests(unittest.TestCase):
+    def setUp(self):
+        self.played = []
+        cfg = otlp_adapter.settings({"otel": {"max_body_bytes": 4096, "rate_per_s": 1000, "burst": 1000}})
+        self.receiver = otlp_adapter.Receiver(cfg, self.played.append)
+        self.server = HTTPServer(("127.0.0.1", 0), otlp_adapter.make_handler(self.receiver))
+        self.receiver.port = self.port = self.server.server_port
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def post(self, body, headers=None, path="/v1/traces"):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        h = {"Content-Type": "application/json"}
+        h.update(headers or {})
+        conn.request("POST", path, body=body, headers=h)
+        resp = conn.getresponse()
+        return resp.status, json.loads(resp.read() or b"{}")
+
+    def test_json_batch_is_played(self):
+        body = json.dumps(otlp_batch(otlp_span("Bash", parent="ab"), otlp_span("turn"))).encode()
+        status, out = self.post(body)
+        self.assertEqual(status, 200)
+        self.assertIn("partialSuccess", out)
+        self.assertEqual([spans.slot(s) for s in self.played], ["PostToolUse", "Stop"])
+
+    def test_gzip_body_is_accepted(self):
+        body = gzip.compress(json.dumps(otlp_batch(otlp_span("Bash", parent="ab"))).encode())
+        self.assertEqual(self.post(body, {"Content-Encoding": "gzip"})[0], 200)
+        self.assertEqual(len(self.played), 1)
+
+    def test_guards(self):
+        ok = json.dumps(otlp_batch(otlp_span("Bash", parent="ab"))).encode()
+        self.assertEqual(self.post(ok, {"Content-Type": "application/x-protobuf"})[0], 415)
+        self.assertEqual(self.post(ok, {"Origin": "http://evil.example"})[0], 403)
+        self.assertEqual(self.post(ok, {"Host": "evil.example"})[0], 421)
+        self.assertEqual(self.post(ok, path="/v1/logs")[0], 404)
+        self.assertEqual(self.post(b"x" * 5000)[0], 413)
+        bomb = gzip.compress(b" " * 100_000)
+        self.assertEqual(self.post(bomb, {"Content-Encoding": "gzip"})[0], 413)
+        self.assertEqual(self.post(b"{not json")[0], 400)
+        self.assertEqual(self.played, [])
+
+    def test_docker_host_name_is_allowed(self):
+        ok = json.dumps(otlp_batch(otlp_span("Bash", parent="ab"))).encode()
+        self.assertEqual(self.post(ok, {"Host": f"host.docker.internal:{self.port}"})[0], 200)
+
+
+if __name__ == "__main__":
+    unittest.main()
