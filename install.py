@@ -15,18 +15,24 @@ This will:
 
 Re-run any time to regenerate samples (existing samples are overwritten).
 """
-import sys, subprocess, os, json
+import sys, subprocess, os
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PRESETS = HERE / "presets"
-CONFIG = HERE / "config.json"
+sys.path.insert(0, str(HERE))
+import paths
+import preset_store
+import cache_manager
+import config_store
+
+PRESETS = paths.BUILTIN_PRESETS_DIR
+CONFIG = paths.CONFIG_FILE
 
 # Shipped defaults mirror the curator's working setup: whittle as the default
 # preset (volume follows the preset), drone fully off, quant primed but
-# disabled, and the pop chord cycle (A E F#m D) on. The dict itself lives in
-# event.py (imported below, after the sys.path insert) so hooks, CLI, web,
-# and installer can't drift. Users can `claudio reset` to restore this state.
+# disabled, and the pop chord cycle (A E F#m D) on. The dict lives in
+# config_store so hooks, CLI, web, and installer can't drift.
+DEFAULT_CONFIG = config_store.DEFAULT_CONFIG
 
 def step(msg):
     print(f"\n→ {msg}")
@@ -48,7 +54,6 @@ except ImportError:
     fatal("numpy not installed. Try: pip install numpy")
 
 step("Checking audio backend")
-sys.path.insert(0, str(HERE))
 import audio
 ok, fatal_if_missing, msg = audio.install_check()
 print("  " + msg)
@@ -70,28 +75,31 @@ if not ok:
     print("    Samples will still render; audio plays once a backend is installed.")
 
 step("Rendering presets")
+paths.migrate_legacy(include_large=True)
 preset_dirs = sorted(p for p in PRESETS.iterdir()
                      if (p / "render.py").exists())
 if not preset_dirs:
     fatal(f"No presets found under {PRESETS}/")
 for p in preset_dirs:
     print(f"  · {p.name} ...")
+    env = os.environ.copy()
+    env.update(preset_store.renderer_env(p.name))
     r = subprocess.run([sys.executable, str(p / "render.py")],
-                       cwd=str(p), capture_output=True, text=True)
+                       cwd=str(p), capture_output=True, text=True, env=env)
     if r.returncode != 0:
         print(r.stdout); print(r.stderr, file=sys.stderr)
         fatal(f"render failed for preset '{p.name}'")
-    n_wavs = sum(1 for _ in (p / "samples").rglob("*.wav"))
+    n_wavs = sum(1 for _ in preset_store.sample_output_dir(p.name).rglob("*.wav"))
     print(f"    {n_wavs} samples")
+cache_manager.trim(config_path=CONFIG, preserve=(DEFAULT_CONFIG["preset"],))
 
 step("Writing starter config (only if config.json doesn't exist)")
 if CONFIG.exists():
     print(f"  config.json already present — leaving it alone")
 else:
-    import event as event_mod
-    CONFIG.write_text(json.dumps(event_mod.DEFAULT_CONFIG, indent=2) + "\n")
-    print(f"  wrote {CONFIG.name} with preset={event_mod.DEFAULT_CONFIG['preset']}, "
-          f"drone_gain={event_mod.DEFAULT_CONFIG['drone_gain']}, "
+    config_store.save(DEFAULT_CONFIG, CONFIG)
+    print(f"  wrote {CONFIG.name} with preset={DEFAULT_CONFIG['preset']}, "
+          f"drone_gain={DEFAULT_CONFIG['drone_gain']}, "
           f"chords=pop (A E F#m D)")
 
 claudio = HERE / "bin" / ("claudio.cmd" if sys.platform.startswith("win") else "claudio")

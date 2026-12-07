@@ -1,13 +1,24 @@
 {
   "name": "claudio",
   "description": "Claudio Symphony — hear your coding-agent sessions as ambient music.",
-  "owner": { "name": "rmtbb" },
+  "owner": {
+    "name": "jenorris"
+  },
   "plugins": [
     {
       "name": "claudio-symphony",
       "description": "Ambient music that moves with Claude Code, Codex, and Gemini CLI. Tool calls, edits, and finished turns become soft, in-key sounds; 40 presets, a live web console, mic-jam, chord progressions, and a MIDI jukebox.",
-      "source": { "type": "git", "url": "https://github.com/rmtbb/claudio-symphony" },
-      "keywords": ["audio", "ambient", "music", "sonification", "hooks"]
+      "source": {
+        "type": "git",
+        "url": "https://github.com/jenorris/claudio-symphony"
+      },
+      "keywords": [
+        "audio",
+        "ambient",
+        "music",
+        "sonification",
+        "hooks"
+      ]
     }
   ]
 }

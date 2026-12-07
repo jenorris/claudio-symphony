@@ -23,29 +23,27 @@ import song as song_mod  # noqa: E402  (sibling module, must come after sys.path
 import audio  # noqa: E402  (cross-platform playback backend; same path insert)
 import timeline as timeline_mod  # noqa: E402  (owns the timeline dir + safe_sid; reader must match this writer)
 import hook_events  # noqa: E402  (normalizes Claude/Codex/Gemini lifecycle names)
-PRESETS = HERE / "presets"
-STATE = HERE / "state"
-LOGS = HERE / "logs"
-CONFIG = HERE / "config.json"
-SESSIONS_FILE = STATE / "sessions.json"
-RULES_FILE = STATE / "rules.json"
+import stateio  # noqa: E402  (cross-process JSON transactions)
+import config_store  # noqa: E402
+import music  # noqa: E402
+import paths  # noqa: E402
+import preset_store  # noqa: E402
+PRESETS = paths.BUILTIN_PRESETS_DIR
+STATE = paths.STATE_DIR
+LOGS = paths.LOG_DIR
+CONFIG = paths.CONFIG_FILE
+SESSIONS_FILE = paths.SESSIONS_FILE
+RULES_FILE = paths.RULES_FILE
+RENDER_WORKER = HERE / "render_worker.py"
 LOG = LOGS / "event.log"
 TIMELINE = timeline_mod.TIMELINE                      # shared with timeline.py so writer/reader can't drift
 TIMELINE_MAX_EVENTS = 20000                          # cap a marathon session's file growth
 STATE.mkdir(exist_ok=True); LOGS.mkdir(exist_ok=True)
 
-DEFAULT_PRESET = "whittle"
-# Out-of-box config, used whenever config.json doesn't exist yet — which is
-# every fresh install, including Codex/Gemini plugin installs that never run
-# install.py. One source of truth: cli.py, webui.py, and install.py import it.
-# No master_gain here on purpose: the preset's own master_gain governs.
-DEFAULT_CONFIG = {
-    "preset": DEFAULT_PRESET,
-    "drone_gain": 0.0,
-    "quant": {"enabled": False, "bpm": 120.0, "grid": 0.5},
-    "progression": {"preset": "pop", "steps": ["A", "E", "F#m", "D"],
-                    "enabled": True},
-}
+# Out-of-box config lives in config_store so hooks, CLI, web, and installer
+# can't drift.
+DEFAULT_PRESET = config_store.DEFAULT_PRESET
+DEFAULT_CONFIG = config_store.DEFAULT_CONFIG
 SESSION_TTL_S = 4 * 3600   # prune sessions idle longer than this
 
 def log(msg):
@@ -92,13 +90,9 @@ def _load(p, default):
     return default
 
 def _save(p, d):
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(d, indent=2))
-    tmp.rename(p)
+    stateio.save_json(p, d, indent=2, newline=False)
 
-def read_config():
-    cfg = _load(CONFIG, None)
-    return cfg if isinstance(cfg, dict) else json.loads(json.dumps(DEFAULT_CONFIG))
+def read_config(): return config_store.load(CONFIG)
 
 def root_offset(cfg=None):
     """Global live transpose in semitones off A (the rendered root), clamped to
@@ -115,8 +109,11 @@ def active_preset_name():
     return read_config().get("preset", DEFAULT_PRESET)
 
 def load_preset(name):
-    p = PRESETS / name / "preset.json"
-    if not p.exists():
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name):
+        log(f"invalid preset name: {name!r}")
+        return None
+    p = preset_store.preset_path(name)
+    if p is None:
         log(f"preset.json missing for {name}")
         return None
     try:
@@ -130,11 +127,10 @@ def ensure_rendered(name):
     not shipped, so the first time a preset is needed without them we kick ONE
     detached render (via audio, which uses the running interpreter) and return
     False so this event stays silent — later events play once it lands. Fast
-    path: a `.rendered` marker short-circuits the filesystem scan after success."""
-    sd = PRESETS / name / "samples"
+    path scans for a WAV before treating the preset as ready; the marker remains
+    diagnostic state rather than a potentially stale source of truth."""
+    sd = preset_store.sample_read_dir(name)
     sdir = preset_state_dir(name)
-    if (sdir / ".rendered").exists():
-        return True
     if sd.is_dir() and next(sd.rglob("*.wav"), None) is not None:
         try: (sdir / ".rendered").write_text("1")
         except Exception: pass
@@ -144,19 +140,20 @@ def ensure_rendered(name):
     # ~90s (it crashed, e.g. numpy wasn't installed yet), we retry — so once
     # numpy lands the bed renders without needing a fresh session.
     spawn_mark = sdir / ".rendering"
-    fresh = False
     try:
-        fresh = spawn_mark.exists() and (time.time() - float(spawn_mark.read_text() or 0) < 90)
-    except Exception:
-        fresh = spawn_mark.exists()
-    if not fresh:
-        render = PRESETS / name / "render.py"
-        if render.exists():
+        with stateio.file_lock(spawn_mark, timeout=1.0):
             try:
+                fresh = spawn_mark.exists() and (time.time() - float(spawn_mark.read_text() or 0) < 90)
+            except Exception:
+                fresh = spawn_mark.exists()
+            if not fresh:
+                render = preset_store.render_path(name)
+                if render is None:
+                    return False
                 spawn_mark.write_text(str(time.time()))
-                audio.spawn_python(str(render), cwd=str(HERE), detached=True)
-            except Exception as e:
-                log(f"render spawn failed for {name}: {e}")
+                audio.spawn_python(RENDER_WORKER, [name], cwd=str(HERE), detached=True)
+    except Exception as e:
+        log(f"render spawn failed for {name}: {e}")
     return False
 
 def preset_state_dir(name):
@@ -244,26 +241,24 @@ def resolve_preset(session_id, cwd):
 def update_session_record(session_id, cwd, event_name, resolved_preset, source):
     if not session_id:
         return
-    sessions = load_sessions()
-    active = sessions.setdefault("active", {})
-    # prune stale
-    cutoff = time.time() - SESSION_TTL_S
-    for sid in list(active.keys()):
-        if active[sid].get("last_seen", 0) < cutoff and sid != session_id:
-            del active[sid]
-            try: (TIMELINE / f"{timeline_mod.safe_sid(sid)}.ndjson").unlink()   # drop its score too
-            except Exception: pass
-    rec = active.setdefault(session_id, {})
-    now = time.time()
-    rec.setdefault("first_seen", now)
-    rec["last_seen"] = now
-    if cwd: rec["cwd"] = cwd
-    rec["preset_resolved"] = resolved_preset
-    rec["preset_source"] = source
-    if event_name == "SessionEnd":
-        rec["ended"] = True
-    sessions["active"] = active
-    try: save_sessions(sessions)
+    def mutate(sessions):
+        active = sessions.setdefault("active", {})
+        cutoff = time.time() - SESSION_TTL_S
+        for sid in list(active.keys()):
+            if active[sid].get("last_seen", 0) < cutoff and sid != session_id:
+                del active[sid]
+                try: (TIMELINE / f"{timeline_mod.safe_sid(sid)}.ndjson").unlink()
+                except Exception: pass
+        rec = active.setdefault(session_id, {})
+        now = time.time()
+        rec.setdefault("first_seen", now)
+        rec["last_seen"] = now
+        if cwd: rec["cwd"] = cwd
+        rec["preset_resolved"] = resolved_preset
+        rec["preset_source"] = source
+        if event_name == "SessionEnd":
+            rec["ended"] = True
+    try: stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
     except Exception as e: log(f"sessions write: {e}")
 
 # ---------- sample selection + playback ----------
@@ -276,7 +271,7 @@ def list_samples(preset_name, voice_dir):
     call it per note — caching avoids re-scanning the directory every note.
     Keyed on dir mtime so adding/removing samples invalidates; a regen that
     rewrites same-named WAVs keeps paths valid (audio reads content at play time)."""
-    d = PRESETS / preset_name / "samples" / voice_dir
+    d = preset_store.sample_asset(preset_name, str(voice_dir))
     try:
         mtime = d.stat().st_mtime
     except OSError:
@@ -309,50 +304,10 @@ _MIDI_PATTERN = re.compile(r'_m(\d+)\.wav$')
 # pcs = which pitch classes (mod 12) belong to this scale.
 # roots = preferred phrase landings (typically tonic + dominant).
 # All A-rooted so switching mid-session stays continuous with the shipping presets.
-SCALES = {
-    "A_major":         ([9, 11, 1, 2, 4, 6, 8],          [9, 4]),    # A B C# D E F# G#
-    "A_pent":          ([9, 11, 1, 4, 6],                [9, 4]),    # A B C# E F#
-    "A_lydian":        ([9, 11, 1, 3, 4, 6, 8],          [9, 4]),    # A B C# D# E F# G#
-    "A_lydian_pent":   ([9, 11, 1, 3, 6],                [9, 6]),    # A B C# D# F#
-    "A_dorian":        ([9, 11, 0, 2, 4, 6, 7],          [9, 4]),    # A B C D E F# G
-    "A_aeolian":       ([9, 11, 0, 2, 4, 5, 7],          [9, 4]),    # A B C D E F G
-    "A_in_sen":        ([9, 10, 0, 4, 5],                [9, 4]),    # A Bb C E F
-    "A_phrygian":      ([9, 10, 0, 2, 4, 5, 7],          [9, 4]),    # A Bb C D E F G
-    "A_yo":            ([9, 11, 2, 4, 7],                [9, 4]),    # A B D E G — Japanese major-pent
-    "A_hijaz":         ([9, 10, 1, 2, 4, 5, 7],          [9, 4]),    # A Bb C# D E F G — flamenco
-}
-
-
-# Chord library for progressions — A-rooted spellings of the common chords.
-# label -> (pcs, root_pc). Triads only; the Markov picker supplies the color.
-CHORDS = {
-    "A":   ([9, 1, 4], 9),    "Am":  ([9, 0, 4], 9),
-    "B":   ([11, 3, 6], 11),  "Bm":  ([11, 2, 6], 11),
-    "C":   ([0, 4, 7], 0),    "C#m": ([1, 4, 8], 1),
-    "D":   ([2, 6, 9], 2),    "Dm":  ([2, 5, 9], 2),
-    "E":   ([4, 8, 11], 4),   "Em":  ([4, 7, 11], 4),
-    "F":   ([5, 9, 0], 5),    "F#m": ([6, 9, 1], 6),
-    "G":   ([7, 11, 2], 7),
-}
-# Shipped progressions (all in A so they sit on the rendered samples; the live
-# root_offset transposes the whole cycle if the mic-jam has re-keyed the room).
-PROGRESSIONS = {
-    "pop":        ["A", "E", "F#m", "D"],                       # I–V–vi–IV
-    "doo_wop":    ["A", "F#m", "D", "E"],                       # I–vi–IV–V
-    "andalusian": ["Am", "G", "F", "E"],                        # i–♭VII–♭VI–V
-    "canon":      ["A", "E", "F#m", "C#m", "D", "A", "D", "E"], # Pachelbel
-    "lofi":       ["Bm", "E", "A", "F#m"],                      # ii–V–I–vi
-}
-
-def chord_step(prog, now=None):
-    """Which step of the progression is live right now. Stateless: the chord
-    clock is pure wall-time math, so every hook process (and the browser)
-    agrees on the current chord with no daemon and nothing to drift."""
-    steps = prog.get("steps") or []
-    if not steps: return None, None
-    step_s = max(2.0, float(prog.get("step_s", 8) or 8))
-    i = int((now if now is not None else time.time()) // step_s) % len(steps)
-    return i, steps[i]
+SCALES = music.SCALES
+CHORDS = music.CHORDS
+PROGRESSIONS = music.PROGRESSIONS
+chord_step = music.chord_step
 
 def resolve_chord():
     """Returns (pcs, roots, label) for the chord that's live right now, or
@@ -383,11 +338,7 @@ def resolve_scale(session_id):
     return None, None, None
 
 
-def expand_pcs_to_midis(pcs, low=57, high=88):
-    """Expand pitch classes to MIDI integers across a range. Used when applying
-    a scale override to tonal-overlay voices that need scale_pitches as midis."""
-    return [m for m in range(low, high + 1) if m % 12 in pcs]
-
+expand_pcs_to_midis = music.expand_pcs_to_midis
 
 _INTERVAL_WEIGHTS = {
     0: 0.00,   # exact repeat — never
@@ -432,15 +383,10 @@ def _melody_state_file(preset_name, voice):
     return preset_state_dir(preset_name) / f"melody-{voice}.json"
 
 def _load_state(p):
-    try:
-        if p.exists(): return json.loads(p.read_text())
-    except Exception: pass
-    return {}
+    return stateio.load_json(p, {})
 
 def _save_state(p, d):
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(d))
-    tmp.rename(p)
+    stateio.save_json(p, d, indent=None, newline=False)
 
 def _nearest_pitched(pitched, target_midi):
     """pitched = [(midi, path), ...]; return (path, semitone_shift) for the
@@ -546,100 +492,88 @@ def melodic_pick(preset_name, voice, voice_dir, song_name=None,
             return _nearest_pitched(pitched, int(target))
 
     state_file = _melody_state_file(preset_name, voice)
-    state = _load_state(state_file)
+    # The selection and state advance are one transaction.  Without holding
+    # the lock across both, simultaneous hooks can choose the same bag entry
+    # and overwrite each other's phrase history even with atomic file writes.
+    with stateio.edit_json(state_file, {}, indent=None, newline=False) as state:
+        # Tonal-overlay mode for unpitched voices: a noise-burst voice (wood,
+        # bird, mokugyo) opts in by setting `tonal_anchor_midi` in preset.json.
+        if not pitched and tonal_anchor is not None and scale_pitches:
+            anchor = int(tonal_anchor)
+            rng = int(tonal_range) if tonal_range else 12
+            candidates = [p for p in scale_pitches if abs(int(p) - anchor) <= rng]
+            if not candidates:
+                candidates = list(scale_pitches)
+            bag = state.get("bag", [])
+            if not bag or any(b >= len(samples) for b in bag):
+                bag = list(range(len(samples)))
+                random.shuffle(bag)
+            sample_idx = bag[0]
+            target, mstate = _markov_pitch(candidates, state, weight_table, roots)
+            state.clear()
+            state.update({"bag": bag[1:], **mstate})
+            return samples[sample_idx], target - anchor
 
-    # Tonal-overlay mode for unpitched voices: a noise-burst voice (wood,
-    # bird, mokugyo) opts in by setting `tonal_anchor_midi` in preset.json
-    # AND the preset declares `scale_pitches`. We bag-pick a sample, Markov-
-    # pick a target pitch from scale_pitches, and shift via afplay -r so the
-    # noise burst rings at that scale degree. Cheap way to make every sound
-    # in the system land on the key without re-rendering.
-    if not pitched and tonal_anchor is not None and scale_pitches:
-        # Clamp candidates to within tonal_range semitones of anchor so
-        # noise-burst voices don't get shifted by ±24 (which would warp the
-        # rendered duration and timbre too aggressively).
-        anchor = int(tonal_anchor)
-        rng = int(tonal_range) if tonal_range else 12
-        candidates = [p for p in scale_pitches if abs(int(p) - anchor) <= rng]
-        if not candidates:
-            candidates = list(scale_pitches)  # safety: at least pick something
+        # Unpitched voice without tonal-overlay (cluster, sparkle, bloom, etc.).
+        if not pitched:
+            bag = state.get("bag", [])
+            if not bag or any(b >= len(samples) for b in bag):
+                bag = list(range(len(samples)))
+                random.shuffle(bag)
+            chosen = bag[0]
+            state.clear()
+            state["bag"] = bag[1:]
+            return samples[chosen], 0
+
+        # Pitched voice — Markov-weighted pick from the shuffled bag.
+        last = state.get("last_pitches", [])
         bag = state.get("bag", [])
-        if not bag or any(b >= len(samples) for b in bag):
-            bag = list(range(len(samples)))
+        phrase = state.get("phrase_count", 0)
+        if not bag or any(b >= len(pitched) for b in bag):
+            bag = list(range(len(pitched)))
             random.shuffle(bag)
-        sample_idx = bag[0]
-        target, mstate = _markov_pitch(candidates, state, weight_table, roots)
-        new_state = {"bag": bag[1:], **mstate}
-        _save_state(state_file, new_state)
-        shift = target - anchor
-        return samples[sample_idx], shift
 
-    # Unpitched voice without tonal-overlay (cluster, sparkle, bloom, swell, breath etc.)
-    if not pitched:
-        bag = state.get("bag", [])
-        if not bag or any(b >= len(samples) for b in bag):
-            bag = list(range(len(samples)))
-            random.shuffle(bag)
-        chosen = bag[0]
-        _save_state(state_file, {"bag": bag[1:]})
-        return samples[chosen], 0
+        weights = []
+        for idx in bag:
+            midi, _ = pitched[idx]
+            w = 1.0
+            for i, recent in enumerate(reversed(last[-3:])):
+                if midi == recent:
+                    w *= (0.05, 0.30, 0.55)[min(i, 2)]
+            if last:
+                w *= _interval_weight(last[-1], midi, weight_table)
+            if phrase >= 6:
+                pc = midi % 12
+                if len(roots) > 0 and pc == roots[0]: w *= 2.5
+                elif len(roots) > 1 and pc == roots[1]: w *= 2.0
+                elif len(roots) > 2 and pc == roots[2]: w *= 1.6
+            weights.append(w)
 
-    # Pitched voice — Markov-weighted pick from the shuffled bag
-    last = state.get("last_pitches", [])
-    bag = state.get("bag", [])
-    phrase = state.get("phrase_count", 0)
+        total = sum(weights)
+        if total <= 0:
+            chosen_bag_idx = random.randrange(len(bag))
+        else:
+            r = random.random() * total
+            acc = 0.0
+            chosen_bag_idx = len(bag) - 1
+            for i, w in enumerate(weights):
+                acc += w
+                if acc >= r:
+                    chosen_bag_idx = i
+                    break
 
-    if not bag or any(b >= len(pitched) for b in bag):
-        bag = list(range(len(pitched)))
-        random.shuffle(bag)
-
-    weights = []
-    for idx in bag:
-        midi, _ = pitched[idx]
-        w = 1.0
-        # Penalize recent repeats (last 3 most strongly)
-        for i, recent in enumerate(reversed(last[-3:])):
-            if midi == recent:
-                w *= (0.05, 0.30, 0.55)[min(i, 2)]
-        # Interval shape from immediately previous note
-        if last:
-            w *= _interval_weight(last[-1], midi, weight_table)
-        # Phrase landing: every ~7 notes, gravity pulls to the preset's roots.
-        # Default A and E; per-preset roots override (e.g., E Phrygian → [4, 11]).
-        if phrase >= 6:
-            pc = midi % 12
-            if len(roots) > 0 and pc == roots[0]: w *= 2.5
-            elif len(roots) > 1 and pc == roots[1]: w *= 2.0
-            elif len(roots) > 2 and pc == roots[2]: w *= 1.6
-        weights.append(w)
-
-    total = sum(weights)
-    if total <= 0:
-        chosen_bag_idx = random.randrange(len(bag))
-    else:
-        r = random.random() * total
-        acc = 0.0
-        chosen_bag_idx = len(bag) - 1
-        for i, w in enumerate(weights):
-            acc += w
-            if acc >= r:
-                chosen_bag_idx = i
-                break
-
-    sample_idx = bag[chosen_bag_idx]
-    midi, sample = pitched[sample_idx]
-
-    new_bag = bag[:chosen_bag_idx] + bag[chosen_bag_idx+1:]
-    new_last = (last + [midi])[-4:]
-    landed = (phrase >= 6) and (midi % 12 in roots)
-    new_phrase = 0 if landed else phrase + 1
-
-    _save_state(state_file, {
-        "last_pitches": new_last,
-        "bag": new_bag,
-        "phrase_count": new_phrase,
-    })
-    return sample, 0
+        sample_idx = bag[chosen_bag_idx]
+        midi, sample = pitched[sample_idx]
+        new_bag = bag[:chosen_bag_idx] + bag[chosen_bag_idx+1:]
+        new_last = (last + [midi])[-4:]
+        landed = (phrase >= 6) and (midi % 12 in roots)
+        state.clear()
+        state.update({
+            "last_pitches": new_last,
+            "bag": new_bag,
+            "phrase_count": 0 if landed else phrase + 1,
+        })
+        return sample, 0
 
 # Backward-compat alias — older code paths may still reference round_robin_pick
 def round_robin_pick(preset_name, voice, voice_dir):
@@ -649,20 +583,23 @@ def check_mioi(preset_name, voice, mioi_s):
     sd = preset_state_dir(preset_name)
     last_file = sd / f"last-{voice}.txt"
     pressure_file = sd / f"pressure-{voice}.txt"
-    now = time.time()
-    try: last = float(last_file.read_text().strip())
-    except Exception: last = 0.0
-    if now - last < mioi_s:
+    # Serialize the timestamp + pressure pair: these are one logical state
+    # transition and hooks for the same voice routinely overlap.
+    with stateio.file_lock(last_file, timeout=1.0):
+        now = time.time()
+        try: last = float(last_file.read_text().strip())
+        except Exception: last = 0.0
+        if now - last < mioi_s:
+            try: p = int(pressure_file.read_text().strip())
+            except Exception: p = 0
+            pressure_file.write_text(str(p + 1))
+            return False, 0.0
         try: p = int(pressure_file.read_text().strip())
         except Exception: p = 0
-        pressure_file.write_text(str(p + 1))
-        return False, 0.0
-    try: p = int(pressure_file.read_text().strip())
-    except Exception: p = 0
-    pressure_file.write_text("0")
-    last_file.write_text(str(now))
-    pressure_db = min(3.0, 0.5 * p)
-    return True, pressure_db
+        pressure_file.write_text("0")
+        last_file.write_text(str(now))
+        pressure_db = min(3.0, 0.5 * p)
+        return True, pressure_db
 
 def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
           rate_jitter=False, echo=None):
@@ -771,12 +708,22 @@ def is_failure(payload):
         return True
     return False
 
+def mapping_event_name(event_name):
+    """Reuse the existing PostToolUse mapping for Claude's failure event.
+
+    Current Claude Code emits PostToolUse only after success and emits
+    PostToolUseFailure separately.  Presets predate that split and already
+    carry an ``on_failure`` override under PostToolUse, so preserve the preset
+    format while accepting the current hook surface.
+    """
+    return music.mapping_event_name(event_name)
+
 def resolve_voice(preset, event_name, payload):
     events = preset.get("events", {})
-    spec = hook_events.event_spec(events, event_name)
+    spec = hook_events.event_spec(events, mapping_event_name(event_name))
     if not spec:
         return None
-    if event_name == "PostToolUse" and is_failure(payload):
+    if event_name == "PostToolUseFailure" or (event_name == "PostToolUse" and is_failure(payload)):
         return spec.get("on_failure") or spec.get("default")
     tool = payload.get("tool_name", "")
     runtime_tool = payload.get("runtime_tool_name", "")
@@ -845,14 +792,15 @@ def handle(payload):
     # event TYPE fires (mirrors the per-voice last-<voice>.txt). Written on
     # every handled event, even if it maps to silence, so unmapped events
     # still light up and can be mapped.
+    activity_event = mapping_event_name(event)
     try:
         _ed = STATE / preset_name
         _ed.mkdir(parents=True, exist_ok=True)
-        (_ed / f"evt-{event}.txt").write_text(str(time.time()))
+        (_ed / f"evt-{activity_event}.txt").write_text(str(time.time()))
         # Frequency counter: append one byte so the file SIZE == fire count.
         # O_APPEND of a single byte is atomic, so concurrent hook processes
         # never clobber each other (a read-modify-write counts.json would).
-        with (_ed / f"cnt-{event}.bin").open("ab") as _cf:
+        with (_ed / f"cnt-{activity_event}.bin").open("ab") as _cf:
             _cf.write(b"\x01")
     except Exception:
         pass
@@ -884,7 +832,7 @@ def handle(payload):
 
     # Per-event effect block: preset.json events.<name> may carry an
     # `effect: {delay: {ms, feedback, count}}` block, applied at trigger time.
-    spec = hook_events.event_spec(preset.get("events", {}), event) or {}
+    spec = hook_events.event_spec(preset.get("events", {}), mapping_event_name(event)) or {}
     event_effect = spec.get("effect") if isinstance(spec, dict) else None
 
     voice = resolve_voice(preset, event, payload)

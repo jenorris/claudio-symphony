@@ -2,6 +2,7 @@ import io
 import json
 import shlex
 import stat
+import unittest
 from pathlib import Path
 
 import cli
@@ -141,3 +142,47 @@ def test_hook_entry_always_returns_empty_json(monkeypatch, capsys):
     monkeypatch.setattr(event.sys, "stdin", io.StringIO("not-json"))
     assert event.main() == 0
     assert capsys.readouterr().out == "{}\n"
+
+HERE = Path(__file__).resolve().parent.parent
+
+
+class HookManifestTests(unittest.TestCase):
+    def test_bootstrap_never_installs_python_packages(self):
+        source = (HERE / "bin" / "bootstrap.py").read_text()
+        self.assertNotIn("subprocess", source)
+        self.assertNotIn("PIP_MARK", source)
+        self.assertIn("did not install anything automatically", source)
+
+    def test_manual_claude_installer_includes_failure_event(self):
+        self.assertIn("PostToolUseFailure", cli.HOOK_EVENTS)
+        self.assertIn("PostToolUseFailure", cli.RUNTIME_EVENTS["claude"])
+        self.assertNotIn("PostToolUseFailure", hook_events.PLUGIN_EVENTS)
+
+
+class FailureMappingTests(unittest.TestCase):
+    def setUp(self):
+        self.preset = {
+            "events": {
+                "PostToolUse": {
+                    "default": "success",
+                    "on_failure": "failure",
+                    "by_tool": {"Bash": "shell-success"},
+                }
+            }
+        }
+
+    def test_failure_event_uses_existing_on_failure_mapping(self):
+        voice = event.resolve_voice(self.preset, "PostToolUseFailure",
+                                    {"tool_name": "Bash", "error": "boom"})
+        self.assertEqual(voice, "failure")
+
+    def test_success_event_still_uses_tool_override(self):
+        voice = event.resolve_voice(self.preset, "PostToolUse", {"tool_name": "Bash"})
+        self.assertEqual(voice, "shell-success")
+
+    def test_failure_activity_rolls_up_under_post_tool_use(self):
+        self.assertEqual(event.mapping_event_name("PostToolUseFailure"), "PostToolUse")
+
+
+if __name__ == "__main__":
+    unittest.main()

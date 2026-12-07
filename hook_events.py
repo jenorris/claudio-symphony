@@ -23,7 +23,9 @@ ALL_EVENTS = [
     "PostCompact",
 ]
 
-CLAUDE_EVENTS = list(ALL_EVENTS)
+# PostToolUseFailure is Claude-only; it reuses PostToolUse's ``on_failure``
+# mapping (see music.mapping_event_name) rather than appearing as its own row.
+CLAUDE_EVENTS = list(ALL_EVENTS) + ["PostToolUseFailure"]
 
 # Codex's currently supported command-hook events. Notification is deliberately
 # absent: Codex reports approval pauses as PermissionRequest instead.

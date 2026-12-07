@@ -1,10 +1,22 @@
 {
   "name": "claudio-symphony",
   "description": "Ambient music that moves with Claude Code, Codex, and Gemini CLI — every tool call, edit, and finished turn becomes a soft, in-key sound.",
-  "version": "1.1.0",
-  "author": { "name": "rmtbb" },
-  "homepage": "https://github.com/rmtbb/claudio-symphony",
-  "repository": { "type": "git", "url": "https://github.com/rmtbb/claudio-symphony" },
+  "version": "1.2.0",
+  "author": {
+    "name": "rmtbb"
+  },
+  "homepage": "https://github.com/jenorris/claudio-symphony",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jenorris/claudio-symphony"
+  },
   "license": "MIT",
-  "keywords": ["audio", "ambient", "music", "sonification", "hooks", "generative"]
+  "keywords": [
+    "audio",
+    "ambient",
+    "music",
+    "sonification",
+    "hooks",
+    "generative"
+  ]
 }

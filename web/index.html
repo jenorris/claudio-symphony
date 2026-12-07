@@ -124,6 +124,7 @@
                 <div>
                   <div class="panel"><h3>Levels</h3><div id="settings"></div></div>
                   <div class="panel"><h3>Preset actions</h3><div id="presetActions"></div></div>
+                  <div class="panel"><h3>Generated audio cache <span class="hint">size · limit · cleanup</span></h3><div id="cacheManager"></div></div>
                 </div>
                 <div class="panel">
                   <h3>Directory rules <span class="hint">first match wins · cwd glob → preset</span></h3>
@@ -182,6 +183,26 @@
         </div>
       </div>
     </section>
+  </div>
+
+  <input type="file" id="presetImport" accept=".json,application/json" hidden>
+
+  <!-- preset edit history / portability -->
+  <div class="historymodal" id="historyModal" hidden>
+    <div class="history-panel">
+      <header class="history-head">
+        <div>
+          <div class="history-title">Preset history</div>
+          <div class="history-sub" id="historySub">Automatic snapshots of your recent edits.</div>
+        </div>
+        <button class="history-close" id="historyClose" aria-label="Close preset history">✕</button>
+      </header>
+      <div class="history-body" id="historyBody"></div>
+      <footer class="history-foot">
+        <span>Up to 25 snapshots · rapid slider changes are grouped</span>
+        <button class="btn ghost" id="historyUndo">Undo latest edit</button>
+      </footer>
+    </div>
   </div>
 
   <!-- preset browser overlay -->

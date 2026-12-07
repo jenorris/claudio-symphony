@@ -11,10 +11,17 @@ Quick on/off
   toggle                           Flip between on and off
 
 Setup
+  setup                            Verify dependencies, migrate data, and render all presets
   install [agent...]               Add hooks (auto-detect; claude/codex/gemini/all)
   uninstall [agent...]             Remove Claudio hooks without touching others
   status                           Show install + drone + preset state, hooks, sessions, songs, quant
   doctor [--fix]                   Preflight check (python/numpy/player/samples/hooks); --fix renders if needed
+  migrate                          Copy legacy checkout data into platform user directories
+  cache status                     Show generated-audio cache size and configured limit
+  cache limit <MB|off>             Set the soft cache cap and trim old rendered presets
+  cache trim                       Trim pitch data and oldest presets to the configured cap
+  cache clear <rate|samples|all>   Clear disposable cache data (preset settings are kept)
+  cache clear preset <name>        Clear generated samples for one built-in preset
   start                            Start the drone daemon for the active preset (no-op if no drone)
   stop                             Stop the drone process and kill afplay
   drone [on|off|status]            Drone bed — always follows the live root note (~½s retune)
@@ -27,6 +34,12 @@ Presets
   preset current                   Print the active preset name
   preset use <name>|default        Switch global default preset (live: stops old drone, starts new)
   preset reset [name]              Restore a preset.json from its preset.default.json
+  preset validate [name|--all]     Validate preset schema and voice mappings
+  preset diff [name]               Show changes from the preset's baseline
+  preset history [name]            List automatic edit snapshots
+  preset undo [name]               Restore the most recent edit snapshot
+  preset export <name> <file>      Export portable, validated preset JSON
+  preset import <file> [name]      Import preset JSON into user data
   audition                         Hear every preset, optionally pick one (safe anytime)
 
 Per-session routing
@@ -132,18 +145,27 @@ import midiplay as midiplay_mod  # noqa: E402
 import timeline as timeline_mod  # noqa: E402
 import hook_events  # noqa: E402
 
-PRESETS = HERE / "presets"
-STATE = HERE / "state"
-LOGS = HERE / "logs"
 CLAUDE_SETTINGS = Path.home() / ".claude" / "settings.json"
 CODEX_HOOKS = Path.home() / ".codex" / "hooks.json"
 GEMINI_SETTINGS = Path.home() / ".gemini" / "settings.json"
-CONFIG = HERE / "config.json"
-SESSIONS_FILE = STATE / "sessions.json"
-RULES_FILE = STATE / "rules.json"
+import stateio  # noqa: E402
+import cache_manager  # noqa: E402
+import config_store  # noqa: E402
+import music  # noqa: E402
+import paths  # noqa: E402
+import preset_schema  # noqa: E402
+import preset_store  # noqa: E402
+
+PRESETS = paths.BUILTIN_PRESETS_DIR
+STATE = paths.STATE_DIR
+LOGS = paths.LOG_DIR
+CONFIG = paths.CONFIG_FILE
+SESSIONS_FILE = paths.SESSIONS_FILE
+RULES_FILE = paths.RULES_FILE
 EVENT_PATH = str(HERE / "event.py")
 DRONE_PATH = str(HERE / "drone.py")
 TUNE_PATH = str(HERE / "tune.py")
+RENDER_WORKER_PATH = str(HERE / "render_worker.py")
 PID_FILE = STATE / "drone.pid"
 
 MARKER = "__claudio_symphony__"
@@ -160,34 +182,27 @@ RUNTIME_EVENTS = {
     "codex": hook_events.CODEX_EVENTS,
     "gemini": hook_events.GEMINI_EVENTS,
 }
+HOOK_EVENTS = music.HOOK_EVENTS
 
 # ---------- json helpers ----------
 
 def load_json(p, default):
-    try: return json.loads(p.read_text()) if p.exists() else default
-    except Exception: return default
+    return stateio.load_json(p, default)
 
 def save_json(p, d):
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(d, indent=2) + "\n")
-    tmp.rename(p)
+    stateio.save_json(p, d)
 
-import event as event_mod  # noqa: E402  (owns DEFAULT_CONFIG so hooks/CLI/web can't drift)
-DEFAULT_PRESET = event_mod.DEFAULT_PRESET
-DEFAULT_CONFIG = event_mod.DEFAULT_CONFIG
+DEFAULT_PRESET = config_store.DEFAULT_PRESET
+DEFAULT_CONFIG = config_store.DEFAULT_CONFIG
 
-def load_config():
-    cfg = load_json(CONFIG, None)
-    return cfg if isinstance(cfg, dict) else json.loads(json.dumps(DEFAULT_CONFIG))
-def save_config(d): save_json(CONFIG, d)
-def active_preset_name(): return load_config().get("preset", DEFAULT_PRESET)
+def load_config(): return config_store.load(CONFIG)
+def save_config(d): return config_store.save(d, CONFIG)
+def active_preset_name(): return config_store.active_preset(CONFIG)
 def list_preset_names():
-    if not PRESETS.exists(): return []
-    return sorted(d.name for d in PRESETS.iterdir() if (d / "preset.json").exists())
+    return preset_store.list_names()
 def load_preset(name):
-    p = PRESETS / name / "preset.json"
-    return load_json(p, None) if p.exists() else None
-def save_preset(name, d): save_json(PRESETS / name / "preset.json", d)
+    return preset_store.load(name, None)
+def save_preset(name, d): preset_store.save(name, d)
 
 # ---------- multi-agent hook install ----------
 
@@ -537,7 +552,7 @@ def cmd_doctor(args):
         line(False, "audio player", str(e))
     # 4. samples for the active preset
     name = active_preset_name()
-    sdir = PRESETS / name / "samples"
+    sdir = preset_store.sample_read_dir(name)
     wavs = list(sdir.rglob("*.wav")) if sdir.exists() else []
     line(bool(wavs), f"sounds for '{name}'", "" if wavs else f"not rendered yet → claudio regen {name}")
     # 5. config writable
@@ -558,23 +573,103 @@ def cmd_doctor(args):
         print("        or `claudio install codex` / `claudio install gemini`.")
 
     if fix and not wavs and have_np:
-        render = PRESETS / name / "render.py"
-        if render.exists():
+        render = preset_store.render_path(name)
+        if render:
             print(f"\n→ rendering '{name}' …")
-            r = subprocess_run_render(render)
+            r = subprocess_run_render(render, name)
             print("  done." if r else "  render failed — see output above.")
 
     print("\n" + ("✓ all set — start (or restart) an agent session and listen."
                   if ok else "✗ fix the ✗ items above, then run `claudio doctor` again."))
     return 0 if ok else 1
 
-def subprocess_run_render(render_path):
+def cmd_migrate(args):
+    result = paths.migrate_legacy(include_large=True)
+    print("Claudio user-data migration\n")
+    for key, count in result.items():
+        print(f"  {key:<18} {count} copied")
+    print(f"\n  config      {paths.CONFIG_DIR}")
+    print(f"  data        {paths.DATA_DIR}")
+    print(f"  cache       {paths.CACHE_DIR}")
+    print(f"  state       {paths.STATE_DIR}")
+    print("\nLegacy files were preserved; Claudio now reads and writes the locations above.")
+
+def cmd_setup(args):
+    """Run the explicit, foreground setup flow; never installs dependencies."""
+    import subprocess
+    result = subprocess.run([sys.executable, str(HERE / "install.py")], cwd=str(HERE))
+    if result.returncode:
+        print("\nSetup did not change your Python environment.")
+        print(f"Install dependencies explicitly with:\n  {sys.executable} -m pip install -r {HERE / 'requirements.txt'}")
+    return result.returncode
+
+def _size_label(value):
+    value = max(0, int(value or 0))
+    units = ("B", "KB", "MB", "GB", "TB")
+    amount = float(value)
+    unit = units[0]
+    for unit in units:
+        if amount < 1024 or unit == units[-1]:
+            break
+        amount /= 1024
+    return f"{amount:.0f} {unit}" if amount >= 100 else f"{amount:.1f} {unit}"
+
+def _print_cache_status(status):
+    limit = f"{status['limit_mb']} MB" if status["limit_mb"] else "unlimited"
+    flag = " (over limit)" if status.get("over_limit") else ""
+    print(f"cache:       {_size_label(status['total_bytes'])} / {limit}{flag}")
+    print(f"  samples:   {_size_label(status['sample_bytes'])} across {len(status['samples'])} presets")
+    print(f"  pitch:     {_size_label(status['rate_bytes'])}")
+    print(f"  location:  {status['cache_dir']}")
+    for item in sorted(status["samples"], key=lambda row: row["bytes"], reverse=True)[:10]:
+        print(f"    {item['name']:<18} {_size_label(item['bytes']):>10}")
+
+def cmd_cache(args):
+    sub = args[0] if args else "status"
+    if sub in ("status", "show", "list"):
+        _print_cache_status(cache_manager.status(CONFIG)); return
+    if sub == "limit":
+        if len(args) < 2:
+            print("usage: claudio cache limit <MB|off>"); return 1
+        raw = 0 if args[1].lower() in ("off", "none", "unlimited", "0") else args[1]
+        try:
+            result = cache_manager.set_limit(raw, CONFIG, preserve=(active_preset_name(),))
+        except ValueError as error:
+            print(error); return 1
+        print(f"cache limit → {result['limit_mb'] or 'unlimited'}{' MB' if result['limit_mb'] else ''}")
+        print(f"freed {_size_label(result['freed_bytes'])}")
+        return
+    if sub == "trim":
+        result = cache_manager.trim(config_path=CONFIG, preserve=(active_preset_name(),))
+        print(f"freed {_size_label(result['freed_bytes'])}")
+        _print_cache_status(result); return
+    if sub == "clear":
+        if len(args) < 2:
+            print("usage: claudio cache clear <rate|samples|all|preset NAME>"); return 1
+        scope = args[1]
+        preset = args[2] if scope == "preset" and len(args) > 2 else None
+        try:
+            result = cache_manager.clear(scope, preset=preset, config_path=CONFIG)
+        except ValueError as error:
+            print(error); return 1
+        print(f"freed {_size_label(result['freed_bytes'])}")
+        return
+    print(f"unknown cache subcommand: {sub}"); return 1
+
+def subprocess_run_render(render_path, preset_name=None):
     import subprocess
     try:
+        env = os.environ.copy()
+        env.update(preset_store.renderer_env(preset_name or Path(render_path).parent.name))
         r = subprocess.run([sys.executable, str(render_path)], cwd=str(HERE),
-                           capture_output=True, text=True, timeout=600)
+                           env=env, capture_output=True, text=True, timeout=600)
         if r.returncode != 0:
             print(r.stdout[-500:]); print(r.stderr[-500:], file=sys.stderr)
+        if r.returncode == 0:
+            cache_manager.trim(
+                config_path=CONFIG,
+                preserve=(preset_name or Path(render_path).parent.name,),
+            )
         return r.returncode == 0
     except Exception as e:
         print(f"  {e}", file=sys.stderr); return False
@@ -636,6 +731,67 @@ def cmd_preset(args):
         return
     if args[0] in ("current", "show"):
         print(active_preset_name()); return
+    if args[0] == "validate":
+        targets = list_preset_names() if "--all" in args else [
+            args[1] if len(args) > 1 else active_preset_name()
+        ]
+        failed = 0
+        for name in targets:
+            preset = load_preset(name)
+            errors = ["preset document not found"] if preset is None else preset_schema.validate(preset)
+            if preset is not None and preset.get("name") != name:
+                errors.append(f"name: {preset.get('name')!r} does not match directory {name!r}")
+            if errors:
+                failed += 1
+                print(f"✗ {name}")
+                for error in errors:
+                    print(f"    {error}")
+            else:
+                print(f"✓ {name} (schema v{preset_schema.CURRENT_VERSION})")
+        print(f"\n{len(targets) - failed}/{len(targets)} presets valid")
+        return failed
+    if args[0] == "diff":
+        name = args[1] if len(args) > 1 else active_preset_name()
+        try:
+            diff = preset_store.diff_from_default(name)
+        except (ValueError, OSError, json.JSONDecodeError) as error:
+            print(f"could not diff preset: {error}"); return 1
+        print(diff or f"preset '{name}' matches its baseline")
+        return
+    if args[0] == "history":
+        name = args[1] if len(args) > 1 else active_preset_name()
+        entries = preset_store.history(name)
+        if not entries:
+            print(f"(no edit history for '{name}')"); return
+        for entry in entries:
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(entry["timestamp"]))
+            print(f"  {entry['id']}  {stamp}  {entry['description']}")
+        return
+    if args[0] == "undo":
+        name = args[1] if len(args) > 1 else active_preset_name()
+        if preset_store.undo(name):
+            print(f"preset '{name}' restored to its previous edit")
+        else:
+            print(f"no edit history for '{name}'"); return 1
+        return
+    if args[0] == "export":
+        if len(args) < 3:
+            print("usage: claudio preset export <name> <file>"); return 1
+        try:
+            destination = preset_store.export_to(args[1], args[2])
+            print(f"exported '{args[1]}' → {destination}")
+        except (ValueError, OSError) as error:
+            print(f"export failed: {error}"); return 1
+        return
+    if args[0] == "import":
+        if len(args) < 2:
+            print("usage: claudio preset import <file> [name]"); return 1
+        try:
+            name = preset_store.import_from(args[1], args[2] if len(args) > 2 else None)
+            print(f"imported preset '{name}'")
+        except (ValueError, OSError, json.JSONDecodeError) as error:
+            print(f"import failed: {error}"); return 1
+        return
     if args[0] == "song":
         if len(args) < 3:
             print("usage: claudio preset song <preset> <song-name|off>"); return
@@ -665,7 +821,7 @@ def cmd_preset(args):
         name = args[1]
         if name == "default":
             name = DEFAULT_PRESET
-        if not (PRESETS / name / "preset.json").exists():
+        if load_preset(name) is None:
             print(f"unknown preset '{name}'. available: {', '.join(list_preset_names())}")
             return
         cfg = load_config()
@@ -685,13 +841,10 @@ def cmd_preset(args):
 # ---------- reset ----------
 
 def cmd_preset_reset(name):
-    src = PRESETS / name / "preset.default.json"
-    dst = PRESETS / name / "preset.json"
-    if not src.exists():
-        print(f"no shipped default for '{name}' (looking for {src.name})")
+    if not preset_store.reset(name):
+        print(f"no shipped default for '{name}' (looking for preset.default.json)")
         return
-    dst.write_bytes(src.read_bytes())
-    print(f"preset '{name}' restored from {src.name}")
+    print(f"preset '{name}' restored from preset.default.json")
 
 
 def cmd_reset(args):
@@ -717,7 +870,7 @@ def cmd_reset(args):
     save_config(dict(DEFAULT_CONFIG))
     print(f"config.json → shipped defaults")
     # song state
-    song_state = STATE / "song.json"
+    song_state = paths.SONG_STATE_FILE
     if song_state.exists(): song_state.unlink()
     print(f"song state cleared")
     # session pins
@@ -783,11 +936,10 @@ def cmd_session(args):
         sid = _resolve_session(rest[0])
         if not sid: print(f"no session matches '{rest[0]}'"); return
         preset = rest[1]
-        if not (PRESETS / preset / "preset.json").exists():
+        if load_preset(preset) is None:
             print(f"unknown preset '{preset}'"); return
-        d = load_json(SESSIONS_FILE, {"active": {}})
-        d.setdefault("active", {}).setdefault(sid, {})["preset_pinned"] = preset
-        save_json(SESSIONS_FILE, d)
+        def mutate(d): d.setdefault("active", {}).setdefault(sid, {})["preset_pinned"] = preset
+        stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
         print(f"pinned {sid[:8]} → {preset}")
         return
     if sub == "scale":
@@ -795,19 +947,17 @@ def cmd_session(args):
             print("usage: claudio session scale <id|index> <scale|off>"); return
         sid = _resolve_session(rest[0])
         if not sid: print(f"no session matches '{rest[0]}'"); return
-        d = load_json(SESSIONS_FILE, {"active": {}})
-        rec = d.setdefault("active", {}).setdefault(sid, {})
         target = rest[1]
         if target in ("off", "none", "-"):
-            rec.pop("scale_override", None)
-            save_json(SESSIONS_FILE, d)
+            def mutate(d): d.setdefault("active", {}).setdefault(sid, {}).pop("scale_override", None)
+            stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
             print(f"session {sid[:8]} scale cleared")
             return
         if target not in _scale_names():
             print(f"unknown scale '{target}'. available: {', '.join(_scale_names())}")
             return
-        rec["scale_override"] = target
-        save_json(SESSIONS_FILE, d)
+        def mutate(d): d.setdefault("active", {}).setdefault(sid, {})["scale_override"] = target
+        stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
         print(f"session {sid[:8]} scale → {target}")
         return
     if sub == "song":
@@ -815,36 +965,33 @@ def cmd_session(args):
             print("usage: claudio session song <id|index> <song-name|off>"); return
         sid = _resolve_session(rest[0])
         if not sid: print(f"no session matches '{rest[0]}'"); return
-        d = load_json(SESSIONS_FILE, {"active": {}})
-        rec = d.setdefault("active", {}).setdefault(sid, {})
         target = rest[1]
         if target in ("off", "none", "-"):
-            rec.pop("song_pinned", None)
-            save_json(SESSIONS_FILE, d)
+            def mutate(d): d.setdefault("active", {}).setdefault(sid, {}).pop("song_pinned", None)
+            stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
             print(f"session {sid[:8]} song cleared")
             return
         if not song_mod.has_song(target):
             print(f"unknown song '{target}'"); return
-        rec["song_pinned"] = target
-        save_json(SESSIONS_FILE, d)
+        def mutate(d): d.setdefault("active", {}).setdefault(sid, {})["song_pinned"] = target
+        stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
         print(f"session {sid[:8]} song → {target}")
         return
     if sub == "unpin":
         if not rest: print("usage: claudio session unpin <id|index>"); return
         sid = _resolve_session(rest[0])
         if not sid: print(f"no session matches '{rest[0]}'"); return
-        d = load_json(SESSIONS_FILE, {"active": {}})
-        if sid in d.get("active", {}):
-            d["active"][sid].pop("preset_pinned", None)
-            save_json(SESSIONS_FILE, d)
-            print(f"unpinned {sid[:8]}")
+        def mutate(d):
+            if sid in d.get("active", {}): d["active"][sid].pop("preset_pinned", None)
+        stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
+        print(f"unpinned {sid[:8]}")
         return
     print(f"unknown session subcommand: {sub}")
 
 def cmd_here(args):
     if not args: print("usage: claudio here <preset>"); return
     preset = args[0]
-    if not (PRESETS / preset / "preset.json").exists():
+    if load_preset(preset) is None:
         print(f"unknown preset '{preset}'"); return
     cwd = os.environ.get("CLAUDIO_CWD") or os.getcwd()
     cmd_rule(["add", cwd, preset])
@@ -886,7 +1033,7 @@ def cmd_rule(args):
             print("usage: claudio rule add <pattern> <preset> [--time HH:MM-HH:MM] [--idle-after N]")
             return
         pattern, preset = positional[0], positional[1]
-        if not (PRESETS / preset / "preset.json").exists():
+        if load_preset(preset) is None:
             print(f"unknown preset '{preset}'"); return
         new_rule = {"pattern": pattern, "preset": preset}
         if time_val:
@@ -902,25 +1049,27 @@ def cmd_rule(args):
             if idle_val < 30:
                 print(f"--idle-after below 30s is too jumpy; pick a higher value"); return
             new_rule["idle_after_s"] = idle_val
-        d = load_json(RULES_FILE, {"rules": []})
         # de-dup by pattern + time + idle (allow multiple rules for same pattern with different conditions)
         key = (new_rule["pattern"], new_rule.get("time"), new_rule.get("idle_after_s"))
-        rules = [r for r in d.get("rules", [])
-                 if (r.get("pattern"), r.get("time"), r.get("idle_after_s")) != key]
-        rules.append(new_rule)
-        d["rules"] = rules
-        save_json(RULES_FILE, d)
+        def mutate(d):
+            rules = [r for r in d.get("rules", [])
+                     if (r.get("pattern"), r.get("time"), r.get("idle_after_s")) != key]
+            rules.append(new_rule)
+            d["rules"] = rules
+        stateio.update_json(RULES_FILE, {"rules": []}, mutate)
         print(f"rule added:")
         print(_format_rule(new_rule))
         return
     if sub in ("rm", "remove"):
         if not rest: print("usage: claudio rule rm <pattern>"); return
         pattern = rest[0]
-        d = load_json(RULES_FILE, {"rules": []})
-        before = len(d.get("rules", []))
-        d["rules"] = [r for r in d.get("rules", []) if r.get("pattern") != pattern]
-        save_json(RULES_FILE, d)
-        print(f"removed {before - len(d['rules'])} rule(s) matching '{pattern}'")
+        removed = {"count": 0}
+        def mutate(d):
+            before = len(d.get("rules", []))
+            d["rules"] = [r for r in d.get("rules", []) if r.get("pattern") != pattern]
+            removed["count"] = before - len(d["rules"])
+        stateio.update_json(RULES_FILE, {"rules": []}, mutate)
+        print(f"removed {removed['count']} rule(s) matching '{pattern}'")
         return
     print(f"unknown rule subcommand: {sub}")
 
@@ -935,11 +1084,11 @@ def _require_voice(preset, name):
 
 def _regen_voice(pname, vname):
     """Re-render a single voice's samples (used after a reverb change)."""
-    render = PRESETS / pname / "render.py"
-    if not render.exists():
+    render = preset_store.render_path(pname)
+    if render is None or not render.exists():
         print(f"  (preset '{pname}' has no render.py; reverb change saved but "
               f"samples not regenerated)"); return
-    audio.spawn_python(render, [vname])
+    audio.spawn_python(RENDER_WORKER_PATH, [pname, vname])
 
 
 def cmd_voice(args):
@@ -1008,7 +1157,7 @@ def cmd_voice(args):
         # fire one trigger via event.py with a fake event that maps to this voice
         # easier: play a random sample directly via the audio backend
         import random
-        d = PRESETS / pname / "samples" / v.get("dir", name)
+        d = preset_store.sample_asset(pname, v.get("dir", name))
         samples = sorted(p for p in d.iterdir() if p.suffix == ".wav") if d.exists() else []
         if not samples: print(f"no samples in {d}"); return
         cfg = load_config()
@@ -1094,16 +1243,16 @@ def cmd_drone_volume(v):
 
 def cmd_regen(args):
     name = args[0] if args else active_preset_name()
-    render = PRESETS / name / "render.py"
+    render = preset_store.render_path(name)
     legacy = HERE / "synth.py"
-    if render.exists():
-        audio.spawn_python(render)
+    if render is not None and render.exists():
+        audio.spawn_python(RENDER_WORKER_PATH, [name])
     elif name == "cathedral" and legacy.exists():
         # legacy synth writes into samples/ at top level; need to redirect
         # to presets/cathedral/samples — but this is rarely needed since
         # cathedral was bootstrapped already. Tell the user to use rainfall path.
         print(f"cathedral has no render.py; samples already rendered at "
-              f"{PRESETS / 'cathedral' / 'samples'}")
+              f"{preset_store.sample_read_dir('cathedral')}")
     else:
         print(f"no renderer for preset '{name}'")
 
@@ -1480,11 +1629,8 @@ def cmd_grid(args):
 
 # ---------- scale override ----------
 
-# Imports SCALES dict from event.py — single source of truth.
 def _scale_names():
-    sys.path.insert(0, str(HERE))
-    import event as _ev
-    return list(_ev.SCALES.keys())
+    return list(music.SCALES)
 
 
 def cmd_scale(args):
@@ -1563,12 +1709,11 @@ def cmd_root(args):
 def cmd_chords(args):
     """Cycle the room through a chord progression (wall-clock, no daemon).
     Usage: claudio chords [show|list|off|use <preset>|every <sec>|<chords…>]"""
-    import event as _ev
     def _show():
         prog = load_config().get("progression") or {}
         if not prog.get("enabled") or not prog.get("steps"):
             print("chords: off"); return
-        i, label = _ev.chord_step(prog)
+        i, label = music.chord_step(prog)
         steps = prog["steps"]
         line = "  ".join(f"[{s}]" if j == i else f" {s} " for j, s in enumerate(steps))
         print(f"chords: {line}   (every {prog.get('step_s', 8):g}s, now: {label})")
@@ -1576,9 +1721,9 @@ def cmd_chords(args):
         _show(); return
     sub = args[0]
     if sub in ("list", "ls"):
-        for name, steps in _ev.PROGRESSIONS.items():
+        for name, steps in music.PROGRESSIONS.items():
             print(f"  {name:<12} {' – '.join(steps)}")
-        print(f"  chords available for custom: {', '.join(sorted(_ev.CHORDS))}")
+        print(f"  chords available for custom: {', '.join(sorted(music.CHORDS))}")
         return
     cfg = load_config(); prog = cfg.get("progression") or {}
     if sub in ("off", "stop", "disable"):
@@ -1590,16 +1735,16 @@ def cmd_chords(args):
         cfg["progression"] = prog; save_config(cfg)
         print(f"chord length → {prog['step_s']:g}s"); _show(); return
     if sub == "use" and len(args) > 1: sub, args = args[1], args[1:]
-    if sub in _ev.PROGRESSIONS:
-        prog.update(preset=sub, steps=list(_ev.PROGRESSIONS[sub]), enabled=True)
+    if sub in music.PROGRESSIONS:
+        prog.update(preset=sub, steps=list(music.PROGRESSIONS[sub]), enabled=True)
         cfg["progression"] = prog; save_config(cfg); _show(); return
     # custom: a list of chord names, e.g. `claudio chords A E F#m D`
-    steps = [a for a in args if a in _ev.CHORDS]
+    steps = [a for a in args if a in music.CHORDS]
     if len(steps) >= 2:
         prog.update(preset="custom", steps=steps, enabled=True)
         cfg["progression"] = prog; save_config(cfg); _show(); return
-    print(f"unknown progression '{sub}'. presets: {', '.join(_ev.PROGRESSIONS)}; "
-          f"or give 2+ chords from: {', '.join(sorted(_ev.CHORDS))}")
+    print(f"unknown progression '{sub}'. presets: {', '.join(music.PROGRESSIONS)}; "
+          f"or give 2+ chords from: {', '.join(sorted(music.CHORDS))}")
 
 
 # ---------- preset reverb scale ----------
@@ -1958,16 +2103,19 @@ def main(argv):
     if not argv: argv = ["status"]
     cmd = argv[0]; args = argv[1:]
     if   cmd == "install":              cmd_install(args)
+    elif cmd == "setup":                sys.exit(cmd_setup(args))
     elif cmd == "uninstall":            cmd_uninstall(args)
     elif cmd == "start":                cmd_start()
     elif cmd == "stop":                 cmd_stop()
     elif cmd == "drone":                cmd_drone(args)
     elif cmd in ("doctor", "check"):    sys.exit(cmd_doctor(args))
+    elif cmd == "migrate":              cmd_migrate(args)
+    elif cmd == "cache":                sys.exit(cmd_cache(args) or 0)
     elif cmd == "status":               cmd_status()
     elif cmd == "test":                 cmd_test(args[0] if args else None)
     elif cmd == "volume" and args:      cmd_volume(args[0])
     elif cmd == "drone-volume" and args:cmd_drone_volume(args[0])
-    elif cmd == "preset":               cmd_preset(args)
+    elif cmd == "preset":               sys.exit(cmd_preset(args) or 0)
     elif cmd == "regen":                cmd_regen(args)
     elif cmd == "sessions":             cmd_sessions()
     elif cmd == "session":              cmd_session(args)
@@ -2001,5 +2149,9 @@ def main(argv):
     else:
         print(__doc__)
 
+def entrypoint():
+    """Installed console-script entry point used by pipx and uv tool."""
+    return main(sys.argv[1:])
+
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    entrypoint()

@@ -44,11 +44,13 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Callable, List
+import stateio
+import paths
 
 HERE = Path(__file__).resolve().parent
-STATE = HERE / "state"
-LOGS = HERE / "logs"
-CACHE_DIR = STATE / "rate_cache"          # numpy pre-render cache (under gitignored state/)
+STATE = paths.STATE_DIR
+LOGS = paths.LOG_DIR
+CACHE_DIR = paths.RATE_CACHE_DIR
 PLAYERS_FILE = STATE / "players.json"     # persisted PIDs for cross-process stop_all
 AUDIO_LOG = LOGS / "audio.log"
 REC_ACTIVE = STATE / "recording" / "active.json"   # presence = a `claudio record` window is open
@@ -365,13 +367,9 @@ _LIVE_LOCK = threading.Lock()
 
 
 def _write_players(data) -> None:
-    """Atomic write (temp + os.replace) so concurrent async hooks don't write a
-    half-file. Does not fully serialize read-modify-write — the image-name
-    sweep in _stop is the real backstop against a lost update."""
+    """Serialize and atomically replace the cross-process PID registry."""
     try:
-        tmp = PLAYERS_FILE.with_name(PLAYERS_FILE.name + ".tmp")
-        tmp.write_text(json.dumps(data))
-        tmp.replace(PLAYERS_FILE)        # os.replace: atomic + overwrites on win+posix
+        stateio.save_json(PLAYERS_FILE, data, indent=None, newline=False)
     except Exception:
         pass
 
@@ -382,14 +380,12 @@ def _persist_pid(pid: int, tag: str) -> None:
     try:
         rec = {"pid": pid, "tag": tag, "ts": time.time(),
                "image": get_backend().image_name}
-        data = []
-        if PLAYERS_FILE.exists():
-            try:
-                data = json.loads(PLAYERS_FILE.read_text())
-            except Exception:
+        def mutate(data):
+            if not isinstance(data, list):
                 data = []
-        data.append(rec)
-        _write_players(data[-256:])
+            data.append(rec)
+            return data[-256:]
+        stateio.update_json(PLAYERS_FILE, [], mutate, indent=None, newline=False)
     except Exception:
         pass
 
@@ -660,17 +656,15 @@ def _stop(tag: Optional[str]) -> None:
     # 2) persisted PIDs (cross-process: `claudio off` vs hook-spawned players)
     try:
         if PLAYERS_FILE.exists():
-            data = json.loads(PLAYERS_FILE.read_text())
-            keep = []
-            for rec in data:
-                if (tag is None or rec.get("tag") == tag) and _fresh(rec):
-                    terminate_pid(rec.get("pid"))
-                elif tag is not None and rec.get("tag") != tag and _fresh(rec):
-                    # keep only OTHER-tag records that could still be live;
-                    # stale ones (and killed ones) are dropped so the file
-                    # doesn't grow without bound.
-                    keep.append(rec)
-            _write_players(keep)
+            def mutate(data):
+                keep = []
+                for rec in data if isinstance(data, list) else []:
+                    if (tag is None or rec.get("tag") == tag) and _fresh(rec):
+                        terminate_pid(rec.get("pid"))
+                    elif tag is not None and rec.get("tag") != tag and _fresh(rec):
+                        keep.append(rec)
+                return keep
+            stateio.update_json(PLAYERS_FILE, [], mutate, indent=None, newline=False)
     except Exception:
         pass
     # 3) image-name sweep for OUR dedicated player binary (belt & suspenders).
@@ -749,12 +743,16 @@ def terminate_pid(pid) -> None:
 
 
 def spawn_python(script, args=(), *, detached=False, stdin_bytes=None,
-                 capture=False, cwd=None, log_file=None, timeout=None):
+                 capture=False, cwd=None, log_file=None, timeout=None, env=None):
     """Replaces every ['/usr/bin/env','python3', ...] spawn: uses the running
     interpreter (sys.executable) and platform-correct detaching."""
     argv = [sys.executable, str(script), *map(str, args)]
+    child_env = None
+    if env:
+        child_env = os.environ.copy()
+        child_env.update({str(k): str(v) for k, v in env.items()})
     if detached:
-        kw = dict(stdin=subprocess.DEVNULL, close_fds=True)
+        kw = dict(stdin=subprocess.DEVNULL, close_fds=True, cwd=cwd, env=child_env)
         fh = None
         if log_file is not None:
             # Accept a path (we own its lifecycle) or an already-open handle.
@@ -772,7 +770,7 @@ def spawn_python(script, args=(), *, detached=False, stdin_bytes=None,
     if stdin_bytes is not None:
         p = subprocess.Popen(argv, stdin=subprocess.PIPE,
                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                             cwd=cwd)
+                             cwd=cwd, env=child_env)
         try:
             p.communicate(stdin_bytes, timeout=timeout)
         except Exception:
@@ -781,7 +779,7 @@ def spawn_python(script, args=(), *, detached=False, stdin_bytes=None,
             except Exception:
                 pass
         return p
-    return subprocess.run(argv, cwd=cwd, check=False,
+    return subprocess.run(argv, cwd=cwd, env=child_env, check=False,
                           stdout=(None if capture else subprocess.DEVNULL),
                           stderr=(None if capture else subprocess.DEVNULL))
 

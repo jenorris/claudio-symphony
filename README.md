@@ -1,5 +1,7 @@
 # Claudio Symphony 🎼
 
+> **This is a fork.** Claudio Symphony was created by **[rmtbb](https://github.com/rmtbb)** — the original lives at **[rmtbb/claudio-symphony](https://github.com/rmtbb/claudio-symphony)**, and all the music, presets, and design are theirs. This fork grafts in **Ryan Decker**'s ([@allaspectsdev](https://github.com/allaspectsdev)) open PR [rmtbb/claudio-symphony#2](https://github.com/rmtbb/claudio-symphony/pull/2), "Harden web hooks and concurrent state" (authenticated loopback-only web console, path-traversal guards, cross-process state locking, preset import/export/undo, cache controls, no auto `pip install`), merged onto upstream `main` with its Codex and Gemini support intact. Please send improvements upstream.
+
 > **Hear your coding-agent sessions.** Every tool call, file edit, and finished thought becomes a soft, in-key sound — ambient music that moves with Codex, Claude Code, or Gemini CLI.
 
 Claudio listens to lifecycle hook events and turns them into generative, always-in-key ambient music. Twenty tool calls in three seconds become one soft blur of tones, not twenty separate dings — because that's the difference between music and Slack notifications.
@@ -16,13 +18,13 @@ It is **not** a notification system. It's a room your agent session is happening
 Claude Code users can install the plugin in two lines:
 
 ```
-/plugin marketplace add rmtbb/claudio-symphony
+/plugin marketplace add jenorris/claudio-symphony
 /plugin install claudio-symphony
 ```
 
-Codex and Gemini CLI are native too. For the universal manual setup, clone the repo and run `./bin/claudio install`; it auto-detects all three agents. Or target one explicitly with `./bin/claudio install codex` or `./bin/claudio install gemini`. See [Install](#-install) for the complete setup.
+The hooks wire themselves — no editing `settings.json`. Install the one synthesis dependency explicitly with `python3 -m pip install numpy`, then run **`claudio setup`** once to render sounds. Hooks never install packages or access the network on your behalf, and **`claudio doctor`** verifies everything anytime. Prefer a hands-on setup, or not using plugins? See [Install](#-install).
 
-The hooks wire themselves and your next session starts playing. Each preset renders its sounds the first time it's used, so switching rooms just works. One prerequisite: **Python 3 + numpy** (`pip install numpy`); Claudio tries to install numpy for plugin installs, and **`claudio doctor`** verifies everything anytime.
+Codex and Gemini CLI are native too. For the universal manual setup, clone the repo and run `./bin/claudio install`; it auto-detects all three agents. Or target one explicitly with `./bin/claudio install codex` or `./bin/claudio install gemini`.
 
 > **macOS / Linux.** The plugin hooks call `python3`, which is standard there. On Windows `python3` often isn't on PATH — use the [manual install](#-install) (or alias `python3`) for now.
 
@@ -168,15 +170,40 @@ Prefer buttons? Hit **● Rec** in `claudio web` — pick a length, optionally f
 ## 📦 Install
 
 ### Claude Code plugin
+### Recommended: isolated CLI with `uv` or `pipx`
+
+Install directly from GitHub into a dedicated environment. This installs numpy intentionally, keeps Claudio out of your system Python, and provides the `claudio` command globally:
+
+```bash
+# Fast path with uv
+uv tool install git+https://github.com/jenorris/claudio-symphony.git
+
+# Or with pipx
+pipx install git+https://github.com/jenorris/claudio-symphony.git
+
+claudio setup             # migrate legacy data + render sounds
+claudio install           # add hooks to ~/.claude/settings.json
+```
+
+Use one hook installation path: either this CLI flow or the Claude Code plugin below, not both. Upgrade later with `uv tool upgrade claudio-symphony` or `pipx upgrade claudio-symphony`. Claudio supports Python 3.9+, but current pipx itself requires Python 3.10+; use `uv` on a Python-3.9-only machine.
+
+### Easiest: as a Claude Code plugin (two lines)
 
 Paste these into Claude Code:
 
 ```
-/plugin marketplace add rmtbb/claudio-symphony
+/plugin marketplace add jenorris/claudio-symphony
 /plugin install claudio-symphony
 ```
 
-That's it — the hooks wire themselves, and on your next session Claudio renders the default room and starts playing. The `claudio` command is on your PATH (`claudio web` opens the console). One prerequisite: **Python 3 with numpy** (`pip install numpy`); if it's missing, Claudio drops a one-line note in `logs/SETUP_NEEDED.txt` telling you exactly that.
+The hooks wire themselves and the `claudio` command is on your PATH. Then install the synthesis dependency and render the sound library explicitly:
+
+```bash
+python3 -m pip install numpy
+claudio setup
+```
+
+Claudio's hooks never modify Python or install anything silently. If numpy is missing, a setup note is written to Claudio's platform log directory and `claudio doctor` prints the exact fix.
 
 ### Codex plugin
 
@@ -194,7 +221,7 @@ On first use, review and trust the Claudio hook definitions when Codex prompts y
 ### Universal manual install
 
 ```bash
-git clone https://github.com/rmtbb/claudio-symphony.git
+git clone https://github.com/jenorris/claudio-symphony.git
 cd claudio-symphony
 python3 install.py            # deps + render samples + write starter config
 ./bin/claudio install         # auto-detect Claude Code, Codex, and Gemini CLI
@@ -223,9 +250,11 @@ Gemini's `BeforeTool`, `AfterTool`, `BeforeAgent`, `AfterAgent`, and `PreCompres
 - 🐍 Python 3.9+ with **numpy** — still the only Python dependency. (Players are auto-detected, never auto-installed.)
 - 💾 ~250 MB free for generated samples (one-time render, then static)
 
-Song-mode pitch micro-tuning is native on afplay/ffplay/mpv/sox; on volume-only backends (`pw-play`/`paplay`/Windows MediaPlayer) it's reproduced by an offline numpy pre-render (cached under `state/rate_cache/`), so it still works everywhere. The curses tuner (`claudio tune`) needs `pip install windows-curses` on Windows — or just use `claudio web`, which works everywhere.
+Song-mode pitch micro-tuning is native on afplay/ffplay/mpv/sox; on volume-only backends (`pw-play`/`paplay`/Windows MediaPlayer) it's reproduced by an offline numpy pre-render in Claudio's platform cache, so it still works everywhere. The requirements file installs `windows-curses` only on Windows; `claudio web` remains available everywhere.
 
-Tip: add `alias claudio='~/path/to/claudio-symphony/bin/claudio'` to your shell profile (macOS/Linux). On Windows, run via `bin\claudio.cmd`.
+All mutable data lives outside the checkout in the platform-standard config, data, state, cache, and log directories. Set `CLAUDIO_HOME=/path` for a portable installation, or run `claudio migrate` to copy data from an older checkout-local installation without deleting the originals.
+
+For a manual clone, add `alias claudio='~/path/to/claudio-symphony/bin/claudio'` to your shell profile (macOS/Linux). On Windows, run via `bin\claudio.cmd`. The `uv`/`pipx` installation needs no alias.
 
 ---
 
@@ -234,7 +263,14 @@ Tip: add `alias claudio='~/path/to/claudio-symphony/bin/claudio'` to your shell 
 ```bash
 claudio status                          # what's installed and active
 claudio preset list                     # see all 40 presets
-claudio preset use cathedral            # switch live (no agent restart)
+claudio preset use cathedral            # switch live (no Claude restart)
+claudio preset diff cathedral           # inspect edits from the shipped baseline
+claudio preset undo cathedral           # undo the most recent preset edit
+claudio preset export cathedral room.json
+claudio preset import room.json my-room
+claudio cache status                     # generated sounds, pitch cache, and limit
+claudio cache limit 512                  # trim oldest generated rooms above 512 MB
+claudio cache clear preset cathedral     # settings stay; sounds render again on demand
 claudio off / claudio on                # silence everything / restore
 claudio web                             # the browser control panel
 claudio tune                            # interactive terminal tuner (TUI)
@@ -286,6 +322,8 @@ claudio song use mario                    # drive a voice from a MIDI melody
 
 - **Swap a single sound** — in the Sounds tab, the **↺** button on any voice lets you replace just that one sound with any voice from any preset, keeping its level, echo, and event mappings.
 - **Manage your presets** — custom presets you build get **rename** (✎) and **delete** (🗑) right on their gallery card; the 40 shipped presets are protected and can't be deleted.
+- **Move and recover your presets** — Setup → Preset actions can import/export portable JSON, browse automatic edit history, restore any snapshot, or undo the latest change.
+- **Control disk use** — Setup → Generated audio cache shows what sounds consume, sets a soft cap, trims the oldest rendered rooms, and clears pitch/current/all generated audio without touching preset settings or custom-preset data.
 
 **The hands-on way — author it in code.** Each preset is three things:
 
