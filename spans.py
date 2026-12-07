@@ -21,7 +21,12 @@ START, END, EVENT = "start", "end", "event"
 OK, ERROR, UNSET = "ok", "error", "unset"
 
 # Attribute keys that name the tool a span stands for, most specific first.
-TOOL_ATTRS = ("tool.name", "gen_ai.tool.name", "tool_name")
+TOOL_ATTRS = ("gen_ai.tool.name", "tool.name", "tool_name")
+# Session key, most specific first: GenAI conversation, generic session, service.
+SESSION_ATTRS = ("gen_ai.conversation.id", "session.id")
+# OpenTelemetry GenAI semantic conventions (open-telemetry/semantic-conventions-genai).
+GENAI_OP = "gen_ai.operation.name"
+GENAI_ROOT = "gen_ai.agent.invocation.root"
 # Explicit lifecycle override: set by otel.span_map (or any adapter) to route a
 # span to a named preset event instead of the generic kind/status/root rules.
 EVENT_ATTR = "claudio.event"
@@ -40,14 +45,33 @@ class SpanEvent:
     resource: dict = field(default_factory=dict)
     is_root: bool = False          # no parent span (an agent turn, a request)
 
+    def attr(self, key, default=None):
+        """Span attribute, falling back to the resource attribute."""
+        if key in self.attributes:
+            return self.attributes[key]
+        return self.resource.get(key, default)
+
     @property
-    def session(self) -> str:
-        """Claudio session key: the resource's service.name."""
+    def service(self) -> str:
         return str(self.resource.get("service.name") or "")
 
     @property
+    def session(self) -> str:
+        """Claudio session key: gen_ai.conversation.id, else session.id, else
+        the resource's service.name."""
+        for key in SESSION_ATTRS:
+            value = self.attr(key)
+            if value:
+                return str(value)
+        return self.service
+
+    @property
+    def operation(self) -> str:
+        return str(self.attributes.get(GENAI_OP) or "")
+
+    @property
     def failed(self) -> bool:
-        return self.status == ERROR
+        return self.status == ERROR or bool(self.attributes.get("error.type"))
 
     @property
     def cwd(self) -> str:
@@ -60,7 +84,9 @@ class SpanEvent:
             if value:
                 return str(value)
         # A non-root span with no tool attribute is named for its operation.
-        if self.kind in (START, END) and not self.is_root and not self.attributes.get(EVENT_ATTR):
+        if (self.kind in (START, END) and not self.is_root
+                and not self.attributes.get(EVENT_ATTR)
+                and self.operation in ("", "execute_tool")):
             return self.name
         return ""
 
@@ -73,6 +99,8 @@ def slot(span: SpanEvent) -> str:
     """The preset event this span plays.
 
     explicit claudio.event > span event name > start → PreToolUse >
+    GenAI execute_tool end → PostToolUse (Failure) even when parentless >
+    GenAI invoke_* end → Stop when it is the root invocation, else SubagentStop >
     root end → Stop > error end → PostToolUseFailure > end → PostToolUse.
     """
     explicit = span.attributes.get(EVENT_ATTR)
@@ -83,6 +111,12 @@ def slot(span: SpanEvent) -> str:
         return hook_events.canonical_event_name(span.name)
     if span.kind == START:
         return "PreToolUse"
+    op = span.operation
+    if op == "execute_tool":
+        return "PostToolUseFailure" if span.failed else "PostToolUse"
+    if op.startswith("invoke_"):
+        root = span.attributes.get(GENAI_ROOT)
+        return "Stop" if (root is True or (root is None and span.is_root)) else "SubagentStop"
     if span.is_root:
         return "Stop"
     return "PostToolUseFailure" if span.failed else "PostToolUse"

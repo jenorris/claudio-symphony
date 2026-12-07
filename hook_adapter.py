@@ -39,7 +39,7 @@ def to_span(payload) -> spans.SpanEvent:
 
     attributes = {spans.HOOK_EVENT_ATTR: event}
     if tool:
-        attributes["tool.name"] = tool
+        attributes["gen_ai.tool.name"] = tool
     if runtime_tool:
         attributes[spans.RUNTIME_TOOL_ATTR] = runtime_tool
     if raw_event != event:
@@ -48,6 +48,12 @@ def to_span(payload) -> spans.SpanEvent:
         attributes[spans.CWD_ATTR] = payload["cwd"]
     resource = {"service.name": payload.get("session_id", "") or "",
                 "claudio.source": "hook"}
+
+    if event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+        attributes[spans.GENAI_OP] = "execute_tool"
+    elif event == "Stop":
+        attributes[spans.GENAI_OP] = "invoke_agent"
+        attributes[spans.GENAI_ROOT] = True
 
     if event == "PreToolUse":
         kind, status, name, root = spans.START, spans.UNSET, tool or event, False

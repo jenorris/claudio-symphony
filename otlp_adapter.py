@@ -7,10 +7,12 @@ gzip-encoded) and plays each finished span through ``event.handle_span``.
 
 Mapping (span end only; OTLP exports spans when they finish):
     otel.span_map[name]  → that preset event (e.g. "cursor.turn.end": "Stop")
+    gen_ai.operation.name execute_tool → PostToolUse (even when parentless)
+    gen_ai.operation.name invoke_*     → Stop (root invocation) / SubagentStop
     root span            → Stop
-    error status         → PostToolUse's on_failure voice
+    error status or error.type → PostToolUse's on_failure voice
     other spans          → PostToolUse; tool slot = tool.name attr or span name
-    resource service.name → Claudio session (presets, pins, rules per session)
+    gen_ai.conversation.id > session.id > service.name → Claudio session
 
 Volume guard: otel.drop matchers, then sampling and a per-service token
 bucket. Failures and spans that play Stop always pass.
@@ -166,7 +168,7 @@ class RateLimiter:
         if self.sample < 1.0 and self.rng.random() >= self.sample:
             return False
         now = self.clock()
-        key = span.session
+        key = span.service
         tokens, last = self._buckets.get(key, (self.burst, now))
         tokens = min(self.burst, tokens + (now - last) * self.rate)
         if tokens >= 1.0:

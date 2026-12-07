@@ -57,6 +57,7 @@ Directory rules (routing by cwd, optionally time/idle gated)
   rule add <pattern> <preset>      Add or replace a rule (glob or path-prefix)
   rule add <pattern> <preset> --time HH:MM-HH:MM    Time-of-day rule (apply only in window)
   rule add <pattern> <preset> --idle-after <secs>   Idle-only rule (apply after N secs idle)
+  rule add '*' <preset> --attr deployment.environment.name=work   Match span/resource attributes (OTel input)
   rule rm <pattern>                Remove all rules matching pattern (alias: rules)
 
 Live tuning
@@ -1051,6 +1052,7 @@ def _format_rule(r):
     extras = []
     if "time" in r:           extras.append(f"time={r['time']}")
     if "idle_after_s" in r:   extras.append(f"idle≥{r['idle_after_s']}s")
+    for k, v in (r.get("attrs") or {}).items(): extras.append(f"{k}={v}")
     if extras:                parts.append("  " + "  ".join(extras))
     return "".join(parts)
 
@@ -1070,6 +1072,7 @@ def cmd_rule(args):
         # syntax: claudio rule add <pattern> <preset> [--time HH:MM-HH:MM] [--idle-after N]
         time_val = None
         idle_val = None
+        attrs = {}
         positional = []
         i = 0
         while i < len(rest):
@@ -1078,9 +1081,11 @@ def cmd_rule(args):
                 time_val = rest[i + 1]; i += 2; continue
             if a in ("--idle-after", "--idle") and i + 1 < len(rest):
                 idle_val = int(rest[i + 1]); i += 2; continue
+            if a == "--attr" and i + 1 < len(rest) and "=" in rest[i + 1]:
+                k, v = rest[i + 1].split("=", 1); attrs[k] = v; i += 2; continue
             positional.append(a); i += 1
         if len(positional) < 2:
-            print("usage: claudio rule add <pattern> <preset> [--time HH:MM-HH:MM] [--idle-after N]")
+            print("usage: claudio rule add <pattern> <preset> [--time HH:MM-HH:MM] [--idle-after N] [--attr key=value ...]")
             return
         pattern, preset = positional[0], positional[1]
         if load_preset(preset) is None:
@@ -1099,11 +1104,15 @@ def cmd_rule(args):
             if idle_val < 30:
                 print(f"--idle-after below 30s is too jumpy; pick a higher value"); return
             new_rule["idle_after_s"] = idle_val
+        if attrs:
+            new_rule["attrs"] = attrs
         # de-dup by pattern + time + idle (allow multiple rules for same pattern with different conditions)
-        key = (new_rule["pattern"], new_rule.get("time"), new_rule.get("idle_after_s"))
+        def rule_key(r):
+            return (r.get("pattern"), r.get("time"), r.get("idle_after_s"),
+                    tuple(sorted((r.get("attrs") or {}).items())))
+        key = rule_key(new_rule)
         def mutate(d):
-            rules = [r for r in d.get("rules", [])
-                     if (r.get("pattern"), r.get("time"), r.get("idle_after_s")) != key]
+            rules = [r for r in d.get("rules", []) if rule_key(r) != key]
             rules.append(new_rule)
             d["rules"] = rules
         stateio.update_json(RULES_FILE, {"rules": []}, mutate)

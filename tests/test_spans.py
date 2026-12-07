@@ -148,6 +148,80 @@ class OtlpMappingTests(unittest.TestCase):
         self.assertEqual(otlp_adapter.settings(None)["port"], otlp_adapter.DEFAULTS["port"])
 
 
+class GenAiSemconvTests(unittest.TestCase):
+    """OpenTelemetry GenAI semantic conventions map without a span_map."""
+
+    def one(self, sp, service="claude-code", resource=None):
+        batch = otlp_batch(sp, service=service)
+        for k, v in (resource or {}).items():
+            batch["resourceSpans"][0]["resource"]["attributes"].append({"key": k, "value": {"stringValue": v}})
+        (s,) = otlp_adapter.spans_from_otlp(batch)
+        return s
+
+    def test_parentless_execute_tool_is_a_tool_not_stop(self):
+        s = self.one(otlp_span("execute_tool Bash", attrs={
+            "gen_ai.operation.name": {"stringValue": "execute_tool"},
+            "gen_ai.tool.name": {"stringValue": "Bash"}}))
+        self.assertTrue(s.is_root)
+        self.assertEqual((spans.slot(s), s.tool, event.resolve_voice(PRESET, s)),
+                         ("PostToolUse", "Bash", "bell"))
+
+    def test_error_type_marks_failure(self):
+        s = self.one(otlp_span("execute_tool Bash", parent="ab", attrs={
+            "gen_ai.operation.name": {"stringValue": "execute_tool"},
+            "gen_ai.tool.name": {"stringValue": "Bash"},
+            "error.type": {"stringValue": "_OTHER"}}))
+        self.assertTrue(s.failed)
+        self.assertEqual(event.resolve_voice(PRESET, s), "thud")
+
+    def test_invoke_agent_root_is_stop_nested_is_subagent(self):
+        root = self.one(otlp_span("invoke_agent", attrs={
+            "gen_ai.operation.name": {"stringValue": "invoke_agent"},
+            "gen_ai.agent.invocation.root": {"boolValue": True}}))
+        nested = self.one(otlp_span("invoke_agent Explore", parent="ab", attrs={
+            "gen_ai.operation.name": {"stringValue": "invoke_agent"}}))
+        flagged = self.one(otlp_span("invoke_agent", attrs={
+            "gen_ai.operation.name": {"stringValue": "invoke_agent"},
+            "gen_ai.agent.invocation.root": {"boolValue": False}}))
+        self.assertEqual([spans.slot(x) for x in (root, nested, flagged)],
+                         ["Stop", "SubagentStop", "SubagentStop"])
+        self.assertEqual(nested.tool, "")
+
+    def test_session_key_prefers_conversation_then_session_id(self):
+        conv = self.one(otlp_span("x", parent="ab", attrs={
+            "gen_ai.conversation.id": {"stringValue": "conv-1"}}), resource={"session.id": "s-9"})
+        sess = self.one(otlp_span("x", parent="ab"), resource={"session.id": "s-9"})
+        bare = self.one(otlp_span("x", parent="ab"))
+        self.assertEqual((conv.session, sess.session, bare.session), ("conv-1", "s-9", "claude-code"))
+        self.assertEqual(conv.service, "claude-code")
+
+    def test_rate_limit_is_per_service_not_per_session(self):
+        rl = otlp_adapter.RateLimiter(rate_per_s=0, burst=1, clock=FakeClock())
+        a = self.one(otlp_span("x", parent="ab", attrs={"gen_ai.conversation.id": {"stringValue": "c1"}}))
+        b = self.one(otlp_span("x", parent="ab", attrs={"gen_ai.conversation.id": {"stringValue": "c2"}}))
+        self.assertEqual([rl.allow(a), rl.allow(b)], [True, False])
+
+    def test_hook_spans_carry_genai_shape(self):
+        pre = hook_adapter.to_span({"hook_event_name": "PreToolUse", "tool_name": "Bash"})
+        stop = hook_adapter.to_span({"hook_event_name": "Stop"})
+        self.assertEqual((pre.operation, pre.attributes["gen_ai.tool.name"]), ("execute_tool", "Bash"))
+        self.assertEqual((stop.operation, spans.slot(stop)), ("invoke_agent", "Stop"))
+
+
+class AttributeRuleTests(unittest.TestCase):
+    def test_attrs_rule_matches_resource_and_needs_a_span(self):
+        work = otlp_adapter.spans_from_otlp(otlp_batch(otlp_span("x", parent="ab")))[0]
+        work.resource["deployment.environment.name"] = "work"
+        rule = {"pattern": "*", "preset": "whittle", "attrs": {"deployment.environment.name": "work"}}
+        import datetime
+        now = datetime.datetime(2026, 1, 1, 12, 0)
+        self.assertTrue(event._rule_match(rule, "", now, work))
+        work.resource["deployment.environment.name"] = "home"
+        self.assertFalse(event._rule_match(rule, "", now, work))
+        self.assertFalse(event._rule_match(rule, "/any", now, None))
+        self.assertTrue(event._rule_match({"pattern": "*"}, "", now, None))
+
+
 class FakeClock:
     def __init__(self): self.t = 100.0
     def __call__(self): return self.t

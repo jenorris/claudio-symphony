@@ -212,8 +212,19 @@ def _idle_match(idle_after_s):
         # No heartbeat file yet — consider the system idle (covers fresh installs).
         return True
 
-def _rule_match(rule, cwd, now_dt):
+def _attrs_match(want, span):
+    """`want` is {attribute: value}; each must equal the span's attribute or
+    resource attribute (e.g. {"deployment.environment.name": "work"})."""
+    if not isinstance(want, dict) or not want:
+        return True
+    if span is None:
+        return False
+    return all(str(span.attr(k)) == str(v) for k, v in want.items())
+
+def _rule_match(rule, cwd, now_dt, span=None):
     """All conditions on a rule are AND-combined. Empty rule → always matches."""
+    if "attrs" in rule and not _attrs_match(rule["attrs"], span):
+        return False
     pat = rule.get("pattern", "")
     if pat and not cwd_rule_match(cwd, pat):
         return False
@@ -223,7 +234,7 @@ def _rule_match(rule, cwd, now_dt):
         return False
     return True
 
-def resolve_preset(session_id, cwd):
+def resolve_preset(session_id, cwd, span=None):
     sessions = load_sessions().get("active", {})
     sess = sessions.get(session_id, {})
     if sess.get("preset_pinned"):
@@ -231,11 +242,12 @@ def resolve_preset(session_id, cwd):
     import datetime
     now_dt = datetime.datetime.now()
     for r in load_rules().get("rules", []):
-        if _rule_match(r, cwd or "", now_dt):
+        if _rule_match(r, cwd or "", now_dt, span):
             tag = r.get("pattern") or "*"
             extras = []
             if "time" in r: extras.append(f"time={r['time']}")
             if "idle_after_s" in r: extras.append(f"idle={r['idle_after_s']}s")
+            for k, v in (r.get("attrs") or {}).items(): extras.append(f"{k}={v}")
             label = ",".join([tag] + extras) if extras else tag
             return r.get("preset"), f"rule:{label}"
     return active_preset_name(), "default"
@@ -747,7 +759,7 @@ def handle_span(span):
     if read_config().get("muted"):
         return
 
-    preset_name, source = resolve_preset(session, cwd)
+    preset_name, source = resolve_preset(session, cwd, span)
     preset = load_preset(preset_name)
     update_session_record(session, cwd, event, preset_name, source)
 
