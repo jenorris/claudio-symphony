@@ -222,6 +222,19 @@ class AttributeRuleTests(unittest.TestCase):
         self.assertTrue(event._rule_match({"pattern": "*"}, "", now, None))
 
 
+class LaunchdTests(unittest.TestCase):
+    def test_plist_restarts_only_after_crash_and_logs(self):
+        import cli
+        d = cli.launchd_plist("/opt/homebrew/bin/python3", "/x/otlp_adapter.py", 4319, "/logs/otel.out")
+        self.assertEqual(d["Label"], cli.LAUNCHD_LABEL)
+        self.assertEqual(d["ProgramArguments"], ["/opt/homebrew/bin/python3", "/x/otlp_adapter.py", "--port", "4319"])
+        self.assertIs(d["RunAtLoad"], True)
+        self.assertEqual(d["KeepAlive"], {"SuccessfulExit": False})   # `claudio otel stop` stays stopped
+        self.assertEqual(d["StandardErrorPath"], "/logs/otel.out")
+        import plistlib
+        self.assertEqual(plistlib.loads(plistlib.dumps(d)), d)
+
+
 class FakeClock:
     def __init__(self): self.t = 100.0
     def __call__(self): return self.t

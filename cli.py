@@ -2,7 +2,7 @@
 """
 Claudio Symphony — control CLI.
 
-Ambient music that sonifies Claude Code, Codex, and Gemini CLI hook events.
+Ambient music driven by OpenTelemetry spans from your coding agents (OTLP receiver: `claudio otel`).
 Commands below tune what you hear, where it plays, and how to capture it.
 
 Quick on/off
@@ -12,10 +12,8 @@ Quick on/off
 
 Setup
   setup                            Verify dependencies, migrate data, and render all presets
-  install [agent...]               Add hooks (auto-detect; claude/codex/gemini/all)
-  uninstall [agent...]             Remove Claudio hooks without touching others
-  status                           Show install + drone + preset state, hooks, sessions, songs, quant
-  doctor [--fix]                   Preflight check (python/numpy/player/samples/hooks); --fix renders if needed
+  status                           Show receiver + drone + preset state, sessions, songs, quant
+  doctor [--fix]                   Preflight check (python/numpy/player/samples/receiver); --fix renders if needed
   migrate                          Copy legacy checkout data into platform user directories
   cache status                     Show generated-audio cache size and configured limit
   cache limit <MB|off>             Set the soft cache cap and trim old rendered presets
@@ -24,7 +22,8 @@ Setup
   cache clear preset <name>        Clear generated samples for one built-in preset
   start                            Start the drone daemon for the active preset (no-op if no drone)
   stop                             Stop the drone process and kill afplay
-  otel [start|stop|status] [--port N]  OTLP/HTTP JSON span receiver on 127.0.0.1 (adapter 2)
+  otel [start|stop|status] [--port N]  OTLP/HTTP JSON span receiver on 127.0.0.1
+  otel install|uninstall           macOS: run the receiver as a login service (launchd)
   drone [on|off|status]            Drone bed — always follows the live root note (~½s retune)
   drone follow on|off              Drone also walks the chord progression's roots (off = A pedal)
   regen [preset]                   Re-render samples for a preset (active if unspecified)
@@ -136,7 +135,7 @@ Control surfaces
 Support
   coffee                           Show on-chain tip addresses (alias: tip, donate)
 """
-import os, sys, json, time, fnmatch, shlex, shutil, subprocess
+import os, sys, json, time, fnmatch, shutil, subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -147,9 +146,6 @@ import midiplay as midiplay_mod  # noqa: E402
 import timeline as timeline_mod  # noqa: E402
 import hook_events  # noqa: E402
 
-CLAUDE_SETTINGS = Path.home() / ".claude" / "settings.json"
-CODEX_HOOKS = Path.home() / ".codex" / "hooks.json"
-GEMINI_SETTINGS = Path.home() / ".gemini" / "settings.json"
 import stateio  # noqa: E402
 import cache_manager  # noqa: E402
 import config_store  # noqa: E402
@@ -171,22 +167,6 @@ OTLP_PATH = str(HERE / "otlp_adapter.py")
 RENDER_WORKER_PATH = str(HERE / "render_worker.py")
 PID_FILE = STATE / "drone.pid"
 
-MARKER = "__claudio_symphony__"
-GEMINI_MARKER = "claudio-symphony"
-SUPPORTED_RUNTIMES = ("claude", "codex", "gemini")
-RUNTIME_LABELS = {
-    "claude": "Claude Code",
-    "codex": "Codex",
-    "gemini": "Gemini CLI",
-}
-RUNTIME_EXECUTABLES = {"claude": "claude", "codex": "codex", "gemini": "gemini"}
-RUNTIME_EVENTS = {
-    "claude": hook_events.CLAUDE_EVENTS,
-    "codex": hook_events.CODEX_EVENTS,
-    "gemini": hook_events.GEMINI_EVENTS,
-}
-HOOK_EVENTS = music.HOOK_EVENTS
-
 # ---------- json helpers ----------
 
 def load_json(p, default):
@@ -206,225 +186,6 @@ def list_preset_names():
 def load_preset(name):
     return preset_store.load(name, None)
 def save_preset(name, d): preset_store.save(name, d)
-
-# ---------- multi-agent hook install ----------
-
-def runtime_settings_path(runtime):
-    return {
-        "claude": CLAUDE_SETTINGS,
-        "codex": CODEX_HOOKS,
-        "gemini": GEMINI_SETTINGS,
-    }[runtime]
-
-
-def load_settings(path):
-    if path.exists():
-        return json.loads(path.read_text())
-    return {}
-
-
-def save_settings(path, data):
-    """Preserve the existing file and atomically write one agent config."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        backups = path.parent / "backups"
-        backups.mkdir(exist_ok=True)
-        ts = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 1_000_000_000:09d}"
-        (backups / f"{path.name}.claudio-{ts}").write_bytes(path.read_bytes())
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n")
-    if path.exists():
-        os.chmod(tmp, path.stat().st_mode & 0o777)
-    tmp.replace(path)
-
-
-def hook_command(runtime):
-    argv = [sys.executable, EVENT_PATH, "--runtime", runtime]
-    if os.name == "nt":
-        return subprocess.list2cmdline(argv)
-    return " ".join(shlex.quote(part) for part in argv)
-
-
-def handler_is_claudio(handler, runtime):
-    if not isinstance(handler, dict):
-        return False
-    if runtime == "claude" and handler.get(MARKER):  # legacy/manual Claude hook
-        return True
-    if runtime == "gemini" and handler.get("name") == GEMINI_MARKER:
-        return True
-    command = handler.get("command", "")
-    return (isinstance(command, str)
-            and f"--runtime {runtime}" in command
-            and "event.py" in command)
-
-
-def block_has_claudio(block, runtime):
-    return (isinstance(block, dict)
-            and any(handler_is_claudio(h, runtime)
-                    for h in block.get("hooks", [])))
-
-
-def hook_block_for(runtime):
-    handler = {
-        "type": "command",
-        "command": hook_command(runtime),
-    }
-    if runtime == "claude":
-        # Claude supports true asynchronous side-effect hooks.
-        handler.update({"async": True, "timeout": 1, MARKER: True})
-        return {"matcher": "*", "hooks": [handler]}
-    if runtime == "codex":
-        # Codex timeouts are seconds and async command hooks are not yet
-        # supported. event.py detaches playback before this process exits.
-        handler["timeout"] = 1
-        if os.name == "nt":
-            handler["commandWindows"] = hook_command(runtime)
-        return {"hooks": [handler]}
-    # Gemini CLI timeouts are milliseconds; a name gives us a schema-supported
-    # marker for safe uninstall without custom fields.
-    handler.update({
-        "name": GEMINI_MARKER,
-        "description": "Play Claudio Symphony lifecycle audio",
-        "timeout": 1000,
-    })
-    return {"hooks": [handler]}
-
-
-def installed_hook_events(runtime):
-    path = runtime_settings_path(runtime)
-    try:
-        data = load_settings(path)
-    except Exception:
-        return []
-    return sorted(
-        event for event, blocks in (data.get("hooks", {}) or {}).items()
-        if isinstance(blocks, list)
-        and any(block_has_claudio(block, runtime) for block in blocks)
-    )
-
-
-def install_runtime(runtime):
-    path = runtime_settings_path(runtime)
-    data = load_settings(path)
-    hooks = data.setdefault("hooks", {})
-    if not isinstance(hooks, dict):
-        raise ValueError(f"{path}: hooks must be an object")
-    added = []
-    for event in RUNTIME_EVENTS[runtime]:
-        blocks = hooks.get(event, [])
-        if not isinstance(blocks, list):
-            raise ValueError(f"{path}: hooks.{event} must be an array")
-        if any(block_has_claudio(block, runtime) for block in blocks):
-            continue
-        blocks.append(hook_block_for(runtime))
-        hooks[event] = blocks
-        added.append(event)
-    save_settings(path, data)
-    return path, added
-
-
-def uninstall_runtime(runtime):
-    path = runtime_settings_path(runtime)
-    if not path.exists():
-        return path, []
-    data = load_settings(path)
-    hooks = data.get("hooks", {})
-    if not isinstance(hooks, dict):
-        raise ValueError(f"{path}: hooks must be an object")
-    removed = []
-    for event in list(hooks):
-        blocks = hooks[event]
-        if not isinstance(blocks, list):
-            continue
-        kept_blocks = []
-        for block in blocks:
-            if not isinstance(block, dict):
-                kept_blocks.append(block)
-                continue
-            old_handlers = block.get("hooks", [])
-            new_handlers = [h for h in old_handlers
-                            if not handler_is_claudio(h, runtime)]
-            if len(new_handlers) != len(old_handlers):
-                removed.append(event)
-                if new_handlers:
-                    updated = dict(block)
-                    updated["hooks"] = new_handlers
-                    kept_blocks.append(updated)
-            else:
-                kept_blocks.append(block)
-        if kept_blocks:
-            hooks[event] = kept_blocks
-        else:
-            del hooks[event]
-    if not hooks:
-        data.pop("hooks", None)
-    if removed:
-        save_settings(path, data)
-    return path, sorted(set(removed))
-
-
-def detected_runtimes():
-    found = []
-    for runtime in SUPPORTED_RUNTIMES:
-        path = runtime_settings_path(runtime)
-        if path.parent.exists() or shutil.which(RUNTIME_EXECUTABLES[runtime]):
-            found.append(runtime)
-    return found
-
-
-def requested_runtimes(args, *, uninstall=False):
-    names = [arg[2:] if arg.startswith("--") else arg for arg in args]
-    if names and "all" in names:
-        return list(SUPPORTED_RUNTIMES)
-    if names:
-        unknown = [name for name in names if name not in SUPPORTED_RUNTIMES]
-        if unknown:
-            print(f"unknown agent: {', '.join(unknown)}")
-            print("usage: claudio install [claude|codex|gemini|all] ...")
-            return []
-        return list(dict.fromkeys(names))
-    if uninstall:
-        return [runtime for runtime in SUPPORTED_RUNTIMES
-                if runtime_settings_path(runtime).exists()]
-    # Preserve the old zero-argument behavior when nothing can be detected,
-    # while installing every agent that is actually present on mixed setups.
-    return detected_runtimes() or ["claude"]
-
-
-def cmd_install(args):
-    runtimes = requested_runtimes(args)
-    if not runtimes:
-        return
-    installed_codex = False
-    for runtime in runtimes:
-        try:
-            path, added = install_runtime(runtime)
-        except Exception as exc:
-            print(f"✗ {RUNTIME_LABELS[runtime]}: {exc}")
-            continue
-        installed_codex = installed_codex or runtime == "codex"
-        detail = f"{len(added)} events" if added else "already installed"
-        print(f"✓ {RUNTIME_LABELS[runtime]}: {detail}  — {path}")
-    print("\nStart a new agent session to load hook changes; sound settings stay live.")
-    if installed_codex:
-        print("Codex: open /hooks once and trust the Claudio hook definitions.")
-
-
-def cmd_uninstall(args):
-    runtimes = requested_runtimes(args, uninstall=True)
-    if not runtimes:
-        print("no supported agent settings found")
-        return
-    for runtime in runtimes:
-        try:
-            path, removed = uninstall_runtime(runtime)
-        except Exception as exc:
-            print(f"✗ {RUNTIME_LABELS[runtime]}: {exc}")
-            continue
-        detail = f"{len(removed)} events" if removed else "not installed"
-        print(f"✓ {RUNTIME_LABELS[runtime]}: {detail}  — {path}")
-
-# ---------- drone control ----------
 
 def drone_pid():
     try:
@@ -450,6 +211,78 @@ def cmd_start():
     pid = drone_pid()
     print(f"drone started pid={pid}" if pid else f"launch attempted; check {LOGS / 'drone.log'}")
 
+LAUNCHD_LABEL = "com.claudio-symphony.otel"
+
+
+def launchd_plist_path():
+    return Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
+
+
+def _stable_python():
+    """Prefer a PATH python3 that is this interpreter (a stable symlink such as
+    /opt/homebrew/bin/python3) over the versioned sys.executable path."""
+    candidate = shutil.which("python3")
+    try:
+        if candidate and os.path.samefile(candidate, sys.executable):
+            return candidate
+    except OSError:
+        pass
+    return sys.executable
+
+
+def launchd_plist(python, script, port, log_file):
+    """LaunchAgent dict: start at login, restart only after a crash, so
+    `claudio otel stop` (clean exit) stays stopped until the next login."""
+    return {
+        "Label": LAUNCHD_LABEL,
+        "ProgramArguments": [str(python), str(script), "--port", str(int(port))],
+        "RunAtLoad": True,
+        "KeepAlive": {"SuccessfulExit": False},
+        "ProcessType": "Interactive",          # audio playback: don't throttle
+        "StandardOutPath": str(log_file),
+        "StandardErrorPath": str(log_file),
+    }
+
+
+def _launchctl(*args):
+    return subprocess.run(["launchctl", *args], capture_output=True, text=True)
+
+
+def otel_service(sub, port):
+    import plistlib
+    if not audio.IS_MAC:
+        print("login service is macOS-only; use systemd/Task Scheduler to run "
+              f"`{_stable_python()} {OTLP_PATH} --port {port}`")
+        return
+    plist = launchd_plist_path()
+    target = f"gui/{os.getuid()}"
+    if sub == "install":
+        pid = otel_pid()
+        if pid and not plist.exists():
+            audio.terminate_pid(pid); time.sleep(0.5)      # hand the port to launchd
+        LOGS.mkdir(parents=True, exist_ok=True)
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        if plist.exists():
+            _launchctl("bootout", f"{target}/{LAUNCHD_LABEL}")
+        plist.write_bytes(plistlib.dumps(launchd_plist(_stable_python(), OTLP_PATH, port, LOGS / "otel.out")))
+        r = _launchctl("bootstrap", target, str(plist))
+        if r.returncode != 0:
+            print(f"launchctl bootstrap failed: {r.stderr.strip() or r.returncode}"); return
+        for _ in range(30):
+            time.sleep(0.1)
+            if otel_pid(): break
+        print(f"login service installed: {plist}")
+        print(f"otel receiver {'running pid=' + str(otel_pid()) if otel_pid() else 'not up yet'} on "
+              f"http://127.0.0.1:{port}/v1/traces · log {LOGS / 'otel.out'}")
+        return
+    if sub == "uninstall":
+        if not plist.exists():
+            print("login service not installed"); return
+        _launchctl("bootout", f"{target}/{LAUNCHD_LABEL}")
+        plist.unlink()
+        print(f"login service removed ({plist}); receiver stopped")
+
+
 def otel_pid():
     import otlp_adapter
     pid_file, _ = otlp_adapter._paths()
@@ -466,9 +299,17 @@ def cmd_otel(args):
     cfg = otlp_adapter.settings(load_config())
     port = int(args[args.index("--port") + 1]) if "--port" in args else int(cfg["port"])
     pid = otel_pid()
+    if sub in ("install", "uninstall"):
+        return otel_service(sub, port)
     if sub == "start":
         if pid:
             print(f"otel receiver already running pid={pid}"); return
+        if audio.IS_MAC and launchd_plist_path().exists():
+            _launchctl("kickstart", f"gui/{os.getuid()}/{LAUNCHD_LABEL}")
+            for _ in range(20):
+                time.sleep(0.1)
+                if otel_pid(): break
+            print(f"otel receiver started via launchd pid={otel_pid()}"); return
         LOGS.mkdir(parents=True, exist_ok=True)
         audio.spawn_python(OTLP_PATH, ["--port", port], detached=True,
                            log_file=str(LOGS / "otel.out"))
@@ -483,15 +324,18 @@ def cmd_otel(args):
         if not pid:
             print("otel receiver not running"); return
         audio.terminate_pid(pid)
-        print(f"otel receiver stopped pid={pid}")
+        svc = audio.IS_MAC and launchd_plist_path().exists()
+        print(f"otel receiver stopped pid={pid}"
+              + (" (login service stays installed; starts again at login or `claudio otel start`)" if svc else ""))
         return
     _, status_file = otlp_adapter._paths()
     stats = load_json(status_file, {}) if pid else {}
+    svc_note = " · login service installed" if (audio.IS_MAC and launchd_plist_path().exists()) else ""
     if not pid:
-        print(f"otel receiver: off · port {port} · rate {cfg['rate_per_s']}/s burst {cfg['burst']}"
+        print(f"otel receiver: off{svc_note} · port {port} · rate {cfg['rate_per_s']}/s burst {cfg['burst']}"
               f" sample {cfg['sample']}")
         return
-    print(f"otel receiver: running pid={pid} · http://127.0.0.1:{stats.get('port', port)}/v1/traces")
+    print(f"otel receiver: running pid={pid}{svc_note} · http://127.0.0.1:{stats.get('port', port)}/v1/traces")
     print(f"  spans received {stats.get('received', 0)} · played {stats.get('played', 0)}"
           f" · dropped {stats.get('dropped', 0)} · rate-limited {stats.get('limited', 0)}"
           f" · errors {stats.get('errors', 0)}")
@@ -574,7 +418,7 @@ def cmd_toggle():
 def cmd_doctor(args):
     """Preflight: verify everything Claudio needs is in place and say exactly
     how to fix whatever isn't. `--fix` renders the active preset if its samples
-    are missing. Safe to run anytime; the /claudio skill runs this on silence."""
+    are missing. Safe to run anytime."""
     fix = "--fix" in args or "-f" in args
     ok = True
     def line(good, label, detail=""):
@@ -611,17 +455,11 @@ def cmd_doctor(args):
         cfg = load_config(); save_config(cfg); line(True, "config writable")
     except Exception as e:
         line(False, "config writable", str(e))
-    # 6. hooks (manual installs only; plugin hooks are host-managed)
-    wired = {runtime: installed_hook_events(runtime)
-             for runtime in SUPPORTED_RUNTIMES}
-    wired = {runtime: events for runtime, events in wired.items() if events}
-    if wired:
-        for runtime, events in wired.items():
-            line(True, f"{RUNTIME_LABELS[runtime]} hooks", f"{len(events)} events")
-    else:
-        print("  • hooks: no manual Claudio hooks found — that's expected for a")
-        print("        plugin install. Otherwise run `claudio install` (auto-detect),")
-        print("        or `claudio install codex` / `claudio install gemini`.")
+    # 6. OTel receiver (the input: agents → collector → `claudio otel`)
+    opid = otel_pid()
+    svc = launchd_plist_path().exists() if audio.IS_MAC else False
+    line(bool(opid), "otel receiver", (f"running pid={opid}" + (" (launchd)" if svc else ""))
+         if opid else "not running → claudio otel start  (macOS login service: claudio otel install)")
 
     if fix and not wavs and have_np:
         render = preset_store.render_path(name)
@@ -630,7 +468,7 @@ def cmd_doctor(args):
             r = subprocess_run_render(render, name)
             print("  done." if r else "  render failed — see output above.")
 
-    print("\n" + ("✓ all set — start (or restart) an agent session and listen."
+    print("\n" + ("✓ all set — point your OTLP exporter at the receiver and listen."
                   if ok else "✗ fix the ✗ items above, then run `claudio doctor` again."))
     return 0 if ok else 1
 
@@ -738,12 +576,8 @@ def cmd_status():
         print(f"  drone:         {preset.get('drone') or 'none'}")
         print(f"  voices:        {', '.join(preset.get('voices', {}).keys())}")
     print(f"available:       {', '.join(list_preset_names()) or '(none)'}")
-    hook_bits = []
-    for runtime in SUPPORTED_RUNTIMES:
-        events = installed_hook_events(runtime)
-        if events:
-            hook_bits.append(f"{RUNTIME_LABELS[runtime]} ({len(events)})")
-    print(f"manual hooks:    {', '.join(hook_bits) if hook_bits else '(none; plugin hooks may be active)'}")
+    opid = otel_pid()
+    print(f"otel receiver:   {'running pid=' + str(opid) if opid else 'off (claudio otel start)'}")
     print(f"drone:           {'running pid='+str(pid) if pid else 'stopped'}")
     print(f"master_gain:     {cfg.get('master_gain', preset.get('master_gain', 0.5) if preset else 0.5)}")
     print(f"drone_gain:      {cfg.get('drone_gain', preset.get('drone_gain', 0.45) if preset else 0.45)}")
@@ -2161,9 +1995,7 @@ def cmd_record(args):
 def main(argv):
     if not argv: argv = ["status"]
     cmd = argv[0]; args = argv[1:]
-    if   cmd == "install":              cmd_install(args)
-    elif cmd == "setup":                sys.exit(cmd_setup(args))
-    elif cmd == "uninstall":            cmd_uninstall(args)
+    if   cmd == "setup":                sys.exit(cmd_setup(args))
     elif cmd == "start":                cmd_start()
     elif cmd == "stop":                 cmd_stop()
     elif cmd == "drone":                cmd_drone(args)

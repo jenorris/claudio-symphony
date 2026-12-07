@@ -1,4 +1,3 @@
-import json
 import re
 import unittest
 from pathlib import Path
@@ -10,15 +9,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PackagingTests(unittest.TestCase):
-    def test_package_and_plugin_versions_stay_in_sync(self):
+    def test_package_versions_stay_in_sync(self):
         pyproject = (ROOT / "pyproject.toml").read_text()
         package_version = re.search(r'^version = "([^"]+)"$', pyproject, re.MULTILINE).group(1)
-        plugin_version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
         init_version = re.search(
             r'^__version__ = "([^"]+)"$', (ROOT / "__init__.py").read_text(), re.MULTILINE
         ).group(1)
-        self.assertEqual(package_version, plugin_version)
         self.assertEqual(package_version, init_version)
+
+    def test_no_plugin_or_hook_installer_surfaces(self):
+        for path in (".claude-plugin", ".codex-plugin", "hooks", "skills", "bin/bootstrap.py"):
+            self.assertFalse((ROOT / path).exists(), path)
+        self.assertFalse(hasattr(cli, "cmd_install"))
+        self.assertFalse(hasattr(cli, "install_runtime"))
 
     def test_console_entrypoint_and_runtime_assets_are_declared(self):
         pyproject = (ROOT / "pyproject.toml").read_text()

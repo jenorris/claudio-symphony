@@ -11,7 +11,7 @@ This will:
   2. Render samples for every preset under presets/.
   3. Write a starter config.json (preset=whittle, pop chord cycle on,
      drone 0.0) unless one already exists.
-  4. Print the next steps (multi-agent hooks / start / tune).
+  4. Print the next steps (OTel receiver / start / tune).
 
 Re-run any time to regenerate samples (existing samples are overwritten).
 """
@@ -108,10 +108,8 @@ print("─" * 60)
 print(" Done. Next steps:")
 print("─" * 60)
 print()
-print("  Add hooks for detected agents (Claude Code, Codex, Gemini CLI):")
-print(f"    {claudio} install")
-print("  Or target one explicitly:")
-print(f"    {claudio} install codex")
+print("  Start the OTLP receiver and point your collector at it (README § OpenTelemetry input):")
+print(f"    {claudio} otel start        # macOS login service: {claudio} otel install")
 print()
 print(f"  Start the drone (cathedral preset has a continuous bed):")
 print(f"    {claudio} start")

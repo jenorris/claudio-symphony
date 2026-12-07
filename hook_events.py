@@ -44,10 +44,6 @@ GEMINI_EVENTS = [
     "PreCompress",
 ]
 
-# hooks/hooks.json is shared by Claude Code and Codex plugin installations, so
-# it uses the common Codex-compatible surface. Claude's extra Notification
-# event remains available through a manual Claude install.
-PLUGIN_EVENTS = list(CODEX_EVENTS)
 
 RUNTIME_EVENT_ALIASES = {
     "BeforeAgent": "UserPromptSubmit",

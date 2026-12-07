@@ -768,7 +768,7 @@ def handle_span(span):
         return
 
     # Render-on-demand: a preset's samples are generated, not shipped (esp. when
-    # Claudio is installed as a plugin). The first time we'd play a preset that
+    # a fresh install). The first time we'd play a preset that
     # has none, kick a one-time detached render and stay silent this round — the
     # next events play once it lands. Covers every path (preset switch, pin,
     # rule, default), not just the active preset at SessionStart.

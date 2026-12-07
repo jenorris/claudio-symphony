@@ -2,9 +2,9 @@
 
 > **This is a fork.** Claudio Symphony was created by **[rmtbb](https://github.com/rmtbb)** — the original lives at **[rmtbb/claudio-symphony](https://github.com/rmtbb/claudio-symphony)**, and all the music, presets, and design are theirs. This fork grafts in **Ryan Decker**'s ([@allaspectsdev](https://github.com/allaspectsdev)) open PR [rmtbb/claudio-symphony#2](https://github.com/rmtbb/claudio-symphony/pull/2), "Harden web hooks and concurrent state" (authenticated loopback-only web console, path-traversal guards, cross-process state locking, preset import/export/undo, cache controls, no auto `pip install`), merged onto upstream `main` with its Codex and Gemini support intact. Please send improvements upstream.
 >
-> **Adapter split (proposed for upstream).** The sound engine now reads one normalized, OpenTelemetry-shaped event (`spans.SpanEvent`: name, kind start/end/event, status ok/error, duration, attributes, resource with `service.name` → Claudio session) instead of raw hook payloads. Sources plug in through adapters: `hook_adapter.py` maps Claude Code / Codex / Gemini hook payloads (`PreToolUse` → span start, `PostToolUse` → span end ok, `PostToolUseFailure` → span end error, `Stop` → root span end, everything else → span events), and `otlp_adapter.py` is a single local OTLP/HTTP JSON receiver (`claudio otel start`) so any instrumented app or collector can drive the music. Spans following the OpenTelemetry GenAI semantic conventions (`invoke_agent`, `execute_tool`, `gen_ai.conversation.id`, `error.type`) map natively, and preset rules can match resource attributes such as `deployment.environment.name`. Presets are unchanged (`events`, `by_tool`, `on_failure`, event fallbacks all work as before), plugin `hooks.json` and `claudio install` behave exactly as before, and there are no new dependencies. See [OpenTelemetry input](#-opentelemetry-input).
+> **What this fork is for: an OpenTelemetry sink.** The sound engine reads one normalized, OpenTelemetry-shaped event (`spans.SpanEvent`), and the supported input is a local OTLP/HTTP receiver (`claudio otel`) behind an OpenTelemetry collector. Agents instrumented with the [GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai) (`invoke_agent`, `execute_tool`, `gen_ai.conversation.id`) map with no configuration. To keep that path clean, the fork removes the Claude Code and Codex plugin and marketplace bundles and the `claudio install` hook installer. The hook-payload normalizer (`hook_adapter.py`, fed through `event.py` on stdin) stays, so upstream can still adopt the adapter split without the removals.
 
-> **Hear your coding-agent sessions.** Every tool call, file edit, and finished thought becomes a soft, in-key sound — ambient music that moves with Codex, Claude Code, or Gemini CLI.
+> **Hear your coding-agent sessions.** Every tool call, file edit, and finished turn becomes a soft, in-key sound: ambient music driven by your agents' OpenTelemetry traces.
 
 Claudio listens to lifecycle hook events and turns them into generative, always-in-key ambient music. Twenty tool calls in three seconds become one soft blur of tones, not twenty separate dings — because that's the difference between music and Slack notifications.
 
@@ -17,18 +17,13 @@ It is **not** a notification system. It's a room your agent session is happening
 
 ## ⚡ Quick start
 
-Claude Code users can install the plugin in two lines:
-
+```bash
+uv tool install git+https://github.com/jenorris/claudio-symphony.git   # or pipx; brings numpy
+claudio setup              # render the sound library once
+claudio otel install       # macOS: receiver as a login service (elsewhere: claudio otel start)
 ```
-/plugin marketplace add jenorris/claudio-symphony
-/plugin install claudio-symphony
-```
 
-The hooks wire themselves — no editing `settings.json`. Install the one synthesis dependency explicitly with `python3 -m pip install numpy`, then run **`claudio setup`** once to render sounds. Hooks never install packages or access the network on your behalf, and **`claudio doctor`** verifies everything anytime. Prefer a hands-on setup, or not using plugins? See [Install](#-install).
-
-Codex and Gemini CLI are native too. For the universal manual setup, clone the repo and run `./bin/claudio install`; it auto-detects all three agents. Or target one explicitly with `./bin/claudio install codex` or `./bin/claudio install gemini`.
-
-> **macOS / Linux.** The plugin hooks call `python3`, which is standard there. On Windows `python3` often isn't on PATH — use the [manual install](#-install) (or alias `python3`) for now.
+Then add one exporter to your OpenTelemetry collector (see [OpenTelemetry input](#-opentelemetry-input)) and start an agent session. **`claudio doctor`** checks Python, numpy, the audio player, rendered sounds and the receiver.
 
 ---
 
@@ -92,7 +87,7 @@ Crystal glass bowls (`glassbright`), vibraphone (`lounge`), handbell carillon (`
 This is the part you didn't know you wanted. Claudio routes sound **per session**, with three lookup tiers (most specific wins):
 
 1. **Session pin** — `claudio session pin <id> cathedral` → that one terminal, forever
-2. **Directory rule** — `claudio rule add "/Users/me/quiet*" rainfall` → every session under that path
+2. **Rule** — `claudio rule add '*' cathedral --attr deployment.environment.name=home` → every session whose spans carry that attribute (directory rules, `claudio rule add "/Users/me/quiet*" rainfall`, apply to hook payloads that carry a cwd)
 3. **Global default** — `claudio preset use whittle` → the catch-all
 
 ```bash
@@ -171,76 +166,39 @@ Prefer buttons? Hit **● Rec** in `claudio web` — pick a length, optionally f
 
 ## 📦 Install
 
-### Claude Code plugin
-### Recommended: isolated CLI with `uv` or `pipx`
+### Isolated CLI with `uv` or `pipx` (recommended)
 
-Install directly from GitHub into a dedicated environment. This installs numpy intentionally, keeps Claudio out of your system Python, and provides the `claudio` command globally:
+Install straight from GitHub into its own environment. This installs numpy, keeps Claudio out of your system Python, and puts `claudio` on your PATH:
 
 ```bash
-# Fast path with uv
 uv tool install git+https://github.com/jenorris/claudio-symphony.git
+# or: pipx install git+https://github.com/jenorris/claudio-symphony.git
 
-# Or with pipx
-pipx install git+https://github.com/jenorris/claudio-symphony.git
-
-claudio setup             # migrate legacy data + render sounds
-claudio install           # add hooks to ~/.claude/settings.json
+claudio setup              # migrate legacy data + render sounds
+claudio otel install       # macOS login service; or `claudio otel start` for this login only
 ```
 
-Use one hook installation path: either this CLI flow or the Claude Code plugin below, not both. Upgrade later with `uv tool upgrade claudio-symphony` or `pipx upgrade claudio-symphony`. Claudio supports Python 3.9+, but current pipx itself requires Python 3.10+; use `uv` on a Python-3.9-only machine.
+Upgrade with `uv tool upgrade claudio-symphony` (or `pipx upgrade`), then run `claudio otel install` again so the login service points at the new interpreter. Claudio supports Python 3.9+. Current pipx needs 3.10+, so use `uv` on a 3.9-only machine.
 
-### Easiest: as a Claude Code plugin (two lines)
-
-Paste these into Claude Code:
-
-```
-/plugin marketplace add jenorris/claudio-symphony
-/plugin install claudio-symphony
-```
-
-The hooks wire themselves and the `claudio` command is on your PATH. Then install the synthesis dependency and render the sound library explicitly:
-
-```bash
-python3 -m pip install numpy
-claudio setup
-```
-
-Claudio's hooks never modify Python or install anything silently. If numpy is missing, a setup note is written to Claudio's platform log directory and `claudio doctor` prints the exact fix.
-
-### Codex plugin
-
-Claudio ships a native `.codex-plugin/plugin.json` and a Codex-compatible lifecycle hook bundle. Install it from the CLI (or add the marketplace and choose **Claudio Symphony** from the Plugins directory in the Codex app):
-
-```bash
-codex plugin marketplace add rmtbb/claudio-symphony
-codex plugin add claudio-symphony@claudio
-```
-
-On first use, review and trust the Claudio hook definitions when Codex prompts you (or open `/hooks` in the Codex CLI). Codex deliberately requires trust again whenever a hook definition changes.
-
-> Prefer to drive it by hand, use Gemini CLI, or avoid plugins? Use the universal manual install below. Don't install both plugin and manual hooks for the same agent, or each event will play twice.
-
-### Universal manual install
+### From a clone
 
 ```bash
 git clone https://github.com/jenorris/claudio-symphony.git
 cd claudio-symphony
-python3 install.py            # deps + render samples + write starter config
-./bin/claudio install         # auto-detect Claude Code, Codex, and Gemini CLI
+python3 install.py         # check deps + render samples + write starter config
+./bin/claudio otel install # or ./bin/claudio otel start
 ```
 
-Target agents explicitly when you want tighter control:
+### Run the receiver
 
-```bash
-./bin/claudio install codex
-./bin/claudio install claude gemini
-./bin/claudio install all
-./bin/claudio uninstall codex
-```
+- **macOS:** `claudio otel install` writes `~/Library/LaunchAgents/com.claudio-symphony.otel.plist` and loads it.
+  - The receiver starts at login and restarts if it crashes.
+  - `claudio otel stop` stops it until the next login or `claudio otel start`.
+  - `claudio otel uninstall` removes the service.
+  - The log is at `~/Library/Logs/Claudio/otel.out`.
+- **Linux / Windows:** run `claudio otel start` from your session startup, or wrap `python3 otlp_adapter.py --port 4319` in a systemd user unit or a scheduled task.
 
-The installer preserves unrelated hooks and backs up every settings file it changes. It writes Claude Code hooks to `~/.claude/settings.json`, Codex hooks to `~/.codex/hooks.json`, and Gemini CLI hooks to `~/.gemini/settings.json`. Start a new agent session and listen. For Codex, open `/hooks` once to trust the new definitions.
-
-Gemini's `BeforeTool`, `AfterTool`, `BeforeAgent`, `AfterAgent`, and `PreCompress` events are normalized to the same musical vocabulary as the other agents, so presets remain portable. Other command-hook systems can use the [generic JSON bridge](docs/INTEGRATIONS.md).
+Other sources can still drive the engine directly. Pipe an agent-hook JSON payload into `event.py` on stdin (`hook_adapter.py` normalizes Claude Code, Codex and Gemini CLI names), or POST OTLP JSON. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
 > **👉 There's a full UI.** Run **`claudio web`** to open the browser control panel — a live constellation of your voices where you can tune everything, browse and switch all 40 presets, build your own, and record clips. No build step, runs locally on `127.0.0.1`. See [The web control panel](#️-the-web-control-panel).
 
@@ -344,12 +302,13 @@ There's a full [composer's brief](docs/SONIC_FRAMEWORK.md) covering scale choice
 
 ## 📡 OpenTelemetry input
 
-Agent hooks are one adapter; OTLP traces are another. Run one local receiver and point a collector (or any OTLP/HTTP exporter) at it:
+This is Claudio's input. Run one local receiver and point a collector (or any OTLP/HTTP exporter) at it:
 
 ```bash
 claudio otel start            # 127.0.0.1:4319, POST /v1/traces (JSON)
 claudio otel status           # pid, port, received / played / dropped / rate-limited
 claudio otel stop
+claudio otel install          # macOS login service (uninstall to remove)
 ```
 
 Each finished span plays like a tool call:
@@ -399,27 +358,28 @@ Tune it under `"otel"` in `config.json` (all keys optional):
 
 - **Volume guard:** spans first pass `drop` (a rule matches when all its keys equal the span's attributes or resource), then `sample` (keep probability), then a per-`service.name` token bucket (per service, not per conversation) (`rate_per_s` sustained, `burst` peak). Failures and spans that play `Stop` always pass, so a noisy service thins out but never loses its errors or turn ends.
 - **`span_map`** is for sources that export lifecycle moments as parentless spans; without it, every root span would play `Stop`.
-- **Don't double up:** if the same agent drives both the hooks and a trace exporter, `drop` its spans here (or skip one of the two installs), or every tool call plays twice.
+- **Don't double up:** if something else also pipes the same agent's hook payloads into `event.py`, `drop` that agent's spans here (for example `{"agent.host": "claude-code"}`), or every tool call plays twice.
 
 ## ⚙️ How it actually works
 
 ```
-Codex / Claude Code / Gemini CLI event
-       │  command hook fires (1s cap; Gemini names are normalized)
+agent (Claude Code, Cursor, …) with OTel hooks / instrumentation
+       │  spans (GenAI semconv: execute_tool, invoke_agent)
        ▼
-event.py  (~50 ms total)
-       │  ├─ reads the event JSON from stdin
-       │  ├─ resolves the preset:  session pin → cwd rule → global default
-       │  ├─ maps event → voice via preset.json
-       │  ├─ rate-limits per voice (drops too-soon hits, banks "pressure"
-       │  │   that bumps the next note's amplitude)
+OpenTelemetry collector ── otlp_http exporter, encoding: json
+       ▼
+claudio otel  (one long-lived process on 127.0.0.1:4319)
+       │  ├─ drop rules → sampling → per-service token bucket
+       │  ├─ span → SpanEvent → preset event (execute_tool → PostToolUse, root invoke_agent → Stop, …)
+       │  ├─ resolves the preset: session pin → attribute / cwd rule → global default
+       │  ├─ rate-limits per voice, banks "pressure" for the next note
        │  ├─ picks a pitch melodically (Markov-weighted, stays in scale)
        │  └─ launches the detected player detached (afplay / ffplay / … via `audio.py`)
        ▼
    (your speakers)
 ```
 
-`event.py` is stateless except for tiny per-voice timestamp files. `drone.py` is the only long-running process, and it auto-exits after 10 minutes of silence. No daemon to babysit, no port to conflict, no config server. Pure Python, one dependency.
+The receiver is the only always-on process. It keeps no state beyond tiny per-voice timestamp files and a stats file. `drone.py` runs only when a preset has a drone bed, and it exits after 10 minutes of silence. Pure Python, one dependency.
 
 ---
 

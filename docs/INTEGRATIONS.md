@@ -1,60 +1,46 @@
-# Agent integrations
+# Integrations
 
-Claudio natively supports **Claude Code**, **Codex**, and **Gemini CLI**. All
-three launch the same short-lived `event.py` process with a JSON object on
-stdin; Claudio normalizes the event, detaches audio playback, writes `{}` to
-stdout, and exits successfully.
+Claudio plays one normalized, OpenTelemetry-shaped event (`spans.SpanEvent`).
+Two adapters produce it:
 
-| Agent | Settings file | Turn-finished event | Install |
-| --- | --- | --- | --- |
-| Claude Code | `~/.claude/settings.json` | `Stop` | `claudio install claude` |
-| Codex | `~/.codex/hooks.json` | `Stop` | `claudio install codex` |
-| Gemini CLI | `~/.gemini/settings.json` | `AfterAgent` → `Stop` | `claudio install gemini` |
+| Adapter | Entry point | Use it for |
+| --- | --- | --- |
+| OTLP receiver (`otlp_adapter.py`) | `claudio otel start` / `claudio otel install`, `POST http://127.0.0.1:4319/v1/traces` | The supported input: an OpenTelemetry collector or any OTLP/HTTP JSON exporter |
+| Hook payload (`hook_adapter.py`) | `event.py` reading JSON on stdin | Bridges and one-off scripts that already have an agent hook payload |
 
-Running `claudio install` with no agent names auto-detects installed agents.
-`claudio install all` configures all three. Install and uninstall preserve
-unrelated hooks and back up a settings file before changing it.
+Claudio does not install hooks into agent settings. It does not ship a Claude
+Code or Codex plugin either. Wire your agents to OpenTelemetry, send their
+traces to a collector, and add Claudio as one exporter. Setup, mapping, volume
+guard and configuration are in the README:
+[OpenTelemetry input](../README.md#-opentelemetry-input).
 
-Codex requires non-managed hooks to be reviewed and trusted. Start a new Codex
-session after installation and open `/hooks` once. See the official
-[Codex hooks reference](https://learn.chatgpt.com/docs/hooks) for the trust
-model and current event schemas.
+## OTLP receiver
 
-Gemini's raw names are normalized as follows:
+- Accepts `Content-Type: application/json`, optionally gzip-encoded. Protobuf
+  is not decoded, so set the exporter's `encoding: json`.
+- Binds 127.0.0.1 only. Allowed `Host` headers are loopback names plus
+  `host.docker.internal`, for a collector in Docker Desktop or OrbStack.
+  Browser `Origin` headers are rejected. Bodies are capped at 4 MB by
+  default, and the cap is checked again after decompression.
+- Spans that follow the
+  [GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai)
+  map with no configuration:
 
-| Gemini CLI | Claudio preset event |
-| --- | --- |
-| `BeforeAgent` | `UserPromptSubmit` |
-| `BeforeTool` | `PreToolUse` |
-| `AfterTool` | `PostToolUse` |
-| `AfterAgent` | `Stop` |
-| `PreCompress` | `PreCompact` |
+  | Span | Preset event |
+  | --- | --- |
+  | `gen_ai.operation.name=execute_tool` | `PostToolUse`; the tool slot is `gen_ai.tool.name`; `error.type` or ERROR status plays `on_failure` |
+  | `gen_ai.operation.name=invoke_agent`, root | `Stop` |
+  | `gen_ai.operation.name=invoke_agent`, nested | `SubagentStop` |
+  | any span named in `otel.span_map` | the named event |
+  | other span with a parent / without one | `PostToolUse` / `Stop` |
 
-Common Gemini tool names are normalized too (`read_file` → `Read`,
-`run_shell_command` → `Bash`, and so on). Unknown events and tools remain safe:
-unknown tools use the event's default voice, while unknown events are recorded
-but silent until mapped. See the official
-[Gemini CLI hooks reference](https://geminicli.com/docs/hooks/reference/) for
-its command-hook contract.
+- Session key: `gen_ai.conversation.id`, else `session.id`, else the
+  resource's `service.name`. Preset rules can match span or resource
+  attributes (`claudio rule add '*' <preset> --attr key=value`).
 
-## Plugin installs
+## Hook payload bridge
 
-The repository contains both legacy `.claude-plugin/plugin.json` metadata and
-the current `.codex-plugin/plugin.json` manifest. The shared
-`hooks/hooks.json` intentionally uses the event surface supported by both
-Claude Code and Codex. Claude's additional `Notification` event is installed
-by `claudio install claude`; Codex uses `PermissionRequest` for the equivalent
-"needs you" sound.
-
-The bundled hook file omits asynchronous execution because Codex currently
-parses but does not run async command hooks. The handler itself stays fast and
-the actual player is detached, so the one-second hook cap does not truncate the
-sound.
-
-## Generic JSON bridge
-
-Any agent or editor that can run a command and pipe JSON to stdin can trigger
-Claudio directly:
+Any program that has an agent lifecycle payload can pipe it to `event.py`:
 
 ```bash
 printf '%s\n' '{
@@ -64,11 +50,33 @@ printf '%s\n' '{
 }' | /absolute/path/to/claudio-symphony/event.py --runtime generic
 ```
 
-For tool events, add `tool_name`, `tool_input`, and (after execution)
-`tool_response`. Claudio never uses hook output to block, rewrite, or continue
-an agent: it returns the empty JSON object `{}` and always exits `0`.
+For tool events, add `tool_name` and, after execution, `tool_response`.
+`event.py` always prints `{}` and exits `0`. It never blocks, rewrites or
+continues an agent.
 
-The canonical preset events are:
+`hook_adapter.py` maps payloads to spans:
+
+- `PreToolUse` → span start
+- `PostToolUse` → span end, ok (error when the tool response failed)
+- `PostToolUseFailure` → span end, error
+- `Stop` → root span end
+- every other hook → a span event named for the hook
+
+Gemini CLI and common tool names are normalized first:
+
+| Gemini CLI | Claudio preset event |
+| --- | --- |
+| `BeforeAgent` | `UserPromptSubmit` |
+| `BeforeTool` | `PreToolUse` |
+| `AfterTool` | `PostToolUse` |
+| `AfterAgent` | `Stop` |
+| `PreCompress` | `PreCompact` |
+
+Tools map the same way (`read_file` → `Read`, `run_shell_command` → `Bash`,
+`apply_patch` → `Edit`, and so on). Unknown tools use the event's default
+voice. Unknown events are recorded but stay silent until mapped.
+
+## Preset events
 
 ```text
 SessionStart, UserPromptSubmit, PreToolUse, PermissionRequest,
@@ -76,7 +84,9 @@ PostToolUse, SubagentStart, SubagentStop, Stop, SessionEnd,
 Notification, PreCompact, PostCompact
 ```
 
-Three compatibility fallbacks make old presets immediately useful with newer
-events: `PermissionRequest` uses `Notification`, `SubagentStart` uses
-`SubagentStop`, and `PostCompact` uses `PreCompact` until an explicit mapping is
-saved in the web console, TUI, or CLI.
+Three fallbacks let older presets play newer events until you save an
+explicit mapping in the web console, TUI or CLI:
+
+- `PermissionRequest` uses `Notification`.
+- `SubagentStart` uses `SubagentStop`.
+- `PostCompact` uses `PreCompact`.

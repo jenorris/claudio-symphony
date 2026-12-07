@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "claudio-symphony"
-version = "1.2.0"
-description = "Ambient music that moves with Claude Code, Codex, and Gemini CLI"
+version = "2.0.0"
+description = "Ambient music driven by OpenTelemetry spans from your coding agents"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "rmtbb" }, { name = "Ryan Decker" }]
-keywords = ["claude-code", "audio", "ambient", "music", "sonification", "hooks"]
+keywords = ["opentelemetry", "otlp", "claude-code", "audio", "ambient", "music", "sonification"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",
@@ -51,12 +51,9 @@ include-package-data = true
 claudio_symphony = [
   "requirements.txt",
   "donate.json",
-  ".claude-plugin/*.json",
   "bin/*.py",
-  "hooks/*.json",
   "presets/*/*.json",
   "presets/*/*.py",
-  "skills/*/*.md",
   "web/*.html",
   "web/*.css",
   "web/*.js",

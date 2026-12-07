@@ -1,3 +1,3 @@
-"""Claudio Symphony — ambient sonification for coding-agent sessions."""
+"""Claudio Symphony — ambient sonification of coding-agent OpenTelemetry spans."""
 
-__version__ = "1.2.0"
+__version__ = "2.0.0"
