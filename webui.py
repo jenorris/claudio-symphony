@@ -240,6 +240,12 @@ def live_tempo():
     except Exception:
         return None
 
+def conductor_state(cfg):
+    """Conductor switch plus what it is doing now (None while not running)."""
+    import conductor
+    return {"enabled": conductor.settings(cfg)["enabled"],
+            "status": conductor.read_status(paths.STATE_DIR / "conductor.json")}
+
 def music_state():
     cfg = load_config()
     q = cfg.get("quant") or {}
@@ -261,7 +267,9 @@ def music_state():
         "root_offset": off, "root_note": root_note_name(off),
         "chords": {"library": CHORD_NAMES, "presets": PROGRESSION_PRESETS,
                    "prog": {"enabled": bool(prog.get("enabled")), "preset": prog.get("preset"),
-                            "steps": prog.get("steps") or [], "step_s": float(prog.get("step_s", 8) or 8)}},
+                            "steps": prog.get("steps") or [], "step_s": float(prog.get("step_s", 8) or 8),
+                            "t0": float(prog.get("t0") or 0)}},
+        "conductor": conductor_state(cfg),
     }
 
 # Note names by pitch class; A (pc 9) is Claudio's rendered root (A=432).
@@ -948,6 +956,12 @@ class Handler(BaseHTTPRequestHandler):
                 name = b.get("name")
                 cfg = patch_config({"scale_override": name}) if name in SCALE_NAMES else patch_config(remove=("scale_override",))
                 return self._send(200, {"ok": True, "scale_global": cfg.get("scale_override")})
+            if path == "/api/conductor":
+                def mutate_conductor(cfg):
+                    c = cfg.setdefault("conductor", {})
+                    if "enabled" in b: c["enabled"] = bool(b["enabled"])
+                cfg = update_config(mutate_conductor)
+                return self._send(200, {"ok": True, "conductor": conductor_state(cfg)})
             if path == "/api/quant":
                 def mutate_quant(cfg):
                     q = cfg.setdefault("quant", {})

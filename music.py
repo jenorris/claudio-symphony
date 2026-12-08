@@ -47,7 +47,10 @@ def chord_step(progression, now=None):
     if not steps:
         return None, None
     seconds = max(2.0, float(progression.get("step_s", 8) or 8))
-    index = int((now if now is not None else time.time()) // seconds) % len(steps)
+    # t0 (optional): when the progression last restarted, so a new progression
+    # starts on its first chord and a tempo change keeps the current chord.
+    t = (now if now is not None else time.time()) - float(progression.get("t0") or 0)
+    index = int(t // seconds) % len(steps)
     return index, steps[index]
 
 

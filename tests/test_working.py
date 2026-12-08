@@ -106,9 +106,9 @@ class NudgeTests(unittest.TestCase):
         self.nudged = []
         return working.WorkTracker(
             {"working": cfg}, lambda s, g: None, clock=self.clock,
-            play_nudge=lambda g, secs: self.nudged.append((g, secs)))
+            play_nudge=lambda g, secs, step: self.nudged.append((round(g, 3), secs, step)))
 
-    def test_one_swell_after_everything_goes_quiet(self):
+    def test_swells_build_while_the_quiet_goes_on(self):
         t = self.make()
         self.clock.t += 600; t.tick()
         self.assertEqual(self.nudged, [])              # no activity yet: no nudge
@@ -116,10 +116,16 @@ class NudgeTests(unittest.TestCase):
         t.observe(span("Stop"))
         self.clock.t += 179; t.tick()
         self.assertEqual(self.nudged, [])
+        self.clock.t += 2; t.tick()                    # 181 s
+        self.assertEqual(self.nudged, [(0.1, 12.0, 0)])
+        self.clock.t += 358; t.tick()                  # 539 s: next due at 541
+        self.assertEqual(len(self.nudged), 1)
         self.clock.t += 2; t.tick()
-        self.assertEqual(self.nudged, [(0.1, 12.0)])
-        self.clock.t += 3600; t.tick()
-        self.assertEqual(len(self.nudged), 1)          # once per quiet stretch
+        self.assertEqual(self.nudged[-1], (0.08, 12.0, 1))   # later, quieter, lower
+        self.clock.t += 722; t.tick()                  # 1263 s
+        self.assertEqual(self.nudged[-1], (0.064, 12.0, 2))
+        self.clock.t += 99999; t.tick()
+        self.assertEqual(len(self.nudged), 3)          # then it lets you be
 
     def test_rearms_on_activity_and_waits_on_busy_sessions(self):
         t = self.make(nudge_after_s=60, nudge_gain=0.2, nudge_s=8)
@@ -130,7 +136,7 @@ class NudgeTests(unittest.TestCase):
         self.assertEqual(self.nudged, [])              # b is still working
         t.observe(span("PermissionRequest", "b"))      # waiting on you counts as quiet
         self.clock.t += 61; t.tick()
-        self.assertEqual(self.nudged, [(0.2, 8.0)])
+        self.assertEqual(self.nudged, [(0.2, 8.0, 0)])
         t.observe(span("PostToolUse", "b")); t.observe(span("Stop", "b"))
         self.clock.t += 61; t.tick()
         self.assertEqual(len(self.nudged), 2)

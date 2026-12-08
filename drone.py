@@ -140,15 +140,16 @@ def swell_clip(src, seconds, out_dir=None):
     tmp.replace(out)
     return out
 
-def play_nudge(gain=0.1, seconds=12.0):
-    """One drone swell up to `gain` and back, in the room's current key.
+def play_nudge(gain=0.1, seconds=12.0, shift=0):
+    """One drone swell up to `gain` and back, in the room's current key
+    plus `shift` semitones.
     Non-blocking; returns the clip path, or None with nothing to play."""
     src = nudge_source()
     if src is None:
         log("nudge: no drone sample; skipped")
         return None
     clip = swell_clip(src, seconds)
-    semis = _drone_semis(read_config())
+    semis = _drone_semis(read_config()) + int(shift)
     audio.play(str(clip), float(gain), shift_semitones=semis)
     log(f"nudge gain={gain} seconds={seconds} semis={semis:+d}")
     return clip

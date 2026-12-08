@@ -1096,6 +1096,12 @@ function renderDrone(wrap) {
 /* ---------------- music (global defaults) ---------------- */
 function renderMusic() {
   const m = STATE.music || {}; const sw = $('#musicScale'); sw.innerHTML = '';
+  const cd = m.conductor || { enabled: false }, cs = cd.status;
+  const cf = document.createElement('div'); cf.className = 'field';
+  cf.innerHTML = `<div class="flab">Let it flow<small>the work conducts: key, chords, scale, chord length, beat and room follow your sessions${cd.enabled ? ` — ${cs ? `section ${cs.section} · ${cs.mood} · tension ${(+cs.tension).toFixed(2)}` : 'waiting for the receiver'}` : ''}</small></div><div class="fctl">
+    <div class="toggle${cd.enabled?' on':''}" id="condToggle"><span class="tk"></span></div></div>`;
+  cf.querySelector('#condToggle').onclick = (e) => { const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); api.post('/api/conductor', { enabled: on }); toast(on ? 'the work conducts' : 'manual control'); };
+  sw.appendChild(cf);
   const f = document.createElement('div'); f.className = 'field';
   f.innerHTML = `<div class="flab">Scale<small>the set of notes everything is allowed to play — the room's mood</small></div>
     <div class="fctl"><select class="vsel" id="scaleSel"><option value="__none__"${!m.scale_global?' selected':''}>preset default</option>
@@ -1162,7 +1168,7 @@ function renderMusic() {
 // the current chip sweeps a progress underline toward the next change.
 const PROG_PRETTY = { pop: 'Pop (I–V–vi–IV)', doo_wop: 'Doo-wop (I–vi–IV–V)',
   andalusian: 'Andalusian (i–♭VII–♭VI–V)', canon: 'Canon (Pachelbel)', lofi: 'Lo-fi (ii–V–I–vi)' };
-function normProg(p) { p = p || {}; return { enabled: !!p.enabled, preset: p.preset, steps: p.steps || [], step_s: +(p.step_s || 8) }; }
+function normProg(p) { p = p || {}; return { enabled: !!p.enabled, preset: p.preset, steps: p.steps || [], step_s: +(p.step_s || 8), t0: +(p.t0 || 0) }; }
 
 function renderChords(sw) {
   const ch = (STATE.music || {}).chords || {}; const prog = normProg(ch.prog);
@@ -1222,7 +1228,7 @@ setInterval(() => {
   const prog = normProg(((STATE.music || {}).chords || {}).prog);
   if (!prog.enabled || !prog.steps.length) return;
   const step_s = Math.max(2, prog.step_s);
-  const tsec = Date.now() / 1000;
+  const tsec = Date.now() / 1000 - prog.t0;
   const i = Math.floor(tsec / step_s) % prog.steps.length;
   const frac = (tsec % step_s) / step_s;
   [...row.querySelectorAll('.chord-chip')].forEach((c, j) => {
@@ -1479,6 +1485,13 @@ function wireGlobal() {
 async function syncExternal() {
   const s = await api.get('/api/state');
   STATE.presets = s.presets; STATE.rules = s.rules; STATE.music = s.music; STATE.drone = s.drone;
+  // the conductor moves these on its own: redraw unless you're mid-edit there
+  const msig = JSON.stringify(s.music);
+  if (msig !== STATE._musicSig) {
+    STATE._musicSig = msig;
+    const busy = document.activeElement && document.activeElement.closest && document.activeElement.closest('#musicScale, #musicRhythm');
+    if (!busy && $('#musicScale')) renderMusic();
+  }
   STATE.new_session_preset = s.new_session_preset;
   paintDroneTop(); paintNewSess();
   if (s.active !== STATE.active) { STATE.active = s.active; $('#npName').textContent = s.active; }

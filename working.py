@@ -15,7 +15,9 @@ the agent is waiting on you) and fills quiet stretches:
 Independently of the mode (except "off"), when every session has gone quiet for
 `nudge_after_s`, the drone bed swells once from silence to `nudge_gain` and
 back over `nudge_s` seconds: a nudge to get back to work, not a bed that
-lingers. It re-arms only when a session becomes busy again. 0 turns it off.
+lingers. If the quiet goes on, it builds: up to `nudge_repeats` more swells,
+each gap `nudge_growth` times longer, each a fourth lower and quieter. It
+re-arms only when a session becomes busy again. 0 turns it off.
 
 Config (config.json, under "otel"): {"working": {"mode": "echo", ...}}; see
 DEFAULTS for the knobs.
@@ -50,6 +52,8 @@ DEFAULTS = {
     "nudge_after_s": 180.0,  # all sessions quiet this long: one drone swell (0 = off)
     "nudge_gain": 0.1,       # peak gain of the swell
     "nudge_s": 12.0,         # swell length, silence -> peak -> silence
+    "nudge_repeats": 2.0,    # further swells if the quiet goes on
+    "nudge_growth": 2.0,     # each wait is this much longer than the last
 }
 
 
@@ -89,8 +93,10 @@ class WorkTracker:
         self.play_echo = play_echo          # (span, gain) -> None
         self.drone_on = drone_on or (lambda: None)
         self.drone_off = drone_off or (lambda: None)
-        self.play_nudge = play_nudge or (lambda gain, seconds: None)
-        self.nudge_armed = False            # set by activity, spent by one nudge
+        self.play_nudge = play_nudge or (lambda gain, seconds, step: None)
+        self.nudge_armed = False            # set by activity, spent by the swells
+        self.nudge_step = 0                 # swells played this quiet stretch
+        self.nudge_due = 0.0                # idle seconds at which the next one plays
         self.nudges = 0
         self.clock = clock
         self.busy: dict[str, _Busy] = {}
@@ -119,6 +125,8 @@ class WorkTracker:
             else:
                 self.busy[sid] = _Busy(span, now, self.s)
                 self.nudge_armed = True
+                self.nudge_step = 0
+                self.nudge_due = self.s["nudge_after_s"]
             if not self.busy:
                 self.idle_since = now
 
@@ -165,9 +173,14 @@ class WorkTracker:
             idle_for = 0.0 if any_busy else now - self.idle_since
             nudge = (not any_busy and self.nudge_armed
                      and self.s["nudge_after_s"] > 0
-                     and idle_for >= self.s["nudge_after_s"])
+                     and idle_for >= self.nudge_due)
             if nudge:
-                self.nudge_armed = False
+                step = self.nudge_step
+                wait = self.s["nudge_after_s"] * self.s["nudge_growth"] ** (step + 1)
+                self.nudge_step += 1
+                self.nudge_due = idle_for + wait
+                if self.nudge_step > int(self.s["nudge_repeats"]):
+                    self.nudge_armed = False
         if self.mode in ("echo", "both"):
             for span, gain in due:
                 try:
@@ -183,7 +196,7 @@ class WorkTracker:
                 self.drone_running = False
         if nudge:
             try:
-                self.play_nudge(self.s["nudge_gain"], self.s["nudge_s"])
+                self.play_nudge(self.s["nudge_gain"] * 0.8 ** step, self.s["nudge_s"], step)
                 self.nudges += 1
             except Exception:
                 pass

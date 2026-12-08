@@ -372,8 +372,14 @@ def resolve_chord():
     (None, None, None) when no progression is enabled. Roots = chord root +
     fifth so phrase landings stay chordal but not monotonous."""
     prog = read_config().get("progression") or {}
-    if not prog.get("enabled"): return None, None, None
-    _, label = chord_step(prog)
+    label = None
+    if prog.get("enabled"):
+        _, label = chord_step(prog)
+    # Outcome harmony: while the conductor hears trouble, the room sits on
+    # the dominant until the work (and the chord) resolves.
+    import conductor
+    if conductor.current is not None:
+        label = conductor.current.chord_override() or label
     if not label: return None, None, None
     c = CHORDS.get(label)
     if not c: return None, None, None
@@ -493,10 +499,28 @@ def _markov_pitch(candidates, state, weight_table, roots):
     return chosen, {"last_pitches": new_last, "phrase_count": new_phrase}
 
 
+def _steer_target(steer, pool, roots, near):
+    """MIDI the conductor asks for (a tool motif note or a cadence), or None."""
+    import conductor
+    pool = sorted(set(int(m) for m in pool))
+    if steer[0] == "motif":
+        return conductor.motif_target(steer[1], steer[2], pool)
+    if steer[0] == "cadence":
+        return conductor.cadence_target(steer[1], pool, roots, near)
+    return None
+
+
+def _steered_state(state, target, roots):
+    last = state.get("last_pitches", [])
+    landed = target % 12 in roots
+    return {"last_pitches": (last + [target])[-4:],
+            "phrase_count": 0 if landed else state.get("phrase_count", 0) + 1}
+
+
 def melodic_pick(preset_name, voice, voice_dir, song_name=None,
                   interval_weights=None, phrase_roots=None,
                   scale_pitches=None, tonal_anchor=None, tonal_range=12,
-                  scale_override_pcs=None, scale_override_roots=None):
+                  scale_override_pcs=None, scale_override_roots=None, steer=None):
     """Pick the next sample for this voice. Returns (sample_path, shift_semitones).
     shift_semitones is non-zero only in song mode for chromatic transposition.
 
@@ -567,7 +591,12 @@ def melodic_pick(preset_name, voice, voice_dir, song_name=None,
                 bag = list(range(len(samples)))
                 random.shuffle(bag)
             sample_idx = bag[0]
-            target, mstate = _markov_pitch(candidates, state, weight_table, roots)
+            last = state.get("last_pitches") or [None]
+            target = _steer_target(steer, candidates, roots, last[-1]) if steer else None
+            if target is not None:
+                mstate = _steered_state(state, target, roots)
+            else:
+                target, mstate = _markov_pitch(candidates, state, weight_table, roots)
             state.clear()
             state.update({"bag": bag[1:], **mstate})
             return samples[sample_idx], target - anchor
@@ -590,6 +619,18 @@ def melodic_pick(preset_name, voice, voice_dir, song_name=None,
         if not bag or any(b >= len(pitched) for b in bag):
             bag = list(range(len(pitched)))
             random.shuffle(bag)
+
+        # Conductor intent (tool motif, turn cadence) beats the Markov walk;
+        # the Markov history still advances so the melody stays continuous.
+        if steer:
+            target = _steer_target(steer, [m for m, _ in pitched], roots,
+                                   last[-1] if last else None)
+            if target is not None:
+                sample, shift = _nearest_pitched(pitched, target)
+                upd = _steered_state(state, target, roots)
+                state.clear()
+                state.update({"bag": bag, **upd})
+                return sample, shift
 
         weights = []
         for idx in bag:
@@ -691,7 +732,7 @@ def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
 def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
              scale_override_pcs=None, scale_override_roots=None,
              event_effect=None, gain_scale=1.0, extra_delay_s=0.0, answer_to=None,
-             transpose=0):
+             transpose=0, steer=None):
     """Play one note. Returns the MIDI pitch played when the sample is pitched
     (named NN_m<midi>.wav), else None. `answer_to` (a MIDI pitch) nudges this
     note by up to 2 semitones onto a third or fifth above it, so a tool's end
@@ -722,6 +763,7 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
         tonal_range=trange,
         scale_override_pcs=scale_override_pcs,
         scale_override_roots=scale_override_roots,
+        steer=steer,
     )
     if sample is None: return
     gcfg = read_config()     # global config; `cfg` stays the voice's own settings
@@ -909,6 +951,8 @@ def handle_span(span, extra_delay_s=0.0, answer_to=None):
     event_effect = spec.get("effect") if isinstance(spec, dict) else None
 
     voice = resolve_voice(preset, span)
+    import conductor
+    steer = conductor.current.steer(span) if conductor.current is not None else None
     return trigger(preset_name, preset, voice, song_name=song_name,
             quant_override=preset_quant,
             scale_override_pcs=override_pcs,
@@ -916,7 +960,8 @@ def handle_span(span, extra_delay_s=0.0, answer_to=None):
             event_effect=event_effect,
             gain_scale=event_gain(mapping_event_name(slot)),
             extra_delay_s=extra_delay_s, answer_to=answer_to,
-            transpose=session_transpose(session, source))
+            transpose=session_transpose(session, source),
+            steer=None if answer_to is not None else steer)
 
 def event_gain(event_name, cfg=None):
     """Global per-event loudness multiplier from config "event_gain", e.g.

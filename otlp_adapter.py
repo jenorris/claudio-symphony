@@ -368,11 +368,12 @@ def order_pairs(events):
 class Receiver:
     """Request-independent state: config, limiter, counters, sink."""
 
-    def __init__(self, cfg, sink, limiter=None, tracker=None, tempo=None):
+    def __init__(self, cfg, sink, limiter=None, tracker=None, tempo=None, conductor=None):
         self.cfg = cfg
         self.sink = sink
         self.tracker = tracker      # working.WorkTracker, or None
         self.tempo = tempo          # tempo.TempoTracker, or None
+        self.conductor = conductor  # conductor.Conductor, or None
         self.limiter = limiter or RateLimiter(cfg["rate_per_s"], cfg["burst"], cfg["sample"])
         self.stats = {"received": 0, "played": 0, "dropped": 0, "limited": 0, "errors": 0}
         self.port = int(cfg.get("port") or 0)
@@ -390,6 +391,8 @@ class Receiver:
                 continue
             if self.tempo is not None:
                 self.tempo.observe(span.time_s)
+            if self.conductor is not None:
+                self.conductor.observe(span)
             if self.tracker is not None:
                 import working
                 if spans.label(span) == working.PULSE_EVENT:
@@ -535,10 +538,41 @@ def _drone_off():
     audio.stop_drone()
 
 
-def _nudge(gain, seconds):
-    """All sessions went quiet: swell the drone once (see working.py)."""
+def _nudge(gain, seconds, step=0):
+    """All sessions went quiet: swell the drone (see working.py). Each later
+    swell in the same quiet stretch sits a fourth lower."""
     import drone
-    drone.play_nudge(gain, seconds)
+    drone.play_nudge(gain, seconds, shift=-5 * step)
+
+
+def _next_room():
+    """Advance the room for the conductor, only in room mode. Returns the
+    new family or None."""
+    import config_store, paths, preset_store, rooms, stateio
+    cfg = config_store.load()
+    if config_store.new_session_mode(cfg) != "room":
+        return None
+    out = {}
+
+    def mutate(doc):
+        out["family"] = rooms.next_room(doc, rooms.load(), preset_store.list_names(),
+                                        time.time(), config_store.session_ttl_s(cfg))
+    stateio.update_json(paths.SESSIONS_FILE, {"active": {}}, mutate)
+    return out.get("family")
+
+
+def make_conductor():
+    import conductor, config_store, event, paths, tempo
+    c = conductor.Conductor(
+        config_store.load(),
+        load_config=config_store.load,
+        update_config=config_store.update,
+        read_tempo=lambda: tempo.read_live(paths.STATE_DIR / "tempo.json"),
+        next_room=_next_room,
+        state_file=paths.STATE_DIR / "conductor.json",
+        log=event.log)
+    conductor.current = c
+    return c
 
 
 def serve(port=None):
@@ -552,8 +586,11 @@ def serve(port=None):
                                   play_nudge=_nudge)
     tracker.start()
     import paths, tempo
+    cond = make_conductor()
+    cond.start()
     receiver = Receiver(cfg, event.handle_span, tracker=tracker,
-                        tempo=tempo.TempoTracker(paths.STATE_DIR / "tempo.json"))
+                        tempo=tempo.TempoTracker(paths.STATE_DIR / "tempo.json"),
+                        conductor=cond)
     server = HTTPServer((BIND, int(cfg["port"])), make_handler(receiver))
     receiver.port = server.server_port
     pid_file, _ = _paths()
