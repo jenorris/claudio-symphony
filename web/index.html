@@ -74,6 +74,11 @@
           <div class="spacer"></div>
           <div class="session-strip" id="sessionStrip"></div>
           <div class="miniset">
+            <div class="knobwrap" id="newSessWrap" hidden>
+              <label>new sessions</label>
+              <div class="toggle" id="newSessTop" title="off: new sessions play the default preset · on: each new session gets its own random preset (pins and rules still win)"><span class="tk"></span></div>
+              <div class="val" id="newSessTopVal" style="font:11px/1 var(--mono);color:var(--muted);text-align:center;margin-top:4px">default</div>
+            </div>
             <div class="knobwrap" id="droneWrap" hidden>
               <label>drone bed</label>
               <div class="toggle" id="droneTop" title="sustained bed — follows the root note live (🎤 too)"><span class="tk"></span></div>

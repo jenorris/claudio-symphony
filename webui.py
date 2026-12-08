@@ -21,6 +21,7 @@ import audio  # noqa: E402  (cross-platform playback + process helpers)
 import cache_manager  # noqa: E402
 import hook_events  # noqa: E402
 import config_store  # noqa: E402
+import session_names  # noqa: E402
 import music  # noqa: E402
 import paths  # noqa: E402
 import preset_store  # noqa: E402
@@ -194,21 +195,21 @@ def preset_card(name):
         "custom": bool(p.get("custom")),
     }
 
-SESSION_TTL = 4 * 3600
-
 def sessions_list():
     d = load_json(STATE / "sessions.json", {}).get("active", {}) or {}
+    ttl = config_store.session_ttl_s(load_config())
     now = time.time()
     out = []
     for sid, rec in d.items():
         ls = float(rec.get("last_seen", 0) or 0)
-        if now - ls > SESSION_TTL:
+        if now - ls > ttl:
             continue
         cwd = rec.get("cwd", "") or ""
         base = cwd.rstrip("/").split("/")[-1] if cwd else ""
+        slug = session_names.slug(sid)
         out.append({
-            "id": sid, "short": (sid[:6] if sid else "—"),
-            "cwd": cwd, "base": base or (cwd or "—"),
+            "id": sid, "short": (sid[:6] if sid else "—"), "slug": slug,
+            "cwd": cwd, "base": f"{base} · {slug}" if base else slug,
             "preset": rec.get("preset_resolved"),
             "source": rec.get("preset_source", "?"),
             "pinned": rec.get("preset_pinned"),
@@ -297,6 +298,8 @@ def full_state():
     return {
         "active": active,
         "muted": bool(cfg.get("muted")),
+        "new_session_preset": config_store.new_session_mode(cfg),
+        "session_ttl_s": config_store.session_ttl_s(cfg),
         "master_gain": master_gain(load_preset(active) or {}),
         "drone_gain": float(cfg.get("drone_gain", 0.0)),
         "drone": drone_state(cfg, active),
@@ -795,6 +798,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"error": "unknown preset"})
                 cfg = patch_config({"preset": name})
                 return self._send(200, {"ok": True, "active": cfg["preset"]})
+            if path == "/api/new_session_preset":
+                mode = str(b.get("mode", ""))
+                if mode not in config_store.NEW_SESSION_MODES:
+                    return self._send(400, {"error": "mode must be default or random"})
+                cfg = patch_config({"new_session_preset": mode})
+                return self._send(200, {"ok": True, "mode": config_store.new_session_mode(cfg)})
             if path == "/api/mute":
                 cfg = patch_config({"muted": bool(b.get("muted"))})
                 return self._send(200, {"ok": True, "muted": cfg["muted"]})

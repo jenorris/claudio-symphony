@@ -47,3 +47,24 @@ def patch(values=None, remove=(), path=None):
 
 def active_preset(path=None):
     return load(path).get("preset", DEFAULT_PRESET)
+
+
+# Sessions idle longer than this drop out of the rail and lose their timeline.
+DEFAULT_SESSION_TTL_S = 10 * 60
+
+
+def session_ttl_s(cfg):
+    try:
+        return max(60.0, float(cfg.get("session_ttl_s", DEFAULT_SESSION_TTL_S)))
+    except (TypeError, ValueError):
+        return float(DEFAULT_SESSION_TTL_S)
+
+
+# "default": a new session plays the global default preset.
+# "random": each new session gets its own preset (rules and pins still win).
+NEW_SESSION_MODES = ("default", "random")
+
+
+def new_session_mode(cfg):
+    mode = cfg.get("new_session_preset", "default")
+    return mode if mode in NEW_SESSION_MODES else "default"

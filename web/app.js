@@ -192,7 +192,7 @@ function renderStage() {
   $('#stageSub').textContent = isGlobal
     ? `tuning ${DETAIL.name} — plays whenever no session rule/pin matches`
     : `tuning ${DETAIL.name}${s && s.source ? ` · resolved via ${s.source}` : ''} — ${DETAIL.description || ''}`.slice(0, 150);
-  renderSessionStrip();
+  renderSessionStrip(); paintNewSess();
   const rs = $('#reverbScale'); rs.value = DETAIL.reverb_scale ?? 1; setFill(rs); $('#reverbScaleVal').textContent = fmt(rs.value, 2) + '×';
   $('#voiceHint').textContent = `the ${DETAIL.voices.length} instruments in this room — drag to shape each`;
   $('#musicScaleHint').textContent = isGlobal ? 'global default key' : 'global default (override per-session at right)';
@@ -1020,6 +1020,18 @@ function renderSettings() {
 
 /* always-visible drone toggle in the stage header (the easy switch — full
    controls live in Setup). Shown whenever the ACTIVE preset has a drone. */
+function paintNewSess() {
+  const w = $('#newSessWrap'); if (!w) return;
+  w.hidden = FOCUS.kind !== 'global';
+  const on = STATE.new_session_preset === 'random';
+  $('#newSessTop').classList.toggle('on', on);
+  $('#newSessTopVal').textContent = on ? 'random' : 'default';
+}
+async function toggleNewSess() {
+  const mode = STATE.new_session_preset === 'random' ? 'default' : 'random';
+  const r = await api.post('/api/new_session_preset', { mode });
+  if (r && r.ok) { STATE.new_session_preset = r.mode; paintNewSess(); toast(`new sessions → <span class="g">${r.mode === 'random' ? 'random preset' : 'default preset'}</span>`); }
+}
 function paintDroneTop() {
   const w = $('#droneWrap'); if (!w) return;
   const d = STATE.drone || {};
@@ -1400,6 +1412,7 @@ function wireGlobal() {
   $$('#vizSwitch button').forEach(b => b.onclick = () => setViz(b.dataset.viz));
   // 🎤 Listen — quick tap latches on/off; press-and-hold = listen only while held
   $('#droneTop').onclick = toggleDroneTop;
+  $('#newSessTop').onclick = toggleNewSess;
   const lb = $('#listenBtn'); let pressT = 0, wasOn = false;
   lb.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -1460,7 +1473,8 @@ function wireGlobal() {
 async function syncExternal() {
   const s = await api.get('/api/state');
   STATE.presets = s.presets; STATE.rules = s.rules; STATE.music = s.music; STATE.drone = s.drone;
-  paintDroneTop();
+  STATE.new_session_preset = s.new_session_preset;
+  paintDroneTop(); paintNewSess();
   if (s.active !== STATE.active) { STATE.active = s.active; $('#npName').textContent = s.active; }
   if (s.muted !== STATE.muted) { STATE.muted = s.muted; setPower(!s.muted); document.body.classList.toggle('is-muted', s.muted); }
   STATE.sessions = s.sessions;

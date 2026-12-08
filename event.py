@@ -30,6 +30,7 @@ import config_store  # noqa: E402
 import music  # noqa: E402
 import paths  # noqa: E402
 import preset_store  # noqa: E402
+import session_names  # noqa: E402
 PRESETS = paths.BUILTIN_PRESETS_DIR
 STATE = paths.STATE_DIR
 LOGS = paths.LOG_DIR
@@ -46,7 +47,6 @@ STATE.mkdir(exist_ok=True); LOGS.mkdir(exist_ok=True)
 # can't drift.
 DEFAULT_PRESET = config_store.DEFAULT_PRESET
 DEFAULT_CONFIG = config_store.DEFAULT_CONFIG
-SESSION_TTL_S = 4 * 3600   # prune sessions idle longer than this
 
 def log(msg):
     try:
@@ -250,6 +250,12 @@ def resolve_preset(session_id, cwd, span=None):
             for k, v in (r.get("attrs") or {}).items(): extras.append(f"{k}={v}")
             label = ",".join([tag] + extras) if extras else tag
             return r.get("preset"), f"rule:{label}"
+    if config_store.new_session_mode(read_config()) == "random":
+        pick = sess.get("preset_random")
+        if not pick or not preset_store.source_dir(pick):
+            pick = session_names.random_preset(session_id, preset_store.list_names())
+        if pick:
+            return pick, "random"
     return active_preset_name(), "default"
 
 def update_session_record(session_id, cwd, event_name, resolved_preset, source):
@@ -257,7 +263,7 @@ def update_session_record(session_id, cwd, event_name, resolved_preset, source):
         return
     def mutate(sessions):
         active = sessions.setdefault("active", {})
-        cutoff = time.time() - SESSION_TTL_S
+        cutoff = time.time() - config_store.session_ttl_s(read_config())
         for sid in list(active.keys()):
             if active[sid].get("last_seen", 0) < cutoff and sid != session_id:
                 del active[sid]
@@ -270,6 +276,8 @@ def update_session_record(session_id, cwd, event_name, resolved_preset, source):
         if cwd: rec["cwd"] = cwd
         rec["preset_resolved"] = resolved_preset
         rec["preset_source"] = source
+        if source == "random":
+            rec.setdefault("preset_random", resolved_preset)
         if event_name == "SessionEnd":
             rec["ended"] = True
     try: stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
