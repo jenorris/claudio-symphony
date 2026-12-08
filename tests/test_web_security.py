@@ -72,6 +72,22 @@ class WebHTTPTests(unittest.TestCase):
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
         self.assertNotIn("script-src 'self' 'unsafe-inline'", headers["Content-Security-Policy"])
 
+    def test_root_serves_lite_and_full_console_moves(self):
+        status, headers, body = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn(b"/static/lite.js", body)
+        self.assertIn("HttpOnly", headers["Set-Cookie"])
+        status, headers, body = self.request("GET", "/full")
+        self.assertEqual(status, 200)
+        self.assertIn(b"/static/app.js", body)
+        self.assertIn("HttpOnly", headers["Set-Cookie"])
+
+    def test_lite_page_has_no_inline_script_or_external_assets(self):
+        html = (HERE / "web" / "lite.html").read_text()
+        self.assertNotRegex(html, r"<script>(?!</script>)")
+        self.assertNotIn("https://", html)
+        self.assertNotIn("innerHTML", (HERE / "web" / "lite.js").read_text())
+
     def test_static_traversal_is_rejected(self):
         for path in ("/static/../event.py", "/static/%2e%2e/event.py"):
             status, _, body = self.request("GET", path)

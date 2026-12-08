@@ -128,7 +128,7 @@ Record & share
   record list                      List saved clips in recordings/ as .wav + .m4a (alias: rec)
 
 Control surfaces
-  web [--port N] [--no-open]       Open the browser control panel (default port 8788; alias: ui)
+  web [--port N] [--no-open]       Open the browser console: lite page at /, full console at /full (port 8788; alias: ui)
   tune                             Open the curses TUI for live parameter editing
   status-line                      Print one-line live state, for tmux/etc. (alias: statusline)
 

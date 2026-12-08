@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claudio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='9' fill='%23e8b25c'/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#17130e; --card:#211b14; --line:#3a3026; --text:#efe4d2; --muted:#9a8c78; --gold:#e8b25c; --live:#8fd18a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:24px 20px 40px; }
+  header { display:flex; align-items:center; gap:14px; margin-bottom:20px; }
+  h1 { font:italic 600 26px/1 Georgia, serif; margin:0; color:var(--gold); }
+  .status { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; }
+  .spacer { flex:1; }
+  .dot { width:9px; height:9px; border-radius:50%; background:#5a4f42; flex:none; transition:background .3s, box-shadow .3s; }
+  .dot.live { background:var(--live); box-shadow:0 0 8px var(--live); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:16px; }
+  .row { display:flex; align-items:center; gap:12px; min-height:34px; }
+  .row + .row { border-top:1px solid var(--line); }
+  .label { flex:1; }
+  .label small { display:block; color:var(--muted); font-size:12px; }
+  h2 { font-size:12px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); margin:0 0 8px; font-weight:600; }
+  select, button { font:inherit; color:var(--text); background:#2b231a; border:1px solid var(--line); border-radius:8px; padding:5px 9px; }
+  button { cursor:pointer; }
+  button.on { border-color:var(--gold); color:var(--gold); }
+  .seg { display:inline-flex; }
+  .seg button { border-radius:0; }
+  .seg button:first-child { border-radius:8px 0 0 8px; }
+  .seg button:last-child { border-radius:0 8px 8px 0; border-left:none; }
+  input[type=range] { width:120px; accent-color:var(--gold); }
+  canvas.spark { width:120px; height:22px; flex:none; }
+  .age { color:var(--muted); font-size:12px; width:42px; text-align:right; }
+  .via { color:var(--muted); font-size:12px; }
+  .empty { color:var(--muted); padding:8px 0; }
+  .muted-banner { display:none; color:var(--gold); font-size:12px; }
+  body.is-muted .muted-banner { display:inline; }
+  footer { color:var(--muted); font-size:12px; text-align:right; }
+  footer a { color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Claudio</h1>
+    <span class="status"><span class="dot" id="hb"></span><span id="hbText">idle</span></span>
+    <span class="muted-banner">muted</span>
+    <span class="spacer"></span>
+    <input type="range" id="vol" min="0" max="1" step="0.01" title="master volume" aria-label="master volume">
+    <button id="mute">Mute</button>
+  </header>
+
+  <section class="card">
+    <div class="row">
+      <div class="label">Default preset<small>plays when a session has no pin or rule</small></div>
+      <select id="defPreset" aria-label="default preset"></select>
+    </div>
+    <div class="row">
+      <div class="label">New sessions<small>random gives each session its own preset</small></div>
+      <span class="seg"><button data-mode="default">Default</button><button data-mode="random">Random</button></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Sessions <span id="sessCount"></span></h2>
+    <div id="sessions"></div>
+  </section>
+
+  <footer><a href="/full">Full console →</a></footer>
+</main>
+<script src="/static/lite.js"></script>
+</body>
+</html>

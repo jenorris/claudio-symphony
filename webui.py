@@ -685,7 +685,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(421, {"error": "invalid Host header"})
         if self._protected(path) and not self._authorized():
             return self._send(403, {"error": "authorization required"})
-        if path == "/" or path == "/index.html":
+        if path in ("/", "/lite", "/lite.html"):
+            return self._file(WEB / "lite.html", set_cookie=True)
+        if path in ("/full", "/index.html"):
             return self._file(WEB / "index.html", set_cookie=True)
         if path.startswith("/static/"):
             rel = urllib.parse.unquote(path[len("/static/"):])
@@ -740,8 +742,16 @@ class Handler(BaseHTTPRequestHandler):
             if not timeline_mod:
                 return self._send(200, {})
             out = {}
+            window = None
+            try:
+                window = int((q.get("window") or [""])[0] or 0) or None
+            except ValueError:
+                return self._send(400, {"error": "window must be seconds"})
+            if window is not None and not 60 <= window <= 3600:
+                return self._send(400, {"error": "window must be 60..3600"})
             for s in sessions_list():
-                summ = timeline_mod.summary(s["id"])
+                summ = (timeline_mod.recent(s["id"], window) if window
+                        else timeline_mod.summary(s["id"]))
                 if summ:
                     out[s["id"]] = summ
             return self._send(200, out)

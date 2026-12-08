@@ -86,5 +86,23 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(set(active), {"new"})
 
 
+class RecentSparkTests(unittest.TestCase):
+    def test_recent_bins_last_window_only(self):
+        import timeline
+        now = 10_000.0
+        score = {"start": now - 900, "events": [
+            {"t": 0}, {"t": 200},          # older than the 600 s window: ignored
+            {"t": 900 - 590}, {"t": 900 - 5}, {"t": 900 - 1},
+        ]}
+        with mock.patch.object(timeline, "read_session", return_value=score):
+            r = timeline.recent("s", window_s=600, buckets=30, now=now)
+        self.assertEqual(r["count"], 3)
+        self.assertEqual(r["density"][0], 1)
+        self.assertEqual(r["density"][-1], 2)
+        self.assertEqual(r["peak"], 2)
+        with mock.patch.object(timeline, "read_session", return_value=None):
+            self.assertIsNone(timeline.recent("s"))
+
+
 if __name__ == "__main__":
     unittest.main()

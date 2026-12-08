@@ -104,7 +104,7 @@ Give your noisy refactor a different voice than your delicate prod fix, and the 
 ## 🖥️ The web control panel
 
 ```bash
-claudio web      # opens a local, no-deps control panel in your browser
+claudio web      # opens a local, no-deps control panel in your browser (lite page; full console at /full)
 ```
 
 A "warm nocturne observatory" you'll actually want to leave open:
@@ -200,7 +200,7 @@ python3 install.py         # check deps + render samples + write starter config
 
 Other sources can still drive the engine directly. Pipe an agent-hook JSON payload into `event.py` on stdin (`hook_adapter.py` normalizes Claude Code, Codex and Gemini CLI names), or POST OTLP JSON. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
-> **👉 There's a full UI.** Run **`claudio web`** to open the browser control panel — a live constellation of your voices where you can tune everything, browse and switch all 40 presets, build your own, and record clips. No build step, runs locally on `127.0.0.1`. See [The web control panel](#️-the-web-control-panel).
+> **👉 There's a full UI.** Run **`claudio web`** to open the lite page (sessions, default preset, random-per-session toggle, volume, mute). The full control panel is at **`/full`**: a live constellation of your voices where you can tune everything, browse and switch all 40 presets, build your own, and record clips. No build step, runs locally on `127.0.0.1`. See [The web control panel](#️-the-web-control-panel).
 
 **Requirements**
 - 🖥️ **macOS, Linux, or Windows.** Claudio auto-detects the best audio player on your system (override with `CLAUDIO_PLAYER`):
