@@ -654,7 +654,11 @@ def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
 
 def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
              scale_override_pcs=None, scale_override_roots=None,
-             event_effect=None):
+             event_effect=None, gain_scale=1.0, extra_delay_s=0.0, answer_to=None):
+    """Play one note. Returns the MIDI pitch played when the sample is pitched
+    (named NN_m<midi>.wav), else None. `answer_to` (a MIDI pitch) nudges this
+    note by up to 2 semitones onto a third or fifth above it, so a tool's end
+    sound resolves its start sound; `extra_delay_s` spaces the pair."""
     if voice is None: return
     voices = preset.get("voices", {})
     cfg = voices.get(voice)
@@ -682,16 +686,16 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
         scale_override_roots=scale_override_roots,
     )
     if sample is None: return
-    cfg = read_config()
-    cfg_master = cfg.get("master_gain")
+    gcfg = read_config()     # global config; `cfg` stays the voice's own settings
+    cfg_master = gcfg.get("master_gain")
     master = float(cfg_master if cfg_master is not None
                    else preset.get("master_gain", 0.5))
     # Live root transpose: the web mic-jam mode (or `claudio root`) writes a
     # global semitone offset off A. We fold it into every note's shift so the
     # whole room re-keys instantly with no re-render. Clamped to a tritone so a
     # detected root never warps a sample by more than ±6 semitones.
-    shift += root_offset(cfg)
-    base_lin = float(cfg.get("gain", 0.5)) * master
+    shift += root_offset(gcfg)
+    base_lin = float(cfg.get("gain", 0.5)) * master * float(gain_scale)
     pressure_lin = 10 ** (pressure_db / 20.0)
     delay = song_mod.quant_delay_for(quant_override) if quant_override is not None else song_mod.quant_delay()
     rate_jitter = bool(cfg.get("rate_jitter", False))
@@ -712,8 +716,28 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
         vd = cfg.get("delay")
         if isinstance(vd, dict):
             echo = vd
-    play(sample, base_lin * pressure_lin, shift_semitones=shift, delay_s=delay,
+    m = _MIDI_PATTERN.search(str(sample))
+    played = int(m.group(1)) + shift if m else None
+    if played is not None and answer_to is not None:
+        nudge = answer_nudge(played, int(answer_to))
+        shift += nudge
+        played += nudge
+    play(sample, base_lin * pressure_lin, shift_semitones=shift,
+         delay_s=delay + max(0.0, float(extra_delay_s)),
          rate_jitter=rate_jitter, echo=echo)
+    return played
+
+ANSWER_INTERVALS = (4, 7, 3)   # major third, fifth, minor third above the call
+
+def answer_nudge(note, call, max_move=2):
+    """Smallest shift (|shift| <= max_move) that puts `note` a consonant
+    interval above `call` (mod octave); 0 if none is close."""
+    best = None
+    for iv in ANSWER_INTERVALS:
+        for d in range(-max_move, max_move + 1):
+            if (note + d - call - iv) % 12 == 0 and (best is None or abs(d) < abs(best)):
+                best = d
+    return best or 0
 
 # ---------- event mapping ----------
 
@@ -755,7 +779,7 @@ def handle(payload):
     """Hook entry point: adapt an agent hook payload, then play it."""
     handle_span(hook_adapter.to_span(payload))
 
-def handle_span(span):
+def handle_span(span, extra_delay_s=0.0, answer_to=None):
     """Play one normalized event. Every adapter ends here."""
     event = spans.label(span)
     slot = spans.slot(span)
@@ -792,7 +816,9 @@ def handle_span(span):
     if song_name and not song_mod.has_song(song_name):
         song_name = None
 
-    log(f"[{preset_name}/{source}] event={event} tool={tool} session={session[:8]} song={song_name or '-'}")
+    log(f"[{preset_name}/{source}] event={event} tool={tool} session={session[:8]} song={song_name or '-'}"
+        + (f" gap=+{extra_delay_s:.2f}s" if extra_delay_s else "")
+        + (f" answers={answer_to}" if answer_to is not None else ""))
     try:
         (STATE / "heartbeat").write_text(str(time.time()))
     except Exception:
@@ -845,11 +871,37 @@ def handle_span(span):
     event_effect = spec.get("effect") if isinstance(spec, dict) else None
 
     voice = resolve_voice(preset, span)
-    trigger(preset_name, preset, voice, song_name=song_name,
+    return trigger(preset_name, preset, voice, song_name=song_name,
             quant_override=preset_quant,
             scale_override_pcs=override_pcs,
             scale_override_roots=override_roots,
-            event_effect=event_effect)
+            event_effect=event_effect,
+            gain_scale=event_gain(mapping_event_name(slot)),
+            extra_delay_s=extra_delay_s, answer_to=answer_to)
+
+def event_gain(event_name, cfg=None):
+    """Global per-event loudness multiplier from config "event_gain", e.g.
+    {"PreToolUse": 2.0}. Applies across presets; clamped to 0..4."""
+    table = (cfg if cfg is not None else read_config()).get("event_gain") or {}
+    try:
+        return max(0.0, min(4.0, float(table.get(event_name, 1.0))))
+    except (TypeError, ValueError, AttributeError):
+        return 1.0
+
+def play_echo(span, gain_scale):
+    """Quiet replay of a session's last event while it is still working (see
+    working.py). Same preset and voice as the real event, scaled down, with no
+    session-record, counter or timeline side effects: an echo is not activity."""
+    if read_config().get("muted"):
+        return
+    preset_name, _ = resolve_preset(span.session, span.cwd, span)
+    preset = load_preset(preset_name)
+    if preset is None or not ensure_rendered(preset_name):
+        return
+    voice = resolve_voice(preset, span)
+    log(f"[{preset_name}/echo] event={spans.label(span)} session={span.session[:8]} gain={gain_scale:.2f}")
+    trigger(preset_name, preset, voice,
+            gain_scale=gain_scale * event_gain(mapping_event_name(spans.slot(span))))
 
 def main():
     raw = sys.stdin.read()

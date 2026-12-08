@@ -39,6 +39,7 @@ sys.path.insert(0, str(HERE))
 import spans  # noqa: E402
 
 DEFAULTS = {
+    "working": {},          # ongoing-effort sound; see working.py
     "port": 4319,              # 4318 is the conventional collector port; stay off it
     "rate_per_s": 4.0,         # sustained spans/s per service.name
     "burst": 8,                # bucket size per service.name
@@ -299,33 +300,118 @@ def read_body(headers, rfile, max_bytes) -> bytes:
     return out
 
 
+# ---------- tool-call gestures ----------
+# A tool's start and end hook spans both arrive when the tool finishes, often
+# in one batch. Pair them by gen_ai.tool.call.id so the end sound follows the
+# start by a gap that grows (log-compressed) with how long the tool ran, and
+# resolves it musically (see event.trigger answer_to).
+
+CALL_ID_ATTR = "gen_ai.tool.call.id"
+PAIR_START, PAIR_END = "PreToolUse", "PostToolUse"
+
+
+def _call_id(span):
+    """Pairing key. The desk puts gen_ai.tool.call.id only on the end span,
+    so pair by session + tool name (FIFO per tool); fine for sound."""
+    tool = span.tool
+    return f"{span.session}|{tool}" if span.session and tool else ""
+
+
+def gesture_gap_s(span):
+    """Seconds between a tool's start and end sounds."""
+    ms = span.duration_s * 1000.0 if span.duration_s else None
+    if ms is None:
+        try:
+            ms = float(span.attributes.get("duration_ms"))
+        except (TypeError, ValueError):
+            ms = None
+    if ms is None or ms < 0:
+        return 0.2
+    import math
+    return min(0.6, 0.12 + 0.16 * math.log10(1.0 + ms / 50.0))
+
+
+def order_pairs(events):
+    """Move each paired start just ahead of its end, keeping order otherwise.
+    Returns (events, {call_id}) for ids with both halves in this batch."""
+    starts = {_call_id(s): s for s in events
+              if spans.label(s) == PAIR_START and _call_id(s)}
+    ends = {_call_id(s) for s in events if spans.label(s) == PAIR_END and _call_id(s)}
+    paired = set(starts) & ends     # latest start per key pairs; earlier ones play as-is
+    if not paired:
+        return events, paired
+    out = []
+    for s in events:
+        cid = _call_id(s)
+        if cid in paired and s is starts[cid]:
+            continue
+        if cid in paired and spans.label(s) == PAIR_END:
+            out.append(starts[cid])
+        out.append(s)
+    return out, paired
+
+
 class Receiver:
     """Request-independent state: config, limiter, counters, sink."""
 
-    def __init__(self, cfg, sink, limiter=None):
+    def __init__(self, cfg, sink, limiter=None, tracker=None):
         self.cfg = cfg
         self.sink = sink
+        self.tracker = tracker      # working.WorkTracker, or None
         self.limiter = limiter or RateLimiter(cfg["rate_per_s"], cfg["burst"], cfg["sample"])
         self.stats = {"received": 0, "played": 0, "dropped": 0, "limited": 0, "errors": 0}
         self.port = int(cfg.get("port") or 0)
+        self.recent_calls = {}   # pair key -> (MIDI pitch, time) for cross-batch answers
 
     def ingest(self, body, signal="traces") -> dict:
         events = (logs_from_otlp(body, self.cfg.get("log_map")) if signal == "logs"
                   else spans_from_otlp(body, self.cfg.get("span_map")))
+        events, paired = order_pairs(events)
+        calls = {}      # call id -> MIDI pitch its start sound played
         for span in events:
             self.stats["received"] += 1
             if dropped(span, self.cfg.get("drop"), self.cfg.get("keep")):
                 self.stats["dropped"] += 1
                 continue
+            if self.tracker is not None:
+                import working
+                if spans.label(span) == working.PULSE_EVENT:
+                    self.tracker.pulse(span)
+                    continue
+                self.tracker.observe(span)
             if not self.limiter.allow(span):
                 self.stats["limited"] += 1
                 continue
             try:
-                self.sink(span)
+                key = _call_id(span)
+                lab = spans.label(span)
+                if key in paired and lab == PAIR_START:
+                    calls[key] = self.sink(span)
+                elif key in paired and lab == PAIR_END:
+                    self.sink(span, extra_delay_s=gesture_gap_s(span),
+                              answer_to=calls.get(key))
+                elif key and lab == PAIR_START:
+                    self._remember(key, self.sink(span))
+                elif key and lab == PAIR_END and key in self.recent_calls:
+                    pitch, _ = self.recent_calls.pop(key)
+                    if pitch is None:
+                        self.sink(span)
+                    else:
+                        self.sink(span, answer_to=pitch)
+                else:
+                    self.sink(span)
                 self.stats["played"] += 1
             except Exception:
                 self.stats["errors"] += 1
         return self.stats
+
+    def _remember(self, key, pitch, keep_s=600.0, cap=256):
+        now = time.time()
+        self.recent_calls[key] = (pitch, now)
+        if len(self.recent_calls) > cap:
+            for k, (_, t) in list(self.recent_calls.items()):
+                if now - t > keep_s or len(self.recent_calls) > cap:
+                    del self.recent_calls[k]
 
 
 def make_handler(receiver):
@@ -404,13 +490,44 @@ def write_status(receiver):
         pass
 
 
+def _drone_on():
+    """Start the active preset's drone if it has one. Returns True if running."""
+    import audio, paths, preset_store, config_store
+    p = preset_store.load(config_store.active_preset(paths.CONFIG_FILE))
+    if not (p or {}).get("drone"):
+        return False
+    pid_file = paths.STATE_DIR / "drone.pid"
+    try:
+        if audio.pid_alive(int(pid_file.read_text().strip())):
+            return True
+    except Exception:
+        pass
+    try: (paths.STATE_DIR / "drone.stop").unlink()
+    except Exception: pass
+    audio.spawn_python(str(Path(__file__).resolve().parent / "drone.py"), detached=True)
+    return True
+
+
+def _drone_off():
+    import audio, paths
+    try:
+        audio.terminate_pid(int((paths.STATE_DIR / "drone.pid").read_text().strip()))
+        (paths.STATE_DIR / "drone.stop").write_text("1")
+    except Exception:
+        pass
+    audio.stop_drone()
+
+
 def serve(port=None):
     import config_store
     import event
     cfg = settings(config_store.load())
     if port:
         cfg["port"] = int(port)
-    receiver = Receiver(cfg, event.handle_span)
+    import working
+    tracker = working.WorkTracker(cfg, event.play_echo, _drone_on, _drone_off)
+    tracker.start()
+    receiver = Receiver(cfg, event.handle_span, tracker=tracker)
     server = HTTPServer((BIND, int(cfg["port"])), make_handler(receiver))
     receiver.port = server.server_port
     pid_file, _ = _paths()
