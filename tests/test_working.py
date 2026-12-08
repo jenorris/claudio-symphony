@@ -100,6 +100,72 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(s, working.DEFAULTS)
 
 
+class NudgeTests(unittest.TestCase):
+    def make(self, **cfg):
+        self.clock = Clock()
+        self.nudged = []
+        return working.WorkTracker(
+            {"working": cfg}, lambda s, g: None, clock=self.clock,
+            play_nudge=lambda g, secs: self.nudged.append((g, secs)))
+
+    def test_one_swell_after_everything_goes_quiet(self):
+        t = self.make()
+        self.clock.t += 600; t.tick()
+        self.assertEqual(self.nudged, [])              # no activity yet: no nudge
+        t.observe(span("PreToolUse"))
+        t.observe(span("Stop"))
+        self.clock.t += 179; t.tick()
+        self.assertEqual(self.nudged, [])
+        self.clock.t += 2; t.tick()
+        self.assertEqual(self.nudged, [(0.1, 12.0)])
+        self.clock.t += 3600; t.tick()
+        self.assertEqual(len(self.nudged), 1)          # once per quiet stretch
+
+    def test_rearms_on_activity_and_waits_on_busy_sessions(self):
+        t = self.make(nudge_after_s=60, nudge_gain=0.2, nudge_s=8)
+        t.observe(span("UserPromptSubmit", "a"))
+        t.observe(span("UserPromptSubmit", "b"))
+        t.observe(span("Stop", "a"))
+        self.clock.t += 120; t.tick()
+        self.assertEqual(self.nudged, [])              # b is still working
+        t.observe(span("PermissionRequest", "b"))      # waiting on you counts as quiet
+        self.clock.t += 61; t.tick()
+        self.assertEqual(self.nudged, [(0.2, 8.0)])
+        t.observe(span("PostToolUse", "b")); t.observe(span("Stop", "b"))
+        self.clock.t += 61; t.tick()
+        self.assertEqual(len(self.nudged), 2)
+
+    def test_zero_or_off_disables(self):
+        for cfg in ({"nudge_after_s": 0}, {"mode": "off"}):
+            t = self.make(**cfg)
+            t.observe(span("PreToolUse")); t.observe(span("Stop"))
+            self.clock.t += 999; t.tick()
+            self.assertEqual(self.nudged, [], cfg)
+
+
+class SwellClipTests(unittest.TestCase):
+    def test_envelope_rises_from_and_falls_to_silence(self):
+        import tempfile, wave
+        from pathlib import Path
+        import numpy as np
+        import drone
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "tone.wav"
+            sr = 8000
+            tone = (np.ones(sr * 5) * 10000).astype(np.int16)
+            with wave.open(str(src), "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
+                w.writeframes(tone.tobytes())
+            out = drone.swell_clip(src, 4.0, out_dir=d)
+            with wave.open(str(out), "rb") as w:
+                x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+            self.assertEqual(len(x), sr * 4)
+            self.assertLess(abs(int(x[0])), 50)
+            self.assertLess(abs(int(x[-1])), 50)
+            self.assertGreater(int(x[len(x) // 2]), 9900)
+            self.assertEqual(drone.swell_clip(src, 4.0, out_dir=d), out)   # cached
+
+
 class EventGainTests(unittest.TestCase):
     def test_event_gain_lookup_and_clamp(self):
         import event

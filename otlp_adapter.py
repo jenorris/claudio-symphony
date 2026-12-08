@@ -518,6 +518,12 @@ def _drone_off():
     audio.stop_drone()
 
 
+def _nudge(gain, seconds):
+    """All sessions went quiet: swell the drone once (see working.py)."""
+    import drone
+    drone.play_nudge(gain, seconds)
+
+
 def serve(port=None):
     import config_store
     import event
@@ -525,7 +531,8 @@ def serve(port=None):
     if port:
         cfg["port"] = int(port)
     import working
-    tracker = working.WorkTracker(cfg, event.play_echo, _drone_on, _drone_off)
+    tracker = working.WorkTracker(cfg, event.play_echo, _drone_on, _drone_off,
+                                  play_nudge=_nudge)
     tracker.start()
     receiver = Receiver(cfg, event.handle_span, tracker=tracker)
     server = HTTPServer((BIND, int(cfg["port"])), make_handler(receiver))
