@@ -1017,3 +1017,6 @@ input.r.hue { background: linear-gradient(90deg, hsl(0,70%,60%), hsl(60,70%,60%)
 .help-card li::before { content:'·'; position:absolute; left:3px; color: var(--gold); font-weight:700; }
 
 .rec-list-note { font:9px/1 var(--mono); letter-spacing:1px; text-transform:uppercase; color: var(--faint); margin-left:8px; }
+
+/* conductor readouts: values the work sets, shown not edited */
+.cond-val { font: 20px/1.1 var(--serif); color: var(--gold-hi); white-space: nowrap; }

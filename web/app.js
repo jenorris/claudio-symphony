@@ -195,7 +195,6 @@ function renderStage() {
   renderSessionStrip(); paintNewSess();
   const rs = $('#reverbScale'); rs.value = DETAIL.reverb_scale ?? 1; setFill(rs); $('#reverbScaleVal').textContent = fmt(rs.value, 2) + '×';
   $('#voiceHint').textContent = `the ${DETAIL.voices.length} instruments in this room — drag to shape each`;
-  $('#musicScaleHint').textContent = isGlobal ? 'global default key' : 'global default (override per-session at right)';
   renderVoices(); renderEvents(); renderMusic(); renderActions(); renderSettings(); renderRules();
   renderCache();
 }
@@ -216,7 +215,7 @@ function renderSessionStrip() {
       (m.scales || []).map(x => `<option ${x === s.scale ? 'selected' : ''}>${esc(x)}</option>`).join('');
     const songOpts = `<option value="__none__"${!s.song ? ' selected' : ''}>off</option>` +
       (m.songs || []).map(x => `<option ${x === s.song ? 'selected' : ''}>${esc(x)}</option>`).join('');
-    const sc = document.createElement('div'); sc.className = 'ss-field';
+    const sc = document.createElement('div'); sc.className = 'ss-field'; sc.hidden = conducting();
     sc.innerHTML = `<label>scale</label><select class="vsel ${s.scale ? '' : 'silent'}" id="ssScale">${scaleOpts}</select>`;
     sc.querySelector('#ssScale').onchange = e => { api.post('/api/session/scale', { id: s.id, scale: e.target.value === '__none__' ? null : e.target.value }); s.scale = e.target.value === '__none__' ? null : e.target.value; e.target.classList.toggle('silent', !s.scale); toast(`${esc(s.base)} scale → ${esc(s.scale || 'default')}`); renderRail(); };
     strip.appendChild(sc);
@@ -509,15 +508,15 @@ const WEB_HELP = [
     'Setup → Preset actions: import/export portable JSON, browse edit history, restore a snapshot, or undo the latest edit.'] },
   { heading: 'Routing — who plays where', items: [
     'Left rail lists live agent sessions; click one to focus and edit it.',
-    'Pin a preset, scale, or MIDI song to just one session; Unpin to release.',
+    'Pin a preset or MIDI song to just one session (scale too, with Let it flow off); Unpin to release.',
     'Setup tab: path-glob rules auto-select a preset when the cwd matches.',
     'Global-default pseudo-session plays when no pin or rule matches.'] },
   { heading: 'Events & music', items: [
     'Sounds tab: map lifecycle events to a voice, with by-tool and on-failure overrides.',
     'Sort events by fire frequency and reset counters.',
-    'Music tab: pick a global scale and a MIDI song to drive melodies (off = Markov).',
-    'Chord progression: cycle the room through the four-chord song (or your own changes) — the live chord glows and sweeps toward the next.',
-    'Quantize: toggle beat-snap, set BPM and grid (16th/8th/quarter/half).',
+    'Music tab → Let it flow: the work conducts. Each tool gets its own motif, turns open on the root and come home to it, failures hold the dominant until they resolve, and each section moves the key, chords or scale, and room. Tempo and grid come from the gaps between events.',
+    'Turn Let it flow off to set scale, root, chords, chord length and beat snap by hand.',
+    'A MIDI song (Music tab) drives melodies instead of the motifs and Markov walk.',
     '🎤 Listen (top bar): jam with the room — Claudio tunes its key to the loudest steady note your mic hears. Tap to keep it on, or press-and-hold to listen only while held; turning it off restores the previous key.'] },
   { heading: 'Session replay & mini-tracks', items: [
     'Each session shows a sparkline of its event-fire history (heavy-traffic spots).',
@@ -541,7 +540,7 @@ const WEB_HELP = [
     '🎤 Listen detects what you\'re humming — or the music you\'re playing — and re-keys Claudio to match, live.',
     'Options → Headphone mode: with Claudio in your ears the mic never hears it, so Listen tracks you continuously.',
     'Options → Mic monitor: mic passthrough with Claudio\'s reverb + delay on your voice or instrument — actually jam with your Claudio. Headphones only, so it can\'t feed back.',
-    'Add a chord progression (Music tab) and the room cycles changes underneath you while you play.',
+    'With Let it flow on, the room moves through chord changes underneath you while you play.',
     'Turn the drone on (Setup) and the bed bends to your voice in ~½s as Listen re-keys — set it to follow the chords and it walks the changes too.',
     'Monitor space slider: dry ↔ drenched. Everything stays in this browser — no audio leaves your machine.'] },
 ];
@@ -1023,14 +1022,16 @@ function renderSettings() {
 function paintNewSess() {
   const w = $('#newSessWrap'); if (!w) return;
   w.hidden = FOCUS.kind !== 'global';
-  const on = STATE.new_session_preset === 'random';
-  $('#newSessTop').classList.toggle('on', on);
-  $('#newSessTopVal').textContent = on ? 'random' : 'default';
+  const mode = STATE.new_session_preset || 'default';
+  $('#newSessTop').classList.toggle('on', mode !== 'default');
+  $('#newSessTopVal').textContent = mode === 'room' ? `room${(STATE.room || {}).family ? ' · ' + (STATE.room || {}).family : ''}` : mode;
 }
+const NEW_SESS_NEXT = { default: 'random', random: 'room', room: 'default' };
+const NEW_SESS_SAY = { default: 'default preset', random: 'random preset', room: 'room — one family, different pitches' };
 async function toggleNewSess() {
-  const mode = STATE.new_session_preset === 'random' ? 'default' : 'random';
+  const mode = NEW_SESS_NEXT[STATE.new_session_preset] || 'random';
   const r = await api.post('/api/new_session_preset', { mode });
-  if (r && r.ok) { STATE.new_session_preset = r.mode; paintNewSess(); toast(`new sessions → <span class="g">${r.mode === 'random' ? 'random preset' : 'default preset'}</span>`); }
+  if (r && r.ok) { STATE.new_session_preset = r.mode; paintNewSess(); if ($('#musicScale')) renderMusic(); toast(`new sessions → <span class="g">${NEW_SESS_SAY[r.mode] || r.mode}</span>`); }
 }
 function paintDroneTop() {
   const w = $('#droneWrap'); if (!w) return;
@@ -1094,14 +1095,54 @@ function renderDrone(wrap) {
 }
 
 /* ---------------- music (global defaults) ---------------- */
+const GRID_NAME = { 0.25: '16th', 0.5: '8th', 1: 'quarter', 2: 'half' };
+const conducting = () => !!(((STATE.music || {}).conductor || {}).enabled);
+
+/* With the conductor on, everything it moves is a readout, not a control. */
+function renderConducted(sw, rw) {
+  const m = STATE.music || {}, cs = (m.conductor || {}).status || {};
+  const prog = normProg((m.chords || {}).prog), q = m.quant || {}, live = q.live;
+  const row = (label, value, sub) => {
+    const f = document.createElement('div'); f.className = 'field';
+    f.innerHTML = `<div class="flab">${label}${sub ? `<small>${sub}</small>` : ''}</div><div class="fctl"><span class="val cond-val">${value}</span></div>`;
+    return f;
+  };
+  const off = m.root_offset || 0;
+  sw.appendChild(row('Key', esc(m.root_note || 'A'), off ? `${off > 0 ? '+' : ''}${off} from A · moves a fifth each section` : 'home key · moves a fifth each section'));
+  const tense = (+cs.tension || 0) >= 0.5;
+  if (tense) sw.appendChild(row('Harmony', 'V', `holding the dominant until the work settles · tension ${(+cs.tension).toFixed(2)}`));
+  else if (prog.enabled && prog.steps.length) {
+    sw.appendChild(row('Harmony', esc(PROG_PRETTY[prog.preset] || prog.preset || 'chords'), `chords change every ${(+prog.step_s).toFixed(1)}s · 4 bars at the live tempo`));
+    const cr = document.createElement('div'); cr.className = 'chordrow'; cr.id = 'chordRow';
+    prog.steps.forEach(l => { const c = document.createElement('span'); c.className = 'chord-chip'; c.textContent = l; cr.appendChild(c); });
+    sw.appendChild(cr);
+  } else sw.appendChild(row('Harmony', esc((m.scale_global || 'preset scale').replace(/^A_/, '').replace(/_/g, ' ')), 'a modal stretch: scale only, no chords'));
+  const fam = (STATE.room || {}).family;
+  sw.appendChild(row('Room', STATE.new_session_preset === 'room' ? esc(fam || 'opens with the next session') : 'off',
+    STATE.new_session_preset === 'room' ? 'advances each section' : 'set new sessions to room (top bar) to let rooms flow'));
+  rw.appendChild(row('Pulse', live ? `♩ ${Math.round(live.bpm)}` : `♩ ${Math.round(q.bpm || 120)}`,
+    live ? `${GRID_NAME[+q.grid] || q.grid} notes · groove ${(+live.groove).toFixed(2)} — steady work tightens the grid` : 'fixed tempo until the agents get going'));
+}
+
 function renderMusic() {
   const m = STATE.music || {}; const sw = $('#musicScale'); sw.innerHTML = '';
   const cd = m.conductor || { enabled: false }, cs = cd.status;
+  $('#musicLeftTitle').textContent = cd.enabled ? 'Conductor' : 'Scale';
+  $('#musicScaleHint').textContent = cd.enabled ? 'the work sets the music' : 'global default key';
+  $('#musicRightTitle').textContent = cd.enabled ? 'Pulse & song' : 'Rhythm & song';
+  $('#musicRightHint').textContent = cd.enabled ? 'tempo from the work · MIDI' : 'quantize · MIDI';
   const cf = document.createElement('div'); cf.className = 'field';
   cf.innerHTML = `<div class="flab">Let it flow<small>the work conducts: key, chords, scale, chord length, beat and room follow your sessions${cd.enabled ? ` — ${cs ? `section ${cs.section} · ${cs.mood} · tension ${(+cs.tension).toFixed(2)}` : 'waiting for the receiver'}` : ''}</small></div><div class="fctl">
     <div class="toggle${cd.enabled?' on':''}" id="condToggle"><span class="tk"></span></div></div>`;
-  cf.querySelector('#condToggle').onclick = (e) => { const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); api.post('/api/conductor', { enabled: on }); toast(on ? 'the work conducts' : 'manual control'); };
+  cf.querySelector('#condToggle').onclick = async (e) => {
+    const on = !e.currentTarget.classList.contains('on');
+    const r = await api.post('/api/conductor', { enabled: on });
+    if (r && r.conductor) STATE.music.conductor = r.conductor;
+    renderMusic(); renderSessionStrip(); toast(on ? 'the work conducts' : 'manual control');
+  };
   sw.appendChild(cf);
+  const rw = $('#musicRhythm'); rw.innerHTML = '';
+  if (cd.enabled) { renderConducted(sw, rw); renderSongFields(rw, m); return; }
   const f = document.createElement('div'); f.className = 'field';
   f.innerHTML = `<div class="flab">Scale<small>the set of notes everything is allowed to play — the room's mood</small></div>
     <div class="fctl"><select class="vsel" id="scaleSel"><option value="__none__"${!m.scale_global?' selected':''}>preset default</option>
@@ -1128,7 +1169,6 @@ function renderMusic() {
   sw.appendChild(rf);
   renderChords(sw);
 
-  const rw = $('#musicRhythm'); rw.innerHTML = '';
   const q = m.quant || { enabled: false, bpm: 120, grid: 0.5 };
   const qf = document.createElement('div'); qf.className = 'field';
   qf.innerHTML = `<div class="flab">Snap to a beat<small>line sounds up to a tempo instead of free-time (a.k.a. quantize)</small></div><div class="fctl">
@@ -1145,6 +1185,11 @@ function renderMusic() {
   qf.querySelector('#qgrid').onchange = e => api.post('/api/quant', { grid: +e.target.value });
   rw.appendChild(qf);
   rw.appendChild(ff);
+  renderSongFields(rw, m);
+}
+
+/* MIDI song + Jukebox: the conductor leaves these to you */
+function renderSongFields(rw, m) {
   const sf = document.createElement('div'); sf.className = 'field';
   if ((m.songs || []).length) {
     sf.innerHTML = `<div class="flab">Global MIDI song<small>drive melodies from a MIDI file</small></div><div class="fctl">
@@ -1486,13 +1531,14 @@ async function syncExternal() {
   const s = await api.get('/api/state');
   STATE.presets = s.presets; STATE.rules = s.rules; STATE.music = s.music; STATE.drone = s.drone;
   // the conductor moves these on its own: redraw unless you're mid-edit there
-  const msig = JSON.stringify(s.music);
+  const msig = JSON.stringify([s.music, s.room, s.new_session_preset]);
   if (msig !== STATE._musicSig) {
     STATE._musicSig = msig;
     const busy = document.activeElement && document.activeElement.closest && document.activeElement.closest('#musicScale, #musicRhythm');
     if (!busy && $('#musicScale')) renderMusic();
   }
   STATE.new_session_preset = s.new_session_preset;
+  STATE.room = s.room;
   paintDroneTop(); paintNewSess();
   if (s.active !== STATE.active) { STATE.active = s.active; $('#npName').textContent = s.active; }
   if (s.muted !== STATE.muted) { STATE.muted = s.muted; setPower(!s.muted); document.body.classList.toggle('is-muted', s.muted); }
