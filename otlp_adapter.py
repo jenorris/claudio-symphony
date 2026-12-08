@@ -14,7 +14,7 @@ Mapping (span end only; OTLP exports spans when they finish):
     other spans          → PostToolUse; tool slot = tool.name attr or span name
     gen_ai.conversation.id > session.id > service.name → Claudio session
 
-Volume guard: otel.drop matchers, then sampling and a per-service token
+Volume guard: otel.drop matchers (otel.keep exempts), then sampling and a per-service token
 bucket. Failures and spans that play Stop always pass.
 
 Config (config.json "otel" block, all optional): see DEFAULTS.
@@ -22,6 +22,7 @@ Protobuf is not decoded: configure exporters with ``encoding: json``.
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import random
@@ -42,8 +43,10 @@ DEFAULTS = {
     "rate_per_s": 4.0,         # sustained spans/s per service.name
     "burst": 8,                # bucket size per service.name
     "sample": 1.0,             # keep probability before the bucket (0..1)
-    "span_map": {},            # span name → preset event, e.g. {"cursor.turn.end": "Stop"}
-    "drop": [],                # [{"attr.key": "value", ...}] — all keys must match
+    "span_map": {},            # span name (or glob) → preset event, e.g. {"cursor.turn.end": "Stop"}
+    "drop": [],                # [{"attr.key": "value", ...}] — all keys must match; values may be globs
+    "keep": [],                # same shape; a kept span skips `drop` (still rate-limited)
+    "log_map": {},             # OTLP log event name (or glob) → preset event; unmapped logs are ignored
     "max_body_bytes": 4 * 1024 * 1024,
     "allowed_hosts": ["127.0.0.1", "localhost", "::1", "[::1]", "host.docker.internal"],
 }
@@ -124,7 +127,7 @@ def spans_from_otlp(body, span_map=None) -> list:
                     continue
                 name = str(sp.get("name") or "span")
                 attributes = _attrs(sp.get("attributes"))
-                mapped = span_map.get(name)
+                mapped = map_name(span_map, name)
                 if mapped:
                     attributes[spans.EVENT_ATTR] = mapped
                 out.append(spans.SpanEvent(
@@ -134,17 +137,102 @@ def spans_from_otlp(body, span_map=None) -> list:
     return out
 
 
+# ---------- OTLP JSON logs → SpanEvent ----------
+
+SEVERITY_ERROR = 17           # OTLP SeverityNumber ERROR and above
+
+
+def _log_event_name(rec, attributes) -> str:
+    for value in (rec.get("eventName"), attributes.get("event.name")):
+        if value:
+            return str(value)
+    body = _any_value(rec.get("body"))
+    return body if isinstance(body, str) and len(body) <= 128 else ""
+
+
+def _log_failed(rec, attributes) -> bool:
+    try:
+        if int(rec.get("severityNumber") or 0) >= SEVERITY_ERROR:
+            return True
+    except (TypeError, ValueError):
+        pass
+    success = attributes.get("success")
+    return success is False or str(success).lower() == "false"
+
+
+def logs_from_otlp(body, log_map=None) -> list:
+    """Flatten an ExportLogsServiceRequest (JSON) into point-in-time SpanEvents.
+
+    Only events named in `log_map` play; everything else is skipped here, since
+    logs are far noisier than spans. A failed record (severity ERROR+, or
+    success=false) mapped to PostToolUse plays the on_failure voice.
+    """
+    out = []
+    if not isinstance(body, dict) or not log_map:
+        return out
+    for rl in body.get("resourceLogs") or []:
+        if not isinstance(rl, dict):
+            continue
+        resource = _attrs((rl.get("resource") or {}).get("attributes"))
+        resource.setdefault("claudio.source", "otlp-logs")
+        for sl in rl.get("scopeLogs") or []:
+            for rec in (sl or {}).get("logRecords") or []:
+                if not isinstance(rec, dict):
+                    continue
+                attributes = _attrs(rec.get("attributes"))
+                name = _log_event_name(rec, attributes)
+                mapped = map_name(log_map, name) if name else None
+                if not mapped:
+                    continue
+                attributes[spans.EVENT_ATTR] = mapped
+                out.append(spans.SpanEvent(
+                    name=name, kind=spans.EVENT,
+                    status=spans.ERROR if _log_failed(rec, attributes) else spans.UNSET,
+                    attributes=attributes, resource=dict(resource)))
+    return out
+
+
 # ---------- volume guard ----------
 
-def dropped(span, rules) -> bool:
-    """True when any rule's keys all match the span's attributes (or resource)."""
-    for rule in rules or []:
-        if not isinstance(rule, dict) or not rule:
-            continue
-        if all(str(span.attributes.get(k, span.resource.get(k))) == str(v)
-               for k, v in rule.items()):
-            return True
-    return False
+NAME_KEY = "span.name"       # rule key that matches the span name instead of an attribute
+_GLOB = set("*?[")
+
+
+def _value_matches(actual, want) -> bool:
+    want = str(want)
+    actual = str(actual)
+    return fnmatch.fnmatchcase(actual, want) if _GLOB & set(want) else actual == want
+
+
+def map_name(span_map, name):
+    """span_map lookup: exact name first, then the first matching glob key."""
+    if not isinstance(span_map, dict):
+        return None
+    if name in span_map:
+        return span_map[name]
+    for key, event in span_map.items():
+        if _GLOB & set(key) and fnmatch.fnmatchcase(name, key):
+            return event
+    return None
+
+
+def rule_matches(span, rule) -> bool:
+    """All keys must match. Keys are attributes (span, then resource) or
+    `span.name`; values match exactly, or as a glob when they contain *?[."""
+    if not isinstance(rule, dict) or not rule:
+        return False
+    for k, v in rule.items():
+        actual = span.name if k == NAME_KEY else span.attributes.get(k, span.resource.get(k))
+        if actual is None or not _value_matches(actual, v):
+            return False
+    return True
+
+
+def dropped(span, rules, keep=None) -> bool:
+    """True when a drop rule matches and no keep rule does."""
+    if any(rule_matches(span, r) for r in keep or []):
+        return False
+    return any(rule_matches(span, r) for r in rules or [])
 
 
 class RateLimiter:
@@ -221,10 +309,12 @@ class Receiver:
         self.stats = {"received": 0, "played": 0, "dropped": 0, "limited": 0, "errors": 0}
         self.port = int(cfg.get("port") or 0)
 
-    def ingest(self, body) -> dict:
-        for span in spans_from_otlp(body, self.cfg.get("span_map")):
+    def ingest(self, body, signal="traces") -> dict:
+        events = (logs_from_otlp(body, self.cfg.get("log_map")) if signal == "logs"
+                  else spans_from_otlp(body, self.cfg.get("span_map")))
+        for span in events:
             self.stats["received"] += 1
-            if dropped(span, self.cfg.get("drop")):
+            if dropped(span, self.cfg.get("drop"), self.cfg.get("keep")):
                 self.stats["dropped"] += 1
                 continue
             if not self.limiter.allow(span):
@@ -266,7 +356,7 @@ def make_handler(receiver):
                 return False
 
         def do_GET(self):
-            return self._send(404, {"error": "POST OTLP/JSON to /v1/traces"})
+            return self._send(404, {"error": "POST OTLP/JSON to /v1/traces or /v1/logs"})
 
         def do_OPTIONS(self):
             return self._send(403, {"error": "cross-origin requests are not allowed"})
@@ -276,8 +366,10 @@ def make_handler(receiver):
                 return self._send(421, {"error": "invalid Host header"})
             if self.headers.get("Origin"):
                 return self._send(403, {"error": "browser requests are not allowed"})
-            if urllib.parse.urlsplit(self.path).path != "/v1/traces":
-                return self._send(404, {"error": "only /v1/traces is served"})
+            path = urllib.parse.urlsplit(self.path).path
+            signals = {"/v1/traces": "traces", "/v1/logs": "logs"}
+            if path not in signals:
+                return self._send(404, {"error": "only /v1/traces and /v1/logs are served"})
             ctype = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if ctype != "application/json":
                 return self._send(415, {"error": "Content-Type must be application/json "
@@ -288,7 +380,7 @@ def make_handler(receiver):
                 return self._send(e.status, {"error": e.message})
             except (UnicodeDecodeError, ValueError):
                 return self._send(400, {"error": "invalid JSON"})
-            receiver.ingest(body)
+            receiver.ingest(body, signals[path])
             write_status(receiver)
             return self._send(200, {"partialSuccess": {}})
 

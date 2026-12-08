@@ -5,7 +5,7 @@ Two adapters produce it:
 
 | Adapter | Entry point | Use it for |
 | --- | --- | --- |
-| OTLP receiver (`otlp_adapter.py`) | `claudio otel start` / `claudio otel install`, `POST http://127.0.0.1:4319/v1/traces` | The supported input: an OpenTelemetry collector or any OTLP/HTTP JSON exporter |
+| OTLP receiver (`otlp_adapter.py`) | `claudio otel start` / `claudio otel install`, `POST http://127.0.0.1:4319/v1/traces` and `/v1/logs` (log events play only when listed in `otel.log_map`) | The supported input: an OpenTelemetry collector or any OTLP/HTTP JSON exporter |
 | Hook payload (`hook_adapter.py`) | `event.py` reading JSON on stdin | Bridges and one-off scripts that already have an agent hook payload |
 
 Claudio does not install hooks into agent settings. It does not ship a Claude

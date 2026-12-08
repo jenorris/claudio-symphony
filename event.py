@@ -731,7 +731,7 @@ def resolve_voice(preset, span, payload=None):
     spec = hook_events.event_spec(events, mapping_event_name(slot))
     if not spec:
         return None
-    if span.failed and mapping_event_name(slot) == "PostToolUse":
+    if (span.failed or slot == "PostToolUseFailure") and mapping_event_name(slot) == "PostToolUse":
         return spec.get("on_failure") or spec.get("default")
     by_tool = spec.get("by_tool") or {}
     runtime_tool, tool = span.runtime_tool, span.tool

@@ -351,13 +351,17 @@ Tune it under `"otel"` in `config.json` (all keys optional):
 "otel": {
   "port": 4319,
   "rate_per_s": 4, "burst": 8, "sample": 1.0,
-  "span_map": { "agent.turn.end": "Stop", "agent.session.start": "SessionStart", "agent.tool.pre": "PreToolUse" },
-  "drop": [ { "agent.host": "claude-code" } ]
+  "span_map": { "agent.turn.end": "Stop", "agent.session.start": "SessionStart", "just pkg *": "PostToolUse" },
+  "drop": [ { "agent.host": "claude-code" }, { "service.name": "workbench-just" } ],
+  "keep": [ { "span.name": "just pkg *" } ],
+  "log_map": { "api_error": "PostToolUseFailure", "api_retries_exhausted": "PostToolUseFailure" }
 }
 ```
 
-- **Volume guard:** spans first pass `drop` (a rule matches when all its keys equal the span's attributes or resource), then `sample` (keep probability), then a per-`service.name` token bucket (per service, not per conversation) (`rate_per_s` sustained, `burst` peak). Failures and spans that play `Stop` always pass, so a noisy service thins out but never loses its errors or turn ends.
-- **`span_map`** is for sources that export lifecycle moments as parentless spans; without it, every root span would play `Stop`.
+- **Rules** (`drop`, `keep`): a rule matches when every key matches. A key is a span or resource attribute, or `span.name`. A value matches exactly, or as a glob when it contains `*`, `?` or `[`. A missing attribute never matches.
+- **Volume guard:** spans first pass `drop` (skipped when a `keep` rule matches), then `sample` (keep probability), then a per-`service.name` token bucket (per service, not per conversation) (`rate_per_s` sustained, `burst` peak). Failures and spans that play `Stop` always pass, so a noisy service thins out but never loses its errors or turn ends.
+- **`span_map`** is for sources that export lifecycle moments as parentless spans. Without it, every root span would play `Stop`. Keys are exact names or globs; an exact match wins.
+- **Logs** (`POST /v1/logs`): OTLP log records play only when their event name (`eventName`, `event.name`, or a short string body) is in `log_map`. A record with severity ERROR or above, or `success=false`, plays the failure voice. So does mapping it to `PostToolUseFailure`. This is how [Claude Code's built-in telemetry](https://code.claude.com/docs/en/monitoring-usage) adds moments hooks never see, such as API errors and exhausted retries. Point its log exporter at your collector and add Claudio to the collector's logs pipeline.
 - **Don't double up:** if something else also pipes the same agent's hook payloads into `event.py`, `drop` that agent's spans here (for example `{"agent.host": "claude-code"}`), or every tool call plays twice.
 
 ## ⚙️ How it actually works

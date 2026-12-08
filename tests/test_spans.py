@@ -235,6 +235,87 @@ class LaunchdTests(unittest.TestCase):
         self.assertEqual(plistlib.loads(plistlib.dumps(d)), d)
 
 
+class KeepAndGlobTests(unittest.TestCase):
+    def just(self, name, code=0):
+        (s,) = otlp_adapter.spans_from_otlp(otlp_batch(otlp_span(name, code=code), service="workbench-just"),
+                                            {"just forge push": "Notification", "just pkg *": "PostToolUse"})
+        return s
+
+    def test_keep_exempts_from_service_drop(self):
+        drop = [{"service.name": "workbench-just"}]
+        keep = [{"span.name": "just forge push"}, {"span.name": "just pkg *"}]
+        self.assertFalse(otlp_adapter.dropped(self.just("just forge push"), drop, keep))
+        self.assertFalse(otlp_adapter.dropped(self.just("just pkg composer"), drop, keep))
+        self.assertTrue(otlp_adapter.dropped(self.just("just telemetry status"), drop, keep))
+
+    def test_span_map_globs_and_exact_wins(self):
+        self.assertEqual(spans.slot(self.just("just forge push")), "Notification")
+        self.assertEqual(spans.slot(self.just("just pkg composer")), "PostToolUse")
+        self.assertEqual(spans.slot(self.just("just pkg composer", code=2)), "PostToolUseFailure")
+        self.assertEqual(otlp_adapter.map_name({"a*": "X", "ab": "Y"}, "ab"), "Y")
+        self.assertIsNone(otlp_adapter.map_name({"a*": "X"}, "b"))
+
+    def test_rule_values_glob_and_missing_attrs_never_match(self):
+        s = self.just("just forge push")
+        self.assertTrue(otlp_adapter.rule_matches(s, {"service.name": "workbench-*"}))
+        self.assertFalse(otlp_adapter.rule_matches(s, {"no.such.attr": "None"}))
+        self.assertFalse(otlp_adapter.rule_matches(s, {}))
+
+    def test_settings_accept_keep(self):
+        self.assertEqual(otlp_adapter.settings({"otel": {"keep": [{"span.name": "x"}]}})["keep"], [{"span.name": "x"}])
+
+
+def otlp_logs(*records, service="claude-code"):
+    return {"resourceLogs": [{
+        "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": service}}]},
+        "scopeLogs": [{"logRecords": list(records)}],
+    }]}
+
+
+def log_record(event, severity=9, **attrs):
+    kv = [{"key": "event.name", "value": {"stringValue": event}}]
+    for k, v in attrs.items():
+        val = {"boolValue": v} if isinstance(v, bool) else {"stringValue": str(v)}
+        kv.append({"key": k, "value": val})
+    return {"timeUnixNano": "1", "severityNumber": severity, "body": {"stringValue": "claude_code." + event},
+            "attributes": kv}
+
+
+class OtlpLogsTests(unittest.TestCase):
+    LOG_MAP = {"api_error": "PostToolUse", "tool_decision": "Notification"}
+
+    def test_only_mapped_events_play(self):
+        evs = otlp_adapter.logs_from_otlp(otlp_logs(log_record("api_request"), log_record("tool_decision")),
+                                          self.LOG_MAP)
+        self.assertEqual([(e.name, spans.slot(e)) for e in evs], [("tool_decision", "Notification")])
+        self.assertEqual(otlp_adapter.logs_from_otlp(otlp_logs(log_record("tool_decision")), {}), [])
+
+    def test_error_records_play_failure_voice(self):
+        (sev,) = otlp_adapter.logs_from_otlp(otlp_logs(log_record("api_error", severity=17)), self.LOG_MAP)
+        (flag,) = otlp_adapter.logs_from_otlp(otlp_logs(log_record("api_error", success=False)), self.LOG_MAP)
+        for e in (sev, flag):
+            self.assertEqual(spans.slot(e), "PostToolUseFailure")
+            self.assertEqual(event.resolve_voice(PRESET, e), "thud")
+
+    def test_session_and_tool_attrs(self):
+        (e,) = otlp_adapter.logs_from_otlp(otlp_logs(log_record("tool_decision", **{"session.id": "s1",
+                                                                                      "tool_name": "Bash"})),
+                                           self.LOG_MAP)
+        self.assertEqual((e.session, e.tool), ("s1", "Bash"))
+
+    def test_explicit_failure_mapping_plays_failure_voice(self):
+        (e,) = otlp_adapter.logs_from_otlp(otlp_logs(log_record("api_retries_exhausted")),
+                                           {"api_retries_exhausted": "PostToolUseFailure"})
+        self.assertFalse(e.failed)
+        self.assertEqual(event.resolve_voice(PRESET, e), "thud")
+
+    def test_event_name_falls_back_to_body(self):
+        rec = log_record("x")
+        rec["attributes"] = []
+        (e,) = otlp_adapter.logs_from_otlp(otlp_logs(rec), {"claude_code.*": "Notification"})
+        self.assertEqual(e.name, "claude_code.x")
+
+
 class FakeClock:
     def __init__(self): self.t = 100.0
     def __call__(self): return self.t
@@ -307,12 +388,18 @@ class ReceiverHttpTests(unittest.TestCase):
         self.assertEqual(self.post(ok, {"Content-Type": "application/x-protobuf"})[0], 415)
         self.assertEqual(self.post(ok, {"Origin": "http://evil.example"})[0], 403)
         self.assertEqual(self.post(ok, {"Host": "evil.example"})[0], 421)
-        self.assertEqual(self.post(ok, path="/v1/logs")[0], 404)
+        self.assertEqual(self.post(ok, path="/v1/metrics")[0], 404)
         self.assertEqual(self.post(b"x" * 5000)[0], 413)
         bomb = gzip.compress(b" " * 100_000)
         self.assertEqual(self.post(bomb, {"Content-Encoding": "gzip"})[0], 413)
         self.assertEqual(self.post(b"{not json")[0], 400)
         self.assertEqual(self.played, [])
+
+    def test_logs_endpoint_plays_mapped_events(self):
+        self.receiver.cfg["log_map"] = {"tool_decision": "Notification"}
+        body = json.dumps(otlp_logs(log_record("tool_decision"), log_record("api_request"))).encode()
+        self.assertEqual(self.post(body, path="/v1/logs")[0], 200)
+        self.assertEqual([spans.slot(s) for s in self.played], ["Notification"])
 
     def test_docker_host_name_is_allowed(self):
         ok = json.dumps(otlp_batch(otlp_span("Bash", parent="ab"))).encode()
