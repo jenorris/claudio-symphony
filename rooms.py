@@ -24,13 +24,15 @@ DEFAULT_ROOMS = {
     # Alternates warm and bright so each new room is a clear change of colour.
     "order": ["wood", "bells", "strings", "keys", "air", "sparse"],
     "families": {
-        "wood": ["whittle", "sunbar", "meadow", "glow", "thumbgrove", "daybreak"],
-        "bells": ["chapelbright", "peal", "hum", "glassbright", "sunbronze", "isleshine"],
+        "wood": ["whittle", "sunbar", "meadow", "glow", "thumbgrove"],
+        "bells": ["chapelbright", "peal", "hum", "glassbright", "sunbronze", "isleshine",
+                  "daybreak"],
         "strings": ["courtly", "courtyard", "porchstrum", "sunraga", "shimmerwire",
-                    "sunchamber", "koto"],
+                    "sunchamber"],
         "keys": ["lounge", "tinewarm", "velveteen", "felt", "junoglow"],
         "air": ["highland", "clayround", "choirloft", "breeze"],
-        "sparse": ["wisp", "rainfall", "droplet", "firefly", "paper", "brook", "toybox"],
+        "sparse": ["wisp", "rainfall", "droplet", "firefly", "paper", "brook", "toybox",
+                   "koto"],
     },
     # Semitones. Playback-rate shifts also change duration and timbre, so stay
     # within about a fifth.
