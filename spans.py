@@ -44,6 +44,7 @@ class SpanEvent:
     attributes: dict = field(default_factory=dict)
     resource: dict = field(default_factory=dict)
     is_root: bool = False          # no parent span (an agent turn, a request)
+    time_s: Optional[float] = None # when it happened (epoch s), for tempo; None = now
 
     def attr(self, key, default=None):
         """Span attribute, falling back to the resource attribute."""

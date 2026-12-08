@@ -1129,10 +1129,16 @@ function renderMusic() {
     <input class="numbox" id="qbpm" type="number" min="30" max="300" step="1" value="${q.bpm}" title="bpm">
     <select class="vsel" id="qgrid" style="min-width:90px">${[[0.25,'16th'],[0.5,'8th'],[1,'quarter'],[2,'half']].map(([v,l])=>`<option value="${v}" ${+q.grid===v?'selected':''}>${l}</option>`).join('')}</select>
     <div class="toggle${q.enabled?' on':''}" id="qtoggle"><span class="tk"></span></div></div>`;
+  const live = q.live;
+  const ff = document.createElement('div'); ff.className = 'field';
+  ff.innerHTML = `<div class="flab">Follow the work<small>take the tempo from the gaps between agent events (needs snap on) — now: ${live ? `♩ ${Math.round(live.bpm)} · groove ${(+live.groove).toFixed(2)}` : 'no live tempo yet'}</small></div><div class="fctl">
+    <div class="toggle${q.follow?' on':''}" id="qfollow"><span class="tk"></span></div></div>`;
+  ff.querySelector('#qfollow').onclick = (e) => { const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); api.post('/api/quant', { follow: on }); toast(`follow tempo ${on?'on':'off'}`); };
   qf.querySelector('#qtoggle').onclick = (e) => { const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); api.post('/api/quant', { enabled: on }); toast(`quantize ${on?'on':'off'}`); };
   qf.querySelector('#qbpm').onchange = e => api.post('/api/quant', { bpm: +e.target.value });
   qf.querySelector('#qgrid').onchange = e => api.post('/api/quant', { grid: +e.target.value });
   rw.appendChild(qf);
+  rw.appendChild(ff);
   const sf = document.createElement('div'); sf.className = 'field';
   if ((m.songs || []).length) {
     sf.innerHTML = `<div class="flab">Global MIDI song<small>drive melodies from a MIDI file</small></div><div class="fctl">

@@ -298,14 +298,27 @@ def next_note(name):
 #   {"enabled": bool, "bpm": float, "grid": float}
 # `grid` is in beats (0.25 = 16th, 0.5 = 8th, 1.0 = quarter).
 
+TEMPO_FILE = STATE / "tempo.json"
+
+
 def quant_settings():
+    """Global grid. With quant.follow on and a live tempo from recent activity
+    (tempo.py), the BPM and grid phase come from the work itself; otherwise
+    the fixed bpm on a wall-clock grid."""
     cfg = config_store.load(CONFIG)
     q = cfg.get("quant") or {}
-    return {
+    out = {
         "enabled": bool(q.get("enabled", False)),
         "bpm": float(q.get("bpm", 120.0)),
         "grid": float(q.get("grid", 0.5)),
     }
+    if q.get("follow"):
+        import tempo
+        live = tempo.read_live(TEMPO_FILE)
+        if live:
+            out["bpm"] = float(live["bpm"])
+            out["anchor"] = live.get("anchor")
+    return out
 
 
 def set_quant(enabled=None, bpm=None, grid=None):
@@ -341,6 +354,7 @@ def quant_delay_for(q):
     if cell <= 0:
         return 0.0
     now = time.time()
-    phase = now % cell
+    anchor = q.get("anchor")     # live tempo: the grid runs through the last onset
+    phase = (now - float(anchor)) % cell if anchor else now % cell
     delay = cell - phase
     return 0.0 if delay < 0.005 else delay

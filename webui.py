@@ -232,6 +232,14 @@ def room_state():
 def rules_list():
     return (load_json(RULES_FILE, {"rules": []}) or {}).get("rules", []) or []
 
+def live_tempo():
+    """Tempo inferred from recent activity (tempo.py), or None when stale."""
+    try:
+        import tempo
+        return tempo.read_live(paths.STATE_DIR / "tempo.json")
+    except Exception:
+        return None
+
 def music_state():
     cfg = load_config()
     q = cfg.get("quant") or {}
@@ -247,7 +255,8 @@ def music_state():
     prog = cfg.get("progression") or {}
     return {
         "scales": SCALE_NAMES, "scale_global": cfg.get("scale_override"),
-        "quant": {"enabled": bool(q.get("enabled")), "bpm": float(q.get("bpm", 120.0)), "grid": float(q.get("grid", 0.5))},
+        "quant": {"enabled": bool(q.get("enabled")), "bpm": float(q.get("bpm", 120.0)), "grid": float(q.get("grid", 0.5)),
+                  "follow": bool(q.get("follow")), "live": live_tempo()},
         "songs": songs, "song_global": gsong,
         "root_offset": off, "root_note": root_note_name(off),
         "chords": {"library": CHORD_NAMES, "presets": PROGRESSION_PRESETS,
@@ -943,6 +952,7 @@ class Handler(BaseHTTPRequestHandler):
                 def mutate_quant(cfg):
                     q = cfg.setdefault("quant", {})
                     if "enabled" in b: q["enabled"] = bool(b["enabled"])
+                    if "follow" in b: q["follow"] = bool(b["follow"])
                     if b.get("bpm") is not None: q["bpm"] = round(clamp(float(b["bpm"]), 30, 300), 1)
                     if b.get("grid") is not None: q["grid"] = clamp(float(b["grid"]), 0.0625, 4.0)
                 cfg = update_config(mutate_quant); q = cfg.get("quant", {})

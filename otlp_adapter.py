@@ -106,6 +106,18 @@ def _duration_s(span):
         return None
 
 
+def _time_s(rec, *keys):
+    """First usable OTLP *UnixNano timestamp among `keys`, in epoch seconds."""
+    for k in keys:
+        try:
+            v = int(rec.get(k) or 0)
+        except (TypeError, ValueError):
+            continue
+        if v > 0:
+            return v / 1e9
+    return None
+
+
 def _is_root(span) -> bool:
     parent = span.get("parentSpanId") or ""
     return not str(parent).strip("0")
@@ -134,7 +146,8 @@ def spans_from_otlp(body, span_map=None) -> list:
                 out.append(spans.SpanEvent(
                     name=name, kind=spans.END, status=_status(sp),
                     duration_s=_duration_s(sp), attributes=attributes,
-                    resource=dict(resource), is_root=_is_root(sp)))
+                    resource=dict(resource), is_root=_is_root(sp),
+                    time_s=_time_s(sp, "endTimeUnixNano", "startTimeUnixNano")))
     return out
 
 
@@ -189,7 +202,8 @@ def logs_from_otlp(body, log_map=None) -> list:
                 out.append(spans.SpanEvent(
                     name=name, kind=spans.EVENT,
                     status=spans.ERROR if _log_failed(rec, attributes) else spans.UNSET,
-                    attributes=attributes, resource=dict(resource)))
+                    attributes=attributes, resource=dict(resource),
+                    time_s=_time_s(rec, "timeUnixNano", "observedTimeUnixNano")))
     return out
 
 
@@ -354,10 +368,11 @@ def order_pairs(events):
 class Receiver:
     """Request-independent state: config, limiter, counters, sink."""
 
-    def __init__(self, cfg, sink, limiter=None, tracker=None):
+    def __init__(self, cfg, sink, limiter=None, tracker=None, tempo=None):
         self.cfg = cfg
         self.sink = sink
         self.tracker = tracker      # working.WorkTracker, or None
+        self.tempo = tempo          # tempo.TempoTracker, or None
         self.limiter = limiter or RateLimiter(cfg["rate_per_s"], cfg["burst"], cfg["sample"])
         self.stats = {"received": 0, "played": 0, "dropped": 0, "limited": 0, "errors": 0}
         self.port = int(cfg.get("port") or 0)
@@ -373,6 +388,8 @@ class Receiver:
             if dropped(span, self.cfg.get("drop"), self.cfg.get("keep")):
                 self.stats["dropped"] += 1
                 continue
+            if self.tempo is not None:
+                self.tempo.observe(span.time_s)
             if self.tracker is not None:
                 import working
                 if spans.label(span) == working.PULSE_EVENT:
@@ -534,7 +551,9 @@ def serve(port=None):
     tracker = working.WorkTracker(cfg, event.play_echo, _drone_on, _drone_off,
                                   play_nudge=_nudge)
     tracker.start()
-    receiver = Receiver(cfg, event.handle_span, tracker=tracker)
+    import paths, tempo
+    receiver = Receiver(cfg, event.handle_span, tracker=tracker,
+                        tempo=tempo.TempoTracker(paths.STATE_DIR / "tempo.json"))
     server = HTTPServer((BIND, int(cfg["port"])), make_handler(receiver))
     receiver.port = server.server_port
     pid_file, _ = _paths()
