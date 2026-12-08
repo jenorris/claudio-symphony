@@ -60,6 +60,7 @@ else:
 
 
 CONFIG_FILE = CONFIG_DIR / "config.json"
+ROOMS_FILE = CONFIG_DIR / "rooms.json"
 SESSIONS_FILE = STATE_DIR / "sessions.json"
 RULES_FILE = STATE_DIR / "rules.json"
 SONG_STATE_FILE = STATE_DIR / "song.json"

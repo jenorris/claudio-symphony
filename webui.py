@@ -22,6 +22,7 @@ import cache_manager  # noqa: E402
 import hook_events  # noqa: E402
 import config_store  # noqa: E402
 import session_names  # noqa: E402
+import rooms as rooms_mod  # noqa: E402
 import music  # noqa: E402
 import paths  # noqa: E402
 import preset_store  # noqa: E402
@@ -217,9 +218,16 @@ def sessions_list():
             "song": rec.get("song_pinned"),
             "age": round(now - ls, 1), "ended": bool(rec.get("ended")),
             "first_seen": float(rec.get("first_seen", ls) or ls),
+            "seat": rec.get("room_seat"),
         })
     out.sort(key=lambda s: s["age"])
     return out
+
+def room_state():
+    doc = load_json(SESSIONS_FILE, {}) or {}
+    rooms = rooms_mod.load()
+    return {"family": (doc.get("room") or {}).get("family"),
+            "order": rooms_mod.order(rooms, list_preset_names())}
 
 def rules_list():
     return (load_json(RULES_FILE, {"rules": []}) or {}).get("rules", []) or []
@@ -300,6 +308,7 @@ def full_state():
         "active": active,
         "muted": bool(cfg.get("muted")),
         "new_session_preset": config_store.new_session_mode(cfg),
+        "room": room_state(),
         "session_ttl_s": config_store.session_ttl_s(cfg),
         "master_gain": master_gain(load_preset(active) or {}),
         "drone_gain": float(cfg.get("drone_gain", 0.0)),
@@ -812,9 +821,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/new_session_preset":
                 mode = str(b.get("mode", ""))
                 if mode not in config_store.NEW_SESSION_MODES:
-                    return self._send(400, {"error": "mode must be default or random"})
+                    return self._send(400, {"error": "mode must be default, random or room"})
                 cfg = patch_config({"new_session_preset": mode})
                 return self._send(200, {"ok": True, "mode": config_store.new_session_mode(cfg)})
+            if path == "/api/room/next":
+                out = {}
+                def mutate(doc):
+                    out["family"] = rooms_mod.next_room(
+                        doc, rooms_mod.load(), list_preset_names(), time.time(),
+                        config_store.session_ttl_s(load_config()))
+                stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
+                return self._send(200, {"ok": bool(out.get("family")), "room": room_state()})
             if path == "/api/mute":
                 cfg = patch_config({"muted": bool(b.get("muted"))})
                 return self._send(200, {"ok": True, "muted": cfg["muted"]})

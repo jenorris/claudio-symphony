@@ -5,8 +5,10 @@ Claudio Symphony — preset-aware hook entry with per-session routing.
 Reads JSON from stdin, resolves the preset to use for this event using
 (in order):
   1. explicit pin on this session_id (state/sessions.json)
-  2. first-matching cwd rule (state/rules.json)
-  3. global default (config.json -> preset)
+  2. first-matching rule (state/rules.json): cwd pattern, time, idle, attrs
+  3. new-session mode (config.json -> new_session_preset):
+     "room" seats it in the current family (rooms.py), "random" picks one
+  4. global default (config.json -> preset)
 
 Then maps the event through the preset's mapping table, applies per-voice
 MIOI rate-limiting + pressure accumulation, and launches the audio backend
@@ -31,6 +33,7 @@ import music  # noqa: E402
 import paths  # noqa: E402
 import preset_store  # noqa: E402
 import session_names  # noqa: E402
+import rooms as rooms_mod  # noqa: E402
 PRESETS = paths.BUILTIN_PRESETS_DIR
 STATE = paths.STATE_DIR
 LOGS = paths.LOG_DIR
@@ -250,13 +253,46 @@ def resolve_preset(session_id, cwd, span=None):
             for k, v in (r.get("attrs") or {}).items(): extras.append(f"{k}={v}")
             label = ",".join([tag] + extras) if extras else tag
             return r.get("preset"), f"rule:{label}"
-    if config_store.new_session_mode(read_config()) == "random":
+    mode = config_store.new_session_mode(read_config())
+    if mode == "room" and session_id:
+        seat = room_seat(session_id, sess)
+        if seat:
+            return seat["preset"], "room"
+    if mode == "random":
         pick = sess.get("preset_random")
         if not pick or not preset_store.source_dir(pick):
             pick = session_names.random_preset(session_id, preset_store.list_names())
         if pick:
             return pick, "random"
     return active_preset_name(), "default"
+
+def room_seat(session_id, sess=None):
+    """This session's room seat, allocating one (under the sessions lock) the
+    first time. Returns {"family", "preset", "transpose"} or None."""
+    seat = (sess or {}).get("room_seat")
+    if seat and preset_store.source_dir(seat.get("preset", "")):
+        return seat
+    out = {}
+    def mutate(doc):
+        rec = doc.setdefault("active", {}).setdefault(session_id, {})
+        if rec.get("room_seat") and not preset_store.source_dir(rec["room_seat"].get("preset", "")):
+            rec.pop("room_seat")            # preset was deleted: take a fresh seat
+        now = time.time()
+        rec.setdefault("first_seen", now)
+        rec.setdefault("last_seen", now)
+        out["seat"] = rooms_mod.allocate(doc, session_id, rooms_mod.load(),
+                                         preset_store.list_names(), now,
+                                         config_store.session_ttl_s(read_config()))
+    try: stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
+    except Exception as e: log(f"room seat: {e}")
+    return out.get("seat")
+
+def session_transpose(session_id, source):
+    """Semitones to shift this session's notes: its room seat's, else 0."""
+    if source != "room":
+        return 0
+    seat = load_sessions().get("active", {}).get(session_id, {}).get("room_seat") or {}
+    return rooms_mod._clamp(seat.get("transpose", 0))
 
 def update_session_record(session_id, cwd, event_name, resolved_preset, source):
     if not session_id:
@@ -654,11 +690,13 @@ def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
 
 def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
              scale_override_pcs=None, scale_override_roots=None,
-             event_effect=None, gain_scale=1.0, extra_delay_s=0.0, answer_to=None):
+             event_effect=None, gain_scale=1.0, extra_delay_s=0.0, answer_to=None,
+             transpose=0):
     """Play one note. Returns the MIDI pitch played when the sample is pitched
     (named NN_m<midi>.wav), else None. `answer_to` (a MIDI pitch) nudges this
     note by up to 2 semitones onto a third or fifth above it, so a tool's end
-    sound resolves its start sound; `extra_delay_s` spaces the pair."""
+    sound resolves its start sound; `extra_delay_s` spaces the pair.
+    `transpose` (semitones) is the session's room-seat offset."""
     if voice is None: return
     voices = preset.get("voices", {})
     cfg = voices.get(voice)
@@ -694,7 +732,7 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
     # global semitone offset off A. We fold it into every note's shift so the
     # whole room re-keys instantly with no re-render. Clamped to a tritone so a
     # detected root never warps a sample by more than ±6 semitones.
-    shift += root_offset(gcfg)
+    shift += root_offset(gcfg) + int(transpose or 0)
     base_lin = float(cfg.get("gain", 0.5)) * master * float(gain_scale)
     pressure_lin = 10 ** (pressure_db / 20.0)
     delay = song_mod.quant_delay_for(quant_override) if quant_override is not None else song_mod.quant_delay()
@@ -877,7 +915,8 @@ def handle_span(span, extra_delay_s=0.0, answer_to=None):
             scale_override_roots=override_roots,
             event_effect=event_effect,
             gain_scale=event_gain(mapping_event_name(slot)),
-            extra_delay_s=extra_delay_s, answer_to=answer_to)
+            extra_delay_s=extra_delay_s, answer_to=answer_to,
+            transpose=session_transpose(session, source))
 
 def event_gain(event_name, cfg=None):
     """Global per-event loudness multiplier from config "event_gain", e.g.
@@ -894,14 +933,15 @@ def play_echo(span, gain_scale):
     session-record, counter or timeline side effects: an echo is not activity."""
     if read_config().get("muted"):
         return
-    preset_name, _ = resolve_preset(span.session, span.cwd, span)
+    preset_name, source = resolve_preset(span.session, span.cwd, span)
     preset = load_preset(preset_name)
     if preset is None or not ensure_rendered(preset_name):
         return
     voice = resolve_voice(preset, span)
     log(f"[{preset_name}/echo] event={spans.label(span)} session={span.session[:8]} gain={gain_scale:.2f}")
     trigger(preset_name, preset, voice,
-            gain_scale=gain_scale * event_gain(mapping_event_name(spans.slot(span))))
+            gain_scale=gain_scale * event_gain(mapping_event_name(spans.slot(span))),
+            transpose=session_transpose(span.session, source))
 
 def main():
     raw = sys.stdin.read()

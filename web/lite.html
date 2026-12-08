@@ -28,7 +28,10 @@
   .seg { display:inline-flex; }
   .seg button { border-radius:0; }
   .seg button:first-child { border-radius:8px 0 0 8px; }
-  .seg button:last-child { border-radius:0 8px 8px 0; border-left:none; }
+  .seg button + button { border-left:none; }
+  .seg button:last-child { border-radius:0 8px 8px 0; }
+  #roomName { color:var(--gold); font-weight:600; text-transform:capitalize; }
+  [hidden] { display:none !important; }
   input[type=range] { width:120px; accent-color:var(--gold); }
   canvas.spark { width:120px; height:22px; flex:none; }
   .age { color:var(--muted); font-size:12px; width:42px; text-align:right; }
@@ -57,8 +60,12 @@
       <select id="defPreset" aria-label="default preset"></select>
     </div>
     <div class="row">
-      <div class="label">New sessions<small>random gives each session its own preset</small></div>
-      <span class="seg"><button data-mode="default">Default</button><button data-mode="random">Random</button></span>
+      <div class="label">New sessions<small>room: similar presets at different pitches · random: any preset</small></div>
+      <span class="seg"><button data-mode="default">Default</button><button data-mode="room">Room</button><button data-mode="random">Random</button></span>
+    </div>
+    <div class="row" id="roomRow" hidden>
+      <div class="label">Room <b id="roomName">—</b><small>fills one family, then opens the next when every session has gone</small></div>
+      <button id="nextRoom" title="switch every session to the next family now">Next room</button>
     </div>
   </section>
 

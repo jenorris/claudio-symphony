@@ -3,7 +3,7 @@
 'use strict';
 
 const $ = (sel) => document.querySelector(sel);
-const S = { presets: [], active: '', muted: false, mode: 'default', sessions: [], sig: '', sparks: {}, clock: 0 };
+const S = { presets: [], active: '', muted: false, mode: 'default', room: {}, sessions: [], sig: '', sparks: {}, clock: 0 };
 // Sparkline: last 30 s, scrolling continuously. Drawn 1.2 s behind the server
 // clock so events polled once a second slide in at the edge instead of popping.
 const SPARK = { window: 30, lag: 1.2, points: 96, sigma: 0.6, scale: 1.2, fetchPad: 3 };
@@ -51,6 +51,14 @@ function paintTop() {
   document.body.classList.toggle('is-muted', S.muted);
   $('#mute').textContent = S.muted ? 'Unmute' : 'Mute';
   $('#mute').classList.toggle('on', S.muted);
+  $('#roomRow').hidden = S.mode !== 'room';
+  $('#roomName').textContent = S.room.family || 'opens with the next session';
+}
+
+const semis = (t) => (t > 0 ? `+${t}` : t < 0 ? `−${-t}` : '');
+function seatLabel(s) {
+  if (s.source !== 'room' || !s.seat) return '';
+  return [s.seat.family, semis(s.seat.transpose)].filter(Boolean).join(' ');
 }
 
 function paintSessions(force) {
@@ -58,7 +66,7 @@ function paintSessions(force) {
   const list = S.sessions.filter((s) => !s.ended || s.age < 300)
     .sort((a, b) => (a.first_seen - b.first_seen) || (a.id < b.id ? -1 : 1));
   $('#sessCount').textContent = list.length ? `· ${list.length}` : '';
-  const sig = JSON.stringify(list.map((s) => [s.id, s.preset, s.pinned, s.source, s.ended]))
+  const sig = JSON.stringify(list.map((s) => [s.id, s.preset, s.pinned, s.source, s.ended, s.seat]))
     + S.presets.length;
   const wrap = $('#sessions');
   // Rebuilding while a select is open would close it; just refresh the dots.
@@ -73,9 +81,11 @@ function paintSessions(force) {
     const row = el('div', { class: 'row', 'data-id': s.id });
     row.appendChild(el('span', { class: 'dot' }));
     const label = el('div', { class: 'label', title: s.cwd || s.id }, s.base);
-    label.appendChild(el('small', {}, s.pinned ? 'pinned' : `via ${s.source}${s.ended ? ' · ended' : ''}`));
+    const via = s.pinned ? 'pinned' : (seatLabel(s) ? `room · ${seatLabel(s)}` : `via ${s.source}`);
+    label.appendChild(el('small', {}, via + (s.ended ? ' · ended' : '')));
     row.appendChild(label);
-    const sel = presetSelect(s.pinned || '', `auto (${s.preset || '—'})`);
+    const auto = [s.preset || '—', s.source === 'room' && s.seat ? semis(s.seat.transpose) : ''].filter(Boolean).join(' ');
+    const sel = presetSelect(s.pinned || '', `auto (${auto})`);
     sel.onchange = async (e) => {
       await api.post('/api/session/pin', { id: s.id, preset: e.target.value || '__none__' });
       sel.blur(); refresh(true);
@@ -148,7 +158,7 @@ function paintDots(list) {
 async function loadState() {
   const s = await api.get('/api/state');
   S.presets = s.presets || []; S.active = s.active; S.muted = !!s.muted;
-  S.mode = s.new_session_preset || 'default'; S.sessions = s.sessions || [];
+  S.mode = s.new_session_preset || 'default'; S.sessions = s.sessions || []; S.room = s.room || {};
   const v = $('#vol'); if (document.activeElement !== v) v.value = s.master_gain;
   paintTop();
 }
@@ -175,6 +185,10 @@ function wire() {
     if (r && r.ok) { S.muted = r.muted; paintTop(); }
   };
   $('#vol').onchange = (e) => api.post('/api/master', { gain: +e.target.value });
+  $('#nextRoom').onclick = async () => {
+    const r = await api.post('/api/room/next', {});
+    if (r && r.room) { S.room = r.room; paintTop(); refresh(true); }
+  };
   document.querySelectorAll('.seg button').forEach((b) => {
     b.onclick = async () => {
       const r = await api.post('/api/new_session_preset', { mode: b.dataset.mode });

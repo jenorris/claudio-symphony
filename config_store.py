@@ -62,7 +62,9 @@ def session_ttl_s(cfg):
 
 # "default": a new session plays the global default preset.
 # "random": each new session gets its own preset (rules and pins still win).
-NEW_SESSION_MODES = ("default", "random")
+# "room": sessions share one family of similar presets at different pitches
+#         (see rooms.py; rules and pins still win).
+NEW_SESSION_MODES = ("default", "random", "room")
 
 
 def new_session_mode(cfg):
