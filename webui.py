@@ -216,6 +216,7 @@ def sessions_list():
             "scale": rec.get("scale_override"),
             "song": rec.get("song_pinned"),
             "age": round(now - ls, 1), "ended": bool(rec.get("ended")),
+            "first_seen": float(rec.get("first_seen", ls) or ls),
         })
     out.sort(key=lambda s: s["age"])
     return out
@@ -747,8 +748,8 @@ class Handler(BaseHTTPRequestHandler):
                 window = int((q.get("window") or [""])[0] or 0) or None
             except ValueError:
                 return self._send(400, {"error": "window must be seconds"})
-            if window is not None and not 60 <= window <= 3600:
-                return self._send(400, {"error": "window must be 60..3600"})
+            if window is not None and not 10 <= window <= 3600:
+                return self._send(400, {"error": "window must be 10..3600"})
             for s in sessions_list():
                 summ = (timeline_mod.recent(s["id"], window) if window
                         else timeline_mod.summary(s["id"]))

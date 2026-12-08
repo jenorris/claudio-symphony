@@ -88,22 +88,18 @@ def summary(session_id, buckets=40):
             "density": d, "peak": max(d) if d else 0}
 
 
-def recent(session_id, window_s=600, buckets=30, now=None):
-    """Fixed-window sparkline: event counts per slice over the last `window_s`
-    seconds, oldest first, so every session shares one time axis."""
+def recent(session_id, window_s=30, now=None):
+    """Absolute event times (epoch seconds) from the last `window_s` seconds,
+    oldest first, plus the server clock, so a client can scroll them live."""
     s = read_session(session_id)
     if not s:
         return None
     now = time.time() if now is None else now
     lo = now - window_s
-    width = window_s / buckets
-    b = [0] * buckets
-    for e in s["events"]:
-        t = s["start"] + e["t"]
-        if lo <= t <= now:
-            b[min(buckets - 1, int((t - lo) / width))] += 1
-    return {"session": session_id, "window_s": window_s, "density": b,
-            "count": sum(b), "peak": max(b)}
+    times = [round(s["start"] + e["t"], 3) for e in s["events"]]
+    times = [t for t in times if lo <= t <= now]
+    return {"session": session_id, "window_s": window_s, "now": now,
+            "times": times, "count": len(times)}
 
 
 def replay_schedule(events, tempo=1.0, max_gap=2.5):

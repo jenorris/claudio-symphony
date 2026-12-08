@@ -3,8 +3,10 @@
 'use strict';
 
 const $ = (sel) => document.querySelector(sel);
-const S = { presets: [], active: '', muted: false, mode: 'default', sessions: [], sig: '', sparks: {} };
-const SPARK_WINDOW_S = 600;   // last 10 minutes, shared time axis for every session
+const S = { presets: [], active: '', muted: false, mode: 'default', sessions: [], sig: '', sparks: {}, clock: 0 };
+// Sparkline: last 30 s, scrolling continuously. Drawn 1.2 s behind the server
+// clock so events polled once a second slide in at the edge instead of popping.
+const SPARK = { window: 30, lag: 1.2, points: 96, sigma: 0.6, scale: 1.2, fetchPad: 3 };
 
 const api = {
   get: (p) => fetch(p, { credentials: 'same-origin' }).then((r) => r.json()),
@@ -52,9 +54,11 @@ function paintTop() {
 }
 
 function paintSessions(force) {
-  const list = S.sessions.filter((s) => !s.ended || s.age < 300);
+  // Stable order: by when each session first appeared, so rows never jump.
+  const list = S.sessions.filter((s) => !s.ended || s.age < 300)
+    .sort((a, b) => (a.first_seen - b.first_seen) || (a.id < b.id ? -1 : 1));
   $('#sessCount').textContent = list.length ? `· ${list.length}` : '';
-  const sig = JSON.stringify(list.map((s) => [s.id, s.preset, s.pinned, s.source, s.ended, Math.floor(s.age / 10)]))
+  const sig = JSON.stringify(list.map((s) => [s.id, s.preset, s.pinned, s.source, s.ended]))
     + S.presets.length;
   const wrap = $('#sessions');
   // Rebuilding while a select is open would close it; just refresh the dots.
@@ -77,40 +81,58 @@ function paintSessions(force) {
       sel.blur(); refresh(true);
     };
     row.appendChild(sel);
-    row.appendChild(el('canvas', { class: 'spark', width: 240, height: 44 }));
+    row.appendChild(el('canvas', { class: 'spark' }));
     row.appendChild(el('span', { class: 'age' }, ageLabel(s.age)));
     wrap.appendChild(row);
   }
   paintDots(list);
-  paintSparks();
 }
 
-function paintSparks() {
+function drawSpark(c, times, tEnd, gold) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+  const t0 = tEnd - SPARK.window, pad = 2 * dpr, norm = 1 / (SPARK.sigma * Math.sqrt(2 * Math.PI));
+  const near = times.filter((t) => t > t0 - 3 * SPARK.sigma && t < tEnd + 3 * SPARK.sigma);
+  ctx.beginPath();
+  for (let i = 0; i <= SPARK.points; i++) {
+    const x = t0 + (i / SPARK.points) * SPARK.window;
+    let rate = 0;                                   // smoothed events per second
+    for (const t of near) { const d = (x - t) / SPARK.sigma; rate += norm * Math.exp(-0.5 * d * d); }
+    const level = 1 - Math.exp(-rate / SPARK.scale); // soft ceiling: no autoscale jumps
+    const px = (i / SPARK.points) * W, py = H - pad - level * (H - 2 * pad);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.strokeStyle = gold; ctx.lineWidth = 1.5 * dpr; ctx.lineJoin = 'round';
+  ctx.globalAlpha = near.length ? 1 : 0.3;
+  ctx.stroke();
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
+  ctx.globalAlpha = 0.12; ctx.fillStyle = gold; ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+function animateSparks() {
   const gold = getComputedStyle(document.body).getPropertyValue('--gold').trim() || '#e8b25c';
+  const tEnd = Date.now() / 1000 + S.clock - SPARK.lag;
   document.querySelectorAll('#sessions .row[data-id]').forEach((row) => {
-    const c = row.querySelector('canvas.spark'); if (!c) return;
-    const t = S.sparks[row.dataset.id];
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    c.title = t ? `${t.count} events in the last ${SPARK_WINDOW_S / 60} min` : 'no events in the last 10 min';
-    ctx.fillStyle = gold;
-    ctx.globalAlpha = 0.18;
-    ctx.fillRect(0, c.height - 2, c.width, 2);          // baseline
-    if (!t || !t.count) return;
-    const n = t.density.length, w = c.width / n, peak = t.peak || 1;
-    t.density.forEach((v, i) => {
-      if (!v) return;
-      const h = Math.max(4, Math.round(v / peak * (c.height - 4)));
-      ctx.globalAlpha = 0.35 + 0.65 * v / peak;
-      ctx.fillRect(i * w + 1, c.height - h, Math.max(1, w - 2), h);
-    });
+    const c = row.querySelector('canvas.spark');
+    if (c) drawSpark(c, (S.sparks[row.dataset.id] || {}).times || [], tEnd, gold);
   });
+  requestAnimationFrame(animateSparks);
 }
 
 async function pollSparks() {
   try {
-    S.sparks = await api.get(`/api/timelines?window=${SPARK_WINDOW_S}`);
-    paintSparks();
+    const r = await api.get(`/api/timelines?window=${SPARK.window + SPARK.fetchPad}`);
+    const any = Object.values(r)[0];
+    if (any && any.now) S.clock = any.now - Date.now() / 1000;   // server minus browser clock
+    S.sparks = r;
+    document.querySelectorAll('#sessions .row[data-id]').forEach((row) => {
+      const c = row.querySelector('canvas.spark'), t = r[row.dataset.id];
+      if (c) c.title = `${t ? t.times.filter((x) => x > t.now - SPARK.window).length : 0} events in the last ${SPARK.window} s`;
+    });
   } catch { /* next tick retries */ }
 }
 
@@ -164,5 +186,6 @@ function wire() {
 wire();
 refresh(true).then(poll).then(pollSparks);
 setInterval(poll, 2000);
-setInterval(pollSparks, 5000);
+setInterval(pollSparks, 1000);
+requestAnimationFrame(animateSparks);
 setInterval(() => refresh(false), 8000);
