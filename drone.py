@@ -132,7 +132,8 @@ def play_nudge(gain=0.1, seconds=12.0, shift=0):
         log("nudge: no drone sample; skipped")
         return None
     clip = swell_clip(src, seconds)
-    semis = _drone_semis(cfg) + int(shift)
+    import conductor
+    semis = conductor.fold_offset(_drone_semis(cfg) + int(shift))
     preset = load_preset(active_preset_name()) or {}
     level = float(gain) * room_state.volume_scale(preset, cfg)
     audio.play(str(clip), level, shift_semitones=semis)

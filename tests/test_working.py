@@ -29,6 +29,30 @@ class TrackerTests(unittest.TestCase):
             lambda: self.drone.append("on") or True, lambda: self.drone.append("off"),
             clock=self.clock)
 
+    def test_only_tool_events_echo_and_session_start_is_not_work(self):
+        t = self.make()
+        t.observe(span("SessionStart"))
+        self.clock.t += 60; t.tick()
+        self.assertEqual(self.played, [])                   # not busy at all
+        t.observe(span("UserPromptSubmit"))
+        self.clock.t += 60; t.tick()
+        self.assertEqual(self.played, [])                   # busy, nothing to echo
+        t.observe(span("PreToolUse"))
+        t.observe(span("SubagentStop"))                     # refreshes, keeps the tool
+        self.clock.t += 9; t.tick()
+        self.assertEqual([e for e, _ in self.played], ["PreToolUse"])
+
+    def test_echoes_give_up_after_five_minutes(self):
+        t = self.make()
+        t.observe(span("PreToolUse"))
+        for _ in range(40):
+            self.clock.t += 10; t.tick()
+        n = len(self.played)
+        self.assertLessEqual(self.played[-1][1], 0.35)
+        for _ in range(60):
+            self.clock.t += 10; t.tick()
+        self.assertEqual(len(self.played), n)               # silent after 300 s
+
     def test_echoes_quieter_with_growing_gaps_until_stop(self):
         t = self.make()
         t.observe(span("PreToolUse"))
@@ -192,9 +216,9 @@ class EventGainTests(unittest.TestCase):
         cfg = {"event_gain": {"PreToolUse": 2.0, "Stop": 9, "Bad": "x"}}
         self.assertEqual(event.event_gain("PreToolUse", cfg), 2.0)
         self.assertEqual(event.event_gain("Stop", cfg), 4.0)
-        self.assertEqual(event.event_gain("Bad", cfg), 1.0)
-        self.assertEqual(event.event_gain("PostToolUse", cfg), 1.0)
-        self.assertEqual(event.event_gain("PreToolUse", {}), 1.0)
+        self.assertEqual(event.event_gain("Bad", cfg), 1.0)          # bad value: table
+        self.assertEqual(event.event_gain("PostToolUse", cfg), 0.8)  # unset: table
+        self.assertEqual(event.event_gain("PreToolUse", {}), 0.55)
 
 
 class GestureTests(unittest.TestCase):

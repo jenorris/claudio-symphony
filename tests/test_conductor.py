@@ -43,25 +43,36 @@ class PureTests(unittest.TestCase):
         self.assertEqual(len(offs), 12)                         # the whole circle
 
     def test_mood(self):
-        self.assertEqual(conductor.mood_for(0.0, 0.8), "bright")
-        self.assertEqual(conductor.mood_for(0.0, 0.1), "neutral")
-        self.assertEqual(conductor.mood_for(0.6, 0.9), "dark")
+        self.assertEqual(conductor.mood_for(0.0, 0), "bright")      # a clean stretch
+        self.assertEqual(conductor.mood_for(0.0, 1), "neutral")     # one failure
+        self.assertEqual(conductor.mood_for(0.2, 0), "neutral")
+        self.assertEqual(conductor.mood_for(0.6, 3), "dark")
 
-    def test_chord_length_and_grid_follow_tempo(self):
+    def test_chord_length_follows_tempo_by_the_nearest_octave(self):
         self.assertEqual(conductor.chord_step_s(120, 4), 8.0)
         self.assertEqual(conductor.chord_step_s(60, 4), 16.0)
         self.assertEqual(conductor.chord_step_s(300, 4), 4.0)   # clamped
-        self.assertEqual(conductor.grid_for(0.6), 0.5)
-        self.assertEqual(conductor.grid_for(0.1), 1.0)
+        # 61 and 119 BPM fold next to each other; neither doubles a 16 s chord
+        self.assertEqual(conductor.nearest_step(conductor.chord_step_s(119, 4), 16.0), 16.2)
+        self.assertEqual(conductor.nearest_step(15.7, 8.0), 7.8)
+
+    def test_fold_offset_keeps_pitch_class_within_a_tritone(self):
+        for total in range(-24, 25):
+            f = conductor.fold_offset(total)
+            self.assertTrue(-6 <= f <= 5)
+            self.assertEqual(f % 12, total % 12)
+        self.assertEqual(conductor.fold_offset(5 + 7), 0)        # IV key + fifth seat
 
     def test_motif_is_stable_per_tool_and_in_pool(self):
         a = [conductor.motif_target("Read", i, A_PENT) for i in range(3)]
         self.assertEqual(a, [conductor.motif_target("Read", i, A_PENT) for i in range(3)])
         self.assertTrue(all(m in A_PENT for m in a))
-        self.assertEqual(conductor.motif_target("Read", 3, A_PENT), a[0])   # loops
-        tools = ["Read", "Edit", "Bash", "Grep", "Write", "WebFetch"]
-        shapes = {tuple(conductor.motif_target(t, i, A_PENT) for i in range(3)) for t in tools}
-        self.assertGreater(len(shapes), 3)                       # tools sound different
+        first = conductor.motif_target("Read", 0, POOL)
+        seq = conductor.motif_target("Read", 3, POOL)             # repeats climb a step
+        self.assertEqual(POOL.index(seq), POOL.index(first) + 1)
+        self.assertEqual(conductor.motif_target("Read", 9, POOL), first)   # then return
+        top = ["Shell", "Read", "Edit", "Write", "Grep", "Glob"]
+        self.assertEqual(len({conductor.motif_shape(t) for t in top}), len(top))  # all differ
         self.assertIsNone(conductor.motif_target("Read", 0, []))
 
     def test_cadences(self):
@@ -127,70 +138,119 @@ class SlowLayerTests(unittest.TestCase):
         self.clock = Clock()
         self.cfg = {"quant": {"enabled": True}}           # the user's config.json
         self.ov = {"root_offset": 0, "progression": {"enabled": True, "preset": "pop",
-                   "steps": list(music.PROGRESSIONS["pop"]), "step_s": 8},
+                   "steps": list(music.PROGRESSIONS["pop"]), "step_s": 8, "t0": 0.0},
                    "quant": {"grid": 0.5}}                # the conductor's overlay
         self.tempo = None
-        self.rooms = []
         self.dir = tempfile.TemporaryDirectory()
         self.c = conductor.Conductor(
             self.cfg, load_config=lambda: self.cfg,
             read_overlay=lambda: self.ov,
             update_overlay=lambda m: m(self.ov),
             read_tempo=lambda: self.tempo,
-            next_room=lambda: self.rooms.append(1) or "bells",
             state_file=Path(self.dir.name) / "conductor.json", clock=self.clock)
 
     def tearDown(self):
         self.dir.cleanup()
 
-    def turns(self, n):
-        for _ in range(n):
-            self.c.observe(span("UserPromptSubmit"))
-            self.c.observe(span("Stop"))
+    def work(self, minutes, gap=20):
+        """Steady work: a tool every `gap` s, a calm turn end every 2 min."""
+        for i in range(int(minutes * 60 / gap)):
+            self.c.observe(span("PreToolUse", tool="Read"))
+            if i % 6 == 5:
+                self.c.observe(span("Stop"))
+            self.clock.t += gap
+
+    def test_many_turns_alone_do_not_start_sections(self):
+        for _ in range(30):                                   # 30 quick turns
+            self.c.observe(span("UserPromptSubmit")); self.c.observe(span("Stop"))
             self.clock.t += 5
+        self.c.tick()
+        self.assertEqual(self.c.section, 0)
 
-    def test_sections_every_n_turns_move_key_and_material(self):
-        self.turns(5); self.c.tick()
-        self.assertEqual(self.ov["root_offset"], 0)
-        self.turns(1); self.c.tick()                                  # section 1
-        self.assertEqual(self.ov["root_offset"], -5)                 # up a fifth
-        self.assertNotEqual(self.ov["progression"]["preset"], "pop")
-        self.assertEqual(self.ov["progression"]["t0"], self.clock.t)
-        self.assertEqual(self.rooms, [1])
-        self.turns(12); self.c.tick(); self.c.tick()                  # section 2 (pending once)
-        self.turns(6); self.c.tick()                                  # section 3: modal
-        self.assertFalse(self.ov["progression"]["enabled"])
-        self.assertIn(self.ov["scale_override"], conductor.SCALES["neutral"])
-        status = json.loads((Path(self.dir.name) / "conductor.json").read_text())
-        self.assertEqual(status["section"], 3)
+    def test_a_long_active_stretch_ends_at_a_calm_turn_end(self):
+        self.work(19); self.c.tick()
+        self.assertEqual(self.c.section, 0)
+        self.work(3); self.c.tick()                            # past 20 active minutes
+        self.assertEqual(self.c.section, 1)
+        self.work(5); self.c.tick()
+        self.assertEqual(self.c.section, 1)                    # the counter restarted
 
-    def test_returning_after_quiet_starts_a_section(self):
+    def test_returning_after_quiet_starts_a_section_only_once_it_is_old(self):
         self.c.observe(span("PreToolUse", tool="Read"))
         self.clock.t += 181
-        self.c.observe(span("UserPromptSubmit"))
-        self.c.tick()
+        self.c.observe(span("UserPromptSubmit")); self.c.tick()
+        self.assertEqual(self.c.section, 0)                    # section only 3 min old
+        self.clock.t += 600
+        self.c.observe(span("UserPromptSubmit")); self.c.tick()
         self.assertEqual(self.c.section, 1)
 
-    def test_dark_sections_move_down_and_choose_dark_material(self):
+    def test_the_key_orbits_home(self):
+        keys = []
+        for _ in range(5):
+            self.c.pending_section = True
+            self.c.tick()
+            keys.append(room_state.effective(self.cfg, self.ov)["root_offset"])
+        self.assertEqual(keys, [-5, 0, 5, 0, -5])              # V, I, IV, I, V
+
+    def test_dark_sections_sit_on_the_relative_minor(self):
         self.c.observe(span("PostToolUseFailure")); self.c.observe(span("PostToolUseFailure"))
         self.c.pending_section = True
         self.c.tick()
         self.assertEqual(self.c.mood, "dark")
-        self.assertEqual(self.ov["root_offset"], 5)
+        self.assertEqual(self.ov["root_offset"], -3)
         self.assertIn(self.ov["progression"]["preset"], conductor.PROGRESSIONS["dark"])
 
-    def test_tempo_sets_chord_length_without_jumping_chords(self):
-        self.ov["progression"]["t0"] = self.clock.t - 17      # on chord 2 (F#m)
-        self.tempo = {"bpm": 60.0, "groove": 0.1}
+    def test_a_new_progression_starts_on_its_tonic(self):
+        self.c.pending_section = True
         self.c.tick()
         prog = self.ov["progression"]
-        self.assertEqual(prog["step_s"], 16.0)
-        self.assertEqual(music.chord_step(prog, self.clock.t), (2, "F#m"))
-        self.assertEqual(self.ov["quant"]["grid"], 1.0)
-        self.tempo = {"bpm": 62.0, "groove": 0.6}               # < 10%: leave chords be
+        self.assertEqual(music.chord_step(prog, self.clock.t)[1], "A")
+
+    def test_modal_sections_use_pentatonics_with_several_sessions(self):
+        for sid in ("s1", "s2"):
+            self.c.observe(span("PreToolUse", sid, tool="Read"))
+        for _ in range(3):
+            self.c.pending_section = True
+            self.c.tick()
+        self.assertFalse(self.ov["progression"]["enabled"])    # section 3 is modal
+        self.assertIn(self.ov["scale_override"], conductor.PENTATONIC)
+
+    def test_tempo_without_groove_settles_chords_and_waits_for_a_boundary(self):
+        self.tempo = {"bpm": 60.0, "groove": 0.1}
+        self.c.tick()                                          # no groove: no follow
+        self.assertEqual(self.ov["progression"]["step_s"], 8)
+        self.clock.t = 10_031.0                                # calm for 31 s
+        self.c.tick()                                          # mid-chord: wait
+        self.assertEqual(self.ov["progression"]["step_s"], 8)
+        self.clock.t = 10_040.5                                # a chord starts at 10040
         self.c.tick()
-        self.assertEqual(prog["step_s"], 16.0)
-        self.assertEqual(self.ov["quant"]["grid"], 0.5)
+        prog = self.ov["progression"]
+        self.assertEqual(prog["step_s"], 12.0)
+        self.assertEqual(music.chord_step(prog, 10_040.5)[0], music.chord_step(
+            {"steps": prog["steps"], "step_s": 8, "t0": 0.0}, 10_040.5)[0])   # same chord
+
+    def test_grid_has_hysteresis_and_dwell(self):
+        self.tempo = {"bpm": 90.0, "groove": 0.2}
+        self.c.tick()
+        self.assertEqual(self.ov["quant"]["grid"], 0.5)        # too soon to change
+        self.clock.t += 61; self.c.tick()
+        self.assertEqual(self.ov["quant"]["grid"], 1.0)
+        self.tempo = {"bpm": 90.0, "groove": 0.4}              # inside the band: hold
+        self.clock.t += 61; self.c.tick()
+        self.assertEqual(self.ov["quant"]["grid"], 1.0)
+        self.tempo = {"bpm": 90.0, "groove": 0.5}
+        self.clock.t += 10; self.c.tick()
+        self.assertEqual(self.ov["quant"]["grid"], 0.5)        # 71 s since the change
+
+    def test_the_hold_releases_onto_the_tonic_then_restarts_the_progression(self):
+        self.c.observe(span("PostToolUseFailure")); self.c.observe(span("PostToolUseFailure"))
+        self.c.tick()
+        self.assertEqual(self.ov["chord_override"], "E")
+        self.clock.t += 90; self.c.tick()                      # tension halves: released
+        self.assertEqual(self.ov["chord_override"], "A")
+        self.clock.t += 9; self.c.tick()                       # one chord later
+        self.assertIsNone(self.ov["chord_override"])
+        self.assertEqual(music.chord_step(self.ov["progression"], self.clock.t)[1], "A")
 
     def test_user_held_keys_survive_a_section(self):
         self.cfg["root_offset"] = 2
@@ -205,19 +265,30 @@ class SlowLayerTests(unittest.TestCase):
         self.assertEqual(room["root_offset"], 2)
         self.assertEqual(room["progression"]["preset"], "canon")
 
-    def test_conductor_moves_the_room_through_the_overlay(self):
-        self.c.pending_section = True
-        self.c.tick()
-        room = room_state.effective(self.cfg, self.ov)
-        self.assertEqual(room["root_offset"], -5)
-        self.assertNotIn("root_offset", self.cfg)
-
     def test_disabled_writes_nothing(self):
         self.cfg["conductor"] = {"enabled": False}
-        self.turns(6); self.tempo = {"bpm": 60.0, "groove": 0.1}
+        self.c.pending_section = True; self.tempo = {"bpm": 60.0, "groove": 0.9}
         self.c.tick()
         self.assertEqual(self.ov["root_offset"], 0)
         self.assertEqual(self.ov["progression"]["step_s"], 8)
+
+
+class LoudnessTests(unittest.TestCase):
+    def test_common_events_are_soft_and_requests_loud(self):
+        g = {e: conductor.event_loudness(e, 0) for e in
+             ("PreToolUse", "PostToolUse", "Stop", "UserPromptSubmit", "Notification")}
+        self.assertLess(g["PreToolUse"], g["PostToolUse"])
+        self.assertLess(g["PostToolUse"], g["Stop"])
+        self.assertEqual(g["Stop"], g["UserPromptSubmit"])
+        self.assertGreater(g["Notification"], g["Stop"])
+
+    def test_a_crowded_room_softens_tool_events_only(self):
+        self.assertAlmostEqual(conductor.event_loudness("PreToolUse", 40), 0.55 * 0.7)
+        self.assertEqual(conductor.event_loudness("Stop", 40), 1.0)
+
+    def test_user_event_gain_overrides_the_table(self):
+        self.assertEqual(event.event_gain("PreToolUse", {"event_gain": {"PreToolUse": 2.0}}), 2.0)
+        self.assertEqual(event.event_gain("PreToolUse", {}), 0.55)
 
 
 class EventIntegrationTests(unittest.TestCase):
@@ -244,6 +315,31 @@ class EventIntegrationTests(unittest.TestCase):
         self.assertEqual((event._parse_midi(sample.name), shift), (want, 0))
         state = json.loads((Path(self.dir.name) / "melody.json").read_text())
         self.assertEqual(state["last_pitches"][-1], want)
+
+    def test_motif_walks_the_scale_under_a_bare_chord(self):
+        d_major = [2, 6, 9]
+        seen = set()
+        for step in range(3):
+            sample, _ = event.melodic_pick("p", "v", "v", scale_override_pcs=d_major,
+                                           scale_override_roots=[2, 9],
+                                           steer=("motif", "Shell", step))
+            seen.add(event._parse_midi(sample.name))
+        self.assertEqual(len(seen), 3)                      # a real three-note cell
+        self.assertTrue(all(m % 12 in (9, 11, 1, 4, 6) for m in seen))
+
+    def test_answers_stay_on_the_pool(self):
+        a_pent = {9, 11, 1, 4, 6}
+        for note in range(60, 84):
+            for call in range(55, 80):
+                d = event.answer_nudge(note, call, allowed=a_pent)
+                if d:
+                    self.assertIn((note + d) % 12, a_pent)
+        self.assertEqual(event.answer_nudge(64, 60, allowed={1}), 0)   # nothing fits: stay
+
+    def test_home_cadence_lands_on_the_tonic(self):
+        sample, _ = event.melodic_pick("p", "v", "v", scale_override_pcs=[2, 6, 9],
+                                       scale_override_roots=[2, 9], steer=("cadence", "home"))
+        self.assertEqual(event._parse_midi(sample.name) % 12, 9)     # A, not D
 
     def test_home_cadence_lands_on_the_chord_root(self):
         sample, _ = event.melodic_pick("p", "v", "v", scale_override_pcs=[4, 8, 11],
@@ -292,29 +388,37 @@ class RuleTableTests(unittest.TestCase):
         self.assertIsNone(steer("PostToolUse", "Read"))
 
     def test_mood_and_section_rules(self):
-        self.assertEqual(conductor.mood_for(0.5, 0.9), "dark")
-        self.assertEqual(conductor.mood_for(0.1, 0.5), "bright")
-        self.assertEqual(conductor.mood_for(0.3, 0.5), "neutral")
-        sig = {"section": 1, "mood": "dark", "root_offset": 0, "scale": None,
+        self.assertEqual(conductor.mood_for(0.5, 2), "dark")
+        self.assertEqual(conductor.mood_for(0.05, 0), "bright")
+        self.assertEqual(conductor.mood_for(0.3, 0), "neutral")
+        sig = {"section": 1, "mood": "dark", "scale": None, "live_sessions": 1,
                "progression": "pop", "modal": False}
         moves = conductor.decide(conductor.SECTION_RULES, sig)
-        self.assertEqual(moves["root_offset"], 5)                   # down a fifth
+        self.assertEqual(moves["root_offset"], -3)                  # relative minor
         self.assertIn(moves["preset"], conductor.PROGRESSIONS["dark"])
         moves = conductor.decide(conductor.SECTION_RULES, dict(sig, modal=True))
         self.assertFalse(moves["progression_enabled"])
         self.assertIn(moves["scale"], conductor.SCALES["dark"])
 
     def test_tempo_and_harmony_rules(self):
+        sig = {"bpm": 60.0, "groove": 0.6, "bars": 4, "step_s": 8.0, "calm_s": 0.0,
+               "grid_age_s": 120.0}
+        self.assertEqual(conductor.decide(conductor.TEMPO_RULES, sig),
+                         {"step_s": 8.0, "grid": 0.5})          # 16 s folds to the 8 s octave
+        self.assertEqual(conductor.decide(conductor.TEMPO_RULES, dict(sig, groove=0.35)), {})
         self.assertEqual(conductor.decide(conductor.TEMPO_RULES,
-                         {"bpm": 60.0, "groove": 0.1, "bars": 4}), {"step_s": 16.0, "grid": 1.0})
+                         dict(sig, groove=0.1, calm_s=40.0)), {"step_s": 12.0, "grid": 1.0})
         self.assertEqual(conductor.decide(conductor.TEMPO_RULES,
-                         {"bpm": None, "groove": 0.1, "bars": 4}), {})
-        self.assertEqual(conductor.decide(conductor.HARMONY_RULES, {"tense": True}),
-                         {"chord_override": "E"})
+                         dict(sig, groove=0.1, grid_age_s=10.0)), {})
+        self.assertEqual(conductor.decide(conductor.HARMONY_RULES,
+                         {"tense": True, "releasing": False}, first=True), {"chord_override": "E"})
+        self.assertEqual(conductor.decide(conductor.HARMONY_RULES,
+                         {"tense": False, "releasing": True}, first=True), {"chord_override": "A"})
 
     def test_every_rule_has_a_name(self):
         for table in (conductor.EVENT_RULES, conductor.HARMONY_RULES, conductor.MOOD_RULES,
-                      conductor.SECTION_RULES, conductor.TEMPO_RULES):
+                      conductor.SECTION_TRIGGER_RULES, conductor.SECTION_RULES,
+                      conductor.TEMPO_RULES, conductor.LOUDNESS_RULES, conductor.DENSITY_RULES):
             for name, when, then in table:
                 self.assertTrue(name and callable(when) and callable(then))
 

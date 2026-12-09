@@ -142,8 +142,8 @@ class EngineRoomTests(unittest.TestCase):
              mock.patch.object(event, "play") as play, \
              mock.patch.object(event.song_mod, "quant_delay", return_value=0.0):
             played = event.trigger("p", preset, "v", transpose=7)
-        self.assertEqual(play.call_args.kwargs["shift_semitones"], 7)
-        self.assertEqual(played, 76)
+        self.assertEqual(play.call_args.kwargs["shift_semitones"], -5)   # +7 folds to -5
+        self.assertEqual(played, 64)
 
 
 class ModeTests(unittest.TestCase):

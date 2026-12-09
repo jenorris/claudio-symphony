@@ -480,6 +480,16 @@ def _steer_target(steer, pool, roots, near):
     return None
 
 
+def _motif_pcs(override_pcs):
+    """Pitch classes a tool motif walks: a scale override as is, but over a
+    bare chord (3-4 notes) the A pentatonic, so motifs keep their shape."""
+    if override_pcs is None:
+        return None
+    if len(override_pcs) >= 5:
+        return list(override_pcs)
+    return list(music.SCALES["A_pent"][0])
+
+
 def _steered_state(state, target, roots):
     last = state.get("last_pitches", [])
     landed = target % 12 in roots
@@ -509,6 +519,8 @@ def melodic_pick(preset_name, voice, voice_dir, song_name=None,
         toward when a phrase has run ~7 notes. Defaults to [9, 4] (A, E).
     """
     weight_table = interval_weights or _INTERVAL_WEIGHTS
+    motif_pcs = _motif_pcs(scale_override_pcs)
+    preset_scale = scale_pitches
     # Phrase roots: scale override wins over preset default.
     roots = scale_override_roots or phrase_roots or [9, 4]
     # Scale-pitches for tonal-overlay voices: scale override expands to a midi
@@ -531,6 +543,7 @@ def melodic_pick(preset_name, voice, voice_dir, song_name=None,
     # Scale override: filter pitched bag to only midis whose pitch class is in
     # the override scale. Falls through to unfiltered if no in-scale samples
     # exist (rather than going silent).
+    all_pitched = pitched
     if pitched and scale_override_pcs is not None:
         in_scale = [(m, p) for m, p in pitched if m % 12 in scale_override_pcs]
         if in_scale:
@@ -562,7 +575,12 @@ def melodic_pick(preset_name, voice, voice_dir, song_name=None,
                 random.shuffle(bag)
             sample_idx = bag[0]
             last = state.get("last_pitches") or [None]
-            target = _steer_target(steer, candidates, roots, last[-1]) if steer else None
+            pool = candidates
+            if steer and steer[0] == "motif" and motif_pcs is not None:
+                lo, hi = (min(preset_scale), max(preset_scale)) if preset_scale else (57, 88)
+                wide = [p for p in expand_pcs_to_midis(motif_pcs, lo, hi) if abs(p - anchor) <= rng]
+                pool = wide or candidates
+            target = _steer_target(steer, pool, roots, last[-1]) if steer else None
             if target is not None:
                 mstate = _steered_state(state, target, roots)
             else:
@@ -593,10 +611,13 @@ def melodic_pick(preset_name, voice, voice_dir, song_name=None,
         # Conductor intent (tool motif, turn cadence) beats the Markov walk;
         # the Markov history still advances so the melody stays continuous.
         if steer:
-            target = _steer_target(steer, [m for m, _ in pitched], roots,
+            source = pitched
+            if steer[0] == "motif" and motif_pcs is not None:
+                source = [(m, p) for m, p in all_pitched if m % 12 in motif_pcs] or pitched
+            target = _steer_target(steer, [m for m, _ in source], roots,
                                    last[-1] if last else None)
             if target is not None:
-                sample, shift = _nearest_pitched(pitched, target)
+                sample, shift = _nearest_pitched(source, target)
                 upd = _steered_state(state, target, roots)
                 state.clear()
                 state.update({"bag": bag, **upd})
@@ -667,7 +688,9 @@ def check_mioi(preset_name, voice, mioi_s):
         except Exception: p = 0
         pressure_file.write_text("0")
         last_file.write_text(str(now))
-        pressure_db = min(3.0, 0.5 * p)
+        # Busy voices play softer, not louder: each hit the rate limit
+        # swallowed takes 0.5 dB off the next one, down to -3 dB.
+        pressure_db = -min(3.0, 0.5 * p)
         return True, pressure_db
 
 def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
@@ -740,7 +763,11 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
     master = room_state.master(preset, gcfg)
     # Live root transpose (mic-jam, `claudio root`, conductor) folds into every
     # note's shift so the whole room re-keys with no re-render.
-    shift += room_state.root_offset(gcfg) + int(transpose or 0)
+    # Key and seat offsets stack; fold them to -6..+5 (same pitch class) so a
+    # sample is never stretched by more than a tritone.
+    import conductor
+    offset = conductor.fold_offset(room_state.root_offset(gcfg) + int(transpose or 0))
+    shift += offset
     base_lin = float(cfg.get("gain", 0.5)) * master * float(gain_scale)
     pressure_lin = 10 ** (pressure_db / 20.0)
     delay = song_mod.quant_delay_for(quant_override if quant_override is not None
@@ -766,7 +793,9 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
     m = _MIDI_PATTERN.search(str(sample))
     played = int(m.group(1)) + shift if m else None
     if played is not None and answer_to is not None:
-        nudge = answer_nudge(played, int(answer_to))
+        pool = scale_override_pcs or [int(p) % 12 for p in (preset.get("scale_pitches") or [])]
+        allowed = {(int(pc) + offset) % 12 for pc in pool} or None
+        nudge = answer_nudge(played, int(answer_to), allowed=allowed)
         shift += nudge
         played += nudge
     play(sample, base_lin * pressure_lin, shift_semitones=shift,
@@ -774,15 +803,20 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
          rate_jitter=rate_jitter, echo=echo)
     return played
 
-ANSWER_INTERVALS = (4, 7, 3)   # major third, fifth, minor third above the call
+ANSWER_INTERVALS = (4, 7, 3, 9, 8)   # thirds, fifth, sixths above the call
 
-def answer_nudge(note, call, max_move=2):
+def answer_nudge(note, call, max_move=2, allowed=None):
     """Smallest shift (|shift| <= max_move) that puts `note` a consonant
-    interval above `call` (mod octave); 0 if none is close."""
+    interval above `call` (mod octave) and keeps it on a pitch class in
+    `allowed` (the live pool); 0 if none is close."""
     best = None
     for iv in ANSWER_INTERVALS:
         for d in range(-max_move, max_move + 1):
-            if (note + d - call - iv) % 12 == 0 and (best is None or abs(d) < abs(best)):
+            if (note + d - call - iv) % 12:
+                continue
+            if allowed is not None and (note + d) % 12 not in allowed:
+                continue
+            if best is None or abs(d) < abs(best):
                 best = d
     return best or 0
 
@@ -922,10 +956,13 @@ def event_gain(event_name, cfg=None):
     """Global per-event loudness multiplier from config "event_gain", e.g.
     {"PreToolUse": 2.0}. Applies across presets; clamped to 0..4."""
     table = (cfg if cfg is not None else read_config()).get("event_gain") or {}
+    import conductor
     try:
-        return max(0.0, min(4.0, float(table.get(event_name, 1.0))))
-    except (TypeError, ValueError, AttributeError):
-        return 1.0
+        if isinstance(table, dict) and event_name in table:
+            return max(0.0, min(4.0, float(table[event_name])))
+    except (TypeError, ValueError):
+        pass
+    return conductor.event_loudness(event_name)
 
 def play_echo(span, gain_scale):
     """Quiet replay of a session's last event while it is still working (see

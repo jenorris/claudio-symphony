@@ -551,22 +551,6 @@ def _nudge(gain, seconds, step=0):
     drone.play_nudge(gain, seconds, shift=-5 * step)
 
 
-def _next_room():
-    """Advance the room for the conductor, only in room mode. Returns the
-    new family or None."""
-    import config_store, paths, preset_store, rooms, stateio
-    cfg = config_store.load()
-    if config_store.new_session_mode(cfg) != "room":
-        return None
-    out = {}
-
-    def mutate(doc):
-        out["family"] = rooms.next_room(doc, rooms.load(), preset_store.list_names(),
-                                        time.time(), config_store.session_ttl_s(cfg))
-    stateio.update_json(paths.SESSIONS_FILE, {"active": {}}, mutate)
-    return out.get("family")
-
-
 def make_conductor():
     import conductor, config_store, event, paths, tempo
     read_overlay, update_overlay = conductor.file_overlay()
@@ -581,7 +565,6 @@ def make_conductor():
         read_overlay=read_overlay,
         update_overlay=update_overlay,
         read_tempo=lambda: tempo.read_live(paths.STATE_DIR / "tempo.json"),
-        next_room=_next_room,
         state_file=paths.STATE_DIR / "conductor.json",
         log=event.log)
     conductor.current = c

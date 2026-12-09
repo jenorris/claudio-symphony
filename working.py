@@ -36,7 +36,9 @@ END_EVENTS = frozenset({"Stop", "SessionEnd"})
 PAUSE_EVENTS = frozenset({"PermissionRequest", "Notification"})
 # Can arrive after the turn's Stop (batched export), so they may extend a busy
 # turn but never start one.
-REFRESH_ONLY = frozenset({"SubagentStop", "PreCompact", "PostCompact"})
+REFRESH_ONLY = frozenset({"SubagentStop", "PreCompact", "PostCompact", "SessionStart"})
+# Only tool sounds are echoed; other events keep a session busy silently.
+ECHO_EVENTS = frozenset({"PreToolUse", "PostToolUse", "PostToolUseFailure"})
 MODES = ("echo", "drone", "both", "off")
 
 DEFAULTS = {
@@ -46,8 +48,8 @@ DEFAULTS = {
     "max_gap_s": 45.0,       # ...up to this
     "echo_gain": 0.35,       # first echo, relative to a normal event
     "echo_decay": 0.8,       # each later echo is this much quieter...
-    "min_gain": 0.12,        # ...down to this
-    "give_up_s": 1200.0,     # quiet this long: assume the turn died, stop
+    "min_gain": 0.06,        # ...down to this
+    "give_up_s": 300.0,      # quiet this long: assume the turn died, stop
     "drone_linger_s": 10.0,  # keep the drone this long after the last session idles
     "nudge_after_s": 180.0,  # all sessions quiet this long: one drone swell (0 = off)
     "nudge_gain": 0.1,       # peak gain of the swell
@@ -126,7 +128,9 @@ class WorkTracker:
             elif label in REFRESH_ONLY and sid not in self.busy:
                 pass
             else:
-                self.busy[sid] = _Busy(span, now, self.s)
+                prior = self.busy.get(sid)
+                echo = span if label in ECHO_EVENTS else (prior.span if prior else None)
+                self.busy[sid] = _Busy(echo, now, self.s)
                 self.nudge_armed = True
                 self.nudge_step = 0
                 self.nudge_due = self.s["nudge_after_s"]
@@ -149,6 +153,8 @@ class WorkTracker:
             b.gap = self.s["first_gap_s"]
             b.next_at = now + b.gap
             last = b.span
+        if last is None:
+            return
         try:
             self.play_echo(last, gain)
             self.echoes += 1
@@ -168,7 +174,8 @@ class WorkTracker:
                         self.idle_since = now
                     continue
                 if now >= b.next_at:
-                    due.append((b.span, b.gain))
+                    if b.span is not None:
+                        due.append((b.span, b.gain))
                     b.gap = min(self.s["max_gap_s"], b.gap * self.s["gap_growth"])
                     b.next_at = now + b.gap
                     b.gain = max(self.s["min_gain"], b.gain * self.s["echo_decay"])
