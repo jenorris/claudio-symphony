@@ -512,8 +512,8 @@ def write_status(receiver):
 
 def _drone_on():
     """Start the active preset's drone if it has one. Returns True if running."""
-    import audio, paths, preset_store, config_store
-    if config_store.load().get("muted"):
+    import audio, paths, preset_store, config_store, room_state
+    if room_state.muted():
         return False
     p = preset_store.load(config_store.active_preset(paths.CONFIG_FILE))
     if not (p or {}).get("drone"):

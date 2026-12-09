@@ -34,6 +34,7 @@ import paths  # noqa: E402
 import preset_store  # noqa: E402
 import session_names  # noqa: E402
 import rooms as rooms_mod  # noqa: E402
+import room_state  # noqa: E402  (mute, volume, key, harmony, quant: one resolver)
 PRESETS = paths.BUILTIN_PRESETS_DIR
 STATE = paths.STATE_DIR
 LOGS = paths.LOG_DIR
@@ -99,13 +100,7 @@ def _save(p, d):
 
 def read_config(): return config_store.load(CONFIG)
 
-def root_offset(cfg=None):
-    """Global live transpose in semitones off A (the rendered root), clamped to
-    a tritone. Set by the web mic-jam mode / `claudio root`; 0 = shipped A=432."""
-    if cfg is None: cfg = read_config()
-    try: n = int(round(float(cfg.get("root_offset", 0) or 0)))
-    except (TypeError, ValueError): return 0
-    return max(-6, min(6, n))
+root_offset = room_state.root_offset   # live transpose off A; see room_state
 def load_sessions(): return _load(SESSIONS_FILE, {"active": {}})
 def save_sessions(d): _save(SESSIONS_FILE, d)
 def load_rules(): return _load(RULES_FILE, {"rules": []})
@@ -368,38 +363,13 @@ PROGRESSIONS = music.PROGRESSIONS
 chord_step = music.chord_step
 
 def resolve_chord():
-    """Returns (pcs, roots, label) for the chord that's live right now, or
-    (None, None, None) when no progression is enabled. Roots = chord root +
-    fifth so phrase landings stay chordal but not monotonous."""
-    prog = read_config().get("progression") or {}
-    label = None
-    if prog.get("enabled"):
-        _, label = chord_step(prog)
-    # Outcome harmony: while the conductor hears trouble, the room sits on
-    # the dominant until the work (and the chord) resolves.
-    import conductor
-    if conductor.current is not None:
-        label = conductor.current.chord_override() or label
-    if not label: return None, None, None
-    c = CHORDS.get(label)
-    if not c: return None, None, None
-    pcs, root = c
-    return list(pcs), [root, (root + 7) % 12], label
+    """(pcs, roots, label) for the live chord; see room_state.chord."""
+    return room_state.chord()
 
 
 def resolve_scale(session_id):
-    """Returns (pcs, roots) or (None, None). Resolution: session pin > config > none.
-    Preset's scale_pitches/phrase_roots are used as default — we only return non-None
-    when an explicit override is set."""
-    if session_id:
-        sess = load_sessions().get("active", {}).get(session_id, {})
-        name = sess.get("scale_override")
-        if name and name in SCALES:
-            return SCALES[name] + (name,)
-    name = read_config().get("scale_override")
-    if name and name in SCALES:
-        return SCALES[name] + (name,)
-    return None, None, None
+    """(pcs, roots, name) for a scale override; see room_state.scale."""
+    return room_state.scale(session_id)
 
 
 expand_pcs_to_midis = music.expand_pcs_to_midis
@@ -767,17 +737,14 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
     )
     if sample is None: return
     gcfg = read_config()     # global config; `cfg` stays the voice's own settings
-    cfg_master = gcfg.get("master_gain")
-    master = float(cfg_master if cfg_master is not None
-                   else preset.get("master_gain", 0.5))
-    # Live root transpose: the web mic-jam mode (or `claudio root`) writes a
-    # global semitone offset off A. We fold it into every note's shift so the
-    # whole room re-keys instantly with no re-render. Clamped to a tritone so a
-    # detected root never warps a sample by more than ±6 semitones.
-    shift += root_offset(gcfg) + int(transpose or 0)
+    master = room_state.master(preset, gcfg)
+    # Live root transpose (mic-jam, `claudio root`, conductor) folds into every
+    # note's shift so the whole room re-keys with no re-render.
+    shift += room_state.root_offset(gcfg) + int(transpose or 0)
     base_lin = float(cfg.get("gain", 0.5)) * master * float(gain_scale)
     pressure_lin = 10 ** (pressure_db / 20.0)
-    delay = song_mod.quant_delay_for(quant_override) if quant_override is not None else song_mod.quant_delay()
+    delay = song_mod.quant_delay_for(quant_override if quant_override is not None
+                                     else room_state.quant(preset))
     rate_jitter = bool(cfg.get("rate_jitter", False))
     # Per-event-mapping echo (delay): events block in preset.json may carry
     # an `effect.delay` dict like {ms: 320, feedback: 0.30, count: 3}.
@@ -867,8 +834,8 @@ def handle_span(span, extra_delay_s=0.0, answer_to=None):
     session = span.session
     cwd = span.cwd
 
-    # Global mute — short-circuit before any work. Toggled via `claudio off/on`.
-    if read_config().get("muted"):
+    # Global mute — short-circuit before any work (audio.play gates it too).
+    if room_state.muted():
         return
 
     preset_name, source = resolve_preset(session, cwd, span)
@@ -926,24 +893,13 @@ def handle_span(span, extra_delay_s=0.0, answer_to=None):
     # WAV path stays separate, in play() → events.jsonl.)
     _timeline_log(session, event, tool, span.failed)
 
-    # Per-preset quant override: preset.json may carry a "quant" block that
-    # overrides the global config.json quant settings on a per-preset basis,
-    # so e.g. rainfall can be slowly-quantized while meadow runs ungated.
-    preset_quant = preset.get("quant")
-
     # Per-session scale override: lets the user pin a different scale (e.g.
     # A_lydian when the active preset is meadow) for one session without
     # forking the whole preset. Filters pitched bag, overrides phrase_roots
     # and scale_pitches. Resolution: session pin > config-wide > none.
-    override_pcs, override_roots, override_name = resolve_scale(session)
-
-    # Chord progression: when enabled, the live chord's tones supersede the
-    # scale override — same machinery (pitch-class filter + phrase roots), the
-    # pool just moves with the wall-clock chord cycle. The drone keeps its A
-    # pedal underneath, which is exactly the ambient move.
-    ch_pcs, ch_roots, _ch = resolve_chord()
-    if ch_pcs:
-        override_pcs, override_roots = ch_pcs, ch_roots
+    # Harmony: the live chord (progression or conductor) supersedes a scale
+    # override (session pin > config); None leaves the preset's own scale.
+    override_pcs, override_roots = room_state.harmony(session)
 
     # Per-event effect block: preset.json events.<name> may carry an
     # `effect: {delay: {ms, feedback, count}}` block, applied at trigger time.
@@ -954,7 +910,6 @@ def handle_span(span, extra_delay_s=0.0, answer_to=None):
     import conductor
     steer = conductor.current.steer(span) if conductor.current is not None else None
     return trigger(preset_name, preset, voice, song_name=song_name,
-            quant_override=preset_quant,
             scale_override_pcs=override_pcs,
             scale_override_roots=override_roots,
             event_effect=event_effect,
@@ -976,15 +931,17 @@ def play_echo(span, gain_scale):
     """Quiet replay of a session's last event while it is still working (see
     working.py). Same preset and voice as the real event, scaled down, with no
     session-record, counter or timeline side effects: an echo is not activity."""
-    if read_config().get("muted"):
+    if room_state.muted():
         return
     preset_name, source = resolve_preset(span.session, span.cwd, span)
     preset = load_preset(preset_name)
     if preset is None or not ensure_rendered(preset_name):
         return
     voice = resolve_voice(preset, span)
+    pcs, roots = room_state.harmony(span.session)
     log(f"[{preset_name}/echo] event={spans.label(span)} session={span.session[:8]} gain={gain_scale:.2f}")
     trigger(preset_name, preset, voice,
+            scale_override_pcs=pcs, scale_override_roots=roots,
             gain_scale=gain_scale * event_gain(mapping_event_name(spans.slot(span))),
             transpose=session_transpose(span.session, source))
 

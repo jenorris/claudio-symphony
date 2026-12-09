@@ -32,6 +32,7 @@ import event as ev          # noqa: E402  sample selection + play() + recording 
 import song as song_mod     # noqa: E402  SMF parser + song library
 import timeline as tl       # noqa: E402  session timeline reader (replay source)
 import stateio              # noqa: E402
+import room_state           # noqa: E402  mute, volume, key, harmony
 import paths                # noqa: E402
 
 STATE = paths.STATE_DIR
@@ -279,13 +280,15 @@ def _song_duration(song, bpm=None):
 
 # ---------- firing one note ----------
 
-def _fire(preset_name, preset, master, event_name, voice, target_midi, velocity,
+def _fire(preset_name, preset, event_name, voice, target_midi, velocity,
           src_name=None, src_preset=None):
     """Select a sample for `voice` landing on `target_midi`, play it through
     event.play() (which also feeds the recording timeline), and touch the
     activity markers so the UI blooms. Velocity scales gain subtly. When the
     voice was picked from another preset (src_name/src_preset), its config and
-    samples come from there; markers still land on the performing preset."""
+    samples come from there; markers still land on the performing preset.
+    Volume is read per note, so the master slider moves a running performance.
+    Pitch comes from the MIDI: root offset, scale and chord do not apply."""
     vsrc_name = src_name or preset_name
     vsrc = src_preset or preset
     voices = vsrc.get("voices", {})
@@ -318,7 +321,7 @@ def _fire(preset_name, preset, master, event_name, voice, target_midi, velocity,
 
     # velocity (1..127) → 0.55..1.0 gain scale — present but gentle
     vscale = 0.55 + 0.45 * (max(1, min(127, int(velocity))) / 127.0)
-    gain = float(cfg.get("gain", 0.5)) * master * vscale
+    gain = float(cfg.get("gain", 0.5)) * room_state.master(preset) * vscale
     echo = cfg.get("delay") if isinstance(cfg.get("delay"), dict) else None
     ev.play(path, gain, shift_semitones=shift,
             rate_jitter=bool(cfg.get("rate_jitter", False)), echo=echo)
@@ -351,11 +354,6 @@ def _build_schedule(song, mapping, bpm):
         sched.append((n["beat"] * beat_s, ch, evname, n["midi"], n.get("velocity", 96)))
     sched.sort(key=lambda x: x[0])
     return sched
-
-
-def _perform_master(preset):
-    """Resolved master gain — config override wins, else the preset's value."""
-    return float(ev.read_config().get("master_gain", preset.get("master_gain", 0.5)))
 
 
 def _run_loop(sched, fire_one, on_tick=None, _stop=None, loop=False, on_loop_start=None):
@@ -421,7 +419,6 @@ def perform(song_name, preset_name=None, bpm=None, tempo=1.0, loop=False,
     raw = _build_schedule(song, full_map, eff_bpm)
     if not raw:
         return False
-    master = _perform_master(preset)
     sched = [(t, (evname, midi, vel)) for (t, _ch, evname, midi, vel) in raw]
 
     # preload any cross-preset sources referenced by the mapping (one read each)
@@ -436,7 +433,7 @@ def perform(song_name, preset_name=None, bpm=None, tempo=1.0, loop=False,
         token, midi, vel = item
         evname, voice, src = token_voice(token, preset)  # event | voice | preset/voice
         if voice:
-            _fire(preset_name, preset, master, evname, voice, midi, vel,
+            _fire(preset_name, preset, evname, voice, midi, vel,
                   src_name=src, src_preset=srcs.get(src) if src else None)
 
     _run_loop(sched, fire, on_tick=on_tick, _stop=_stop, loop=loop)
@@ -532,11 +529,12 @@ def run(song_name, preset_name=None, bpm=None, tempo=1.0, loop=False, mapping=No
 # melodic picker re-rolls a fitting note — so you can audition the SAME session
 # through different presets and tune it until it sounds great, then render a WAV.
 
-def _replay_fire(preset_name, preset, master, mioi_last, e, tool, fail):
+def _replay_fire(preset_name, preset, mioi_last, e, tool, fail):
     """Re-resolve one captured event to a voice in `preset` and play it. Uses an
     in-memory MIOI (so replay is deterministic and never touches live rate-limit
     state), the normal melodic picker (re-rolls pitch to fit the preset), and the
-    same bloom markers the jukebox uses (evt-/last-, never cnt-)."""
+    same bloom markers the jukebox uses (evt-/last-, never cnt-). Plays in
+    the live room: volume, root offset and harmony are read per note."""
     payload = {"hook_event_name": e, "tool_name": tool or ""}
     if fail:
         payload["tool_error"] = True
@@ -553,13 +551,16 @@ def _replay_fire(preset_name, preset, master, mioi_last, e, tool, fail):
     iw = ev._normalize_weights(preset.get("interval_weights"))
     pr = preset.get("phrase_roots")
     scale = preset.get("scale_pitches") if cfg.get("tonal_anchor_midi") is not None else None
+    room = room_state.resolve(preset)
     sample, shift = ev.melodic_pick(
         preset_name, voice, cfg.get("dir", voice),
         interval_weights=iw, phrase_roots=pr, scale_pitches=scale,
-        tonal_anchor=cfg.get("tonal_anchor_midi"), tonal_range=cfg.get("tonal_range", 12))
+        tonal_anchor=cfg.get("tonal_anchor_midi"), tonal_range=cfg.get("tonal_range", 12),
+        scale_override_pcs=room.pcs, scale_override_roots=room.roots)
     if sample is None:
         return
-    gain = float(cfg.get("gain", 0.5)) * master
+    shift += room.root_offset
+    gain = float(cfg.get("gain", 0.5)) * room.master
     echo = cfg.get("delay") if isinstance(cfg.get("delay"), dict) else None
     ev.play(sample, gain, shift_semitones=shift,
             rate_jitter=bool(cfg.get("rate_jitter", False)), echo=echo)
@@ -577,13 +578,12 @@ def perform_score(events, preset_name, preset, tempo=1.0, loop=False,
     raw = tl.replay_schedule(events, tempo=tempo, max_gap=max_gap)
     if not raw:
         return False
-    master = _perform_master(preset)
     mioi_last = {}
     sched = [(t, (e, tool, fail)) for (t, e, tool, fail) in raw]
 
     def fire(item):
         e, tool, fail = item
-        _replay_fire(preset_name, preset, master, mioi_last, e, tool, fail)
+        _replay_fire(preset_name, preset, mioi_last, e, tool, fail)
 
     # reset the in-memory rate-limit at each loop restart (matches prior behavior)
     _run_loop(sched, fire, on_tick=on_tick, _stop=_stop, loop=loop,

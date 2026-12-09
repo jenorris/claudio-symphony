@@ -10,35 +10,15 @@ Single-instance via PID file.
 import os, sys, time, signal, json
 from pathlib import Path
 
-def _root_offset(cfg):
-    """Global live transpose in semitones off A, clamped to a tritone — mirrors
-    event.root_offset so the drone bed follows the same re-key as the voices."""
-    try: n = int(round(float(cfg.get("root_offset", 0) or 0)))
-    except (TypeError, ValueError): return 0
-    return max(-6, min(6, n))
-
 def _drone_semis(cfg):
-    """Effective drone transpose: the live root_offset, plus — when the user
-    opts in with config `drone_chords` — the current chord's root, so the bed
-    walks the progression instead of holding the A pedal. Clamped to ±9 so a
-    stacked shift never warps the bed beyond recognition."""
-    off = _root_offset(cfg)
-    if cfg.get("drone_chords"):
-        try:
-            progression = cfg.get("progression") or {}
-            _, label = music.chord_step(progression)
-            chord = music.CHORDS.get(label)
-            if progression.get("enabled") and chord:
-                off += ((int(chord[1]) - 9 + 6) % 12) - 6   # nearest move off A
-        except Exception:
-            pass
-    return max(-9, min(9, off))
+    """Effective drone transpose; see room_state.drone_semis."""
+    return room_state.drone_semis(cfg)
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import audio  # noqa: E402  (cross-platform playback backend)
 import config_store  # noqa: E402
-import music  # noqa: E402
+import room_state  # noqa: E402
 import paths  # noqa: E402
 import preset_store  # noqa: E402
 PRESETS = paths.BUILTIN_PRESETS_DIR
@@ -144,17 +124,37 @@ def play_nudge(gain=0.1, seconds=12.0, shift=0):
     """One drone swell up to `gain` and back, in the room's current key
     plus `shift` semitones.
     Non-blocking; returns the clip path, or None with nothing to play."""
-    if read_config().get("muted"):
+    cfg = read_config()
+    if room_state.muted(cfg):
         return None
     src = nudge_source()
     if src is None:
         log("nudge: no drone sample; skipped")
         return None
     clip = swell_clip(src, seconds)
-    semis = _drone_semis(read_config()) + int(shift)
-    audio.play(str(clip), float(gain), shift_semitones=semis)
+    semis = _drone_semis(cfg) + int(shift)
+    preset = load_preset(active_preset_name()) or {}
+    level = float(gain) * room_state.volume_scale(preset, cfg)
+    audio.play(str(clip), level, shift_semitones=semis)
     log(f"nudge gain={gain} seconds={seconds} semis={semis:+d}")
     return clip
+
+def should_exit():
+    """Why the drone loop stops: idle too long, a stop sentinel, mute, or a
+    preset switch (so `claudio start` can re-spawn for the new preset)."""
+    age = heartbeat_age()
+    if age is not None and age > IDLE_TIMEOUT_S:
+        log(f"idle {age:.0f}s, exiting"); return True
+    if STOP_SENTINEL.exists():
+        log("stop sentinel; exiting"); return True
+    if room_state.muted():
+        log("muted; exiting"); return True
+    try:
+        if ACTIVE_PRESET_FILE.read_text().strip() != active_preset_name():
+            log("preset changed; exiting"); return True
+    except Exception:
+        pass
+    return False
 
 def main():
     name = active_preset_name()
@@ -203,26 +203,9 @@ def main():
         sys.exit(1)
 
     cfg = read_config()
-    drone_gain = float(cfg.get("drone_gain", preset.get("drone_gain", 0.45)))
+    drone_gain = room_state.drone_gain(preset, cfg)
     log(f"drone start preset={name} pid={os.getpid()} gain={drone_gain} "
         f"backend={audio.get_backend().name}")
-
-    def should_exit():
-        age = heartbeat_age()
-        if age is not None and age > IDLE_TIMEOUT_S:
-            log(f"idle {age:.0f}s, exiting"); return True
-        if STOP_SENTINEL.exists():
-            log("stop sentinel; exiting"); return True
-        if read_config().get("muted"):
-            log("muted; exiting"); return True
-        # If user switched presets while drone running, exit so
-        # `claudio start` can re-spawn for the new preset.
-        try:
-            if ACTIVE_PRESET_FILE.read_text().strip() != active_preset_name():
-                log("preset changed; exiting"); return True
-        except Exception:
-            pass
-        return False
 
     try:
         cur, cur_off = None, None
@@ -231,7 +214,7 @@ def main():
                 break
             try:
                 cfg = read_config()
-                gain = float(cfg.get("drone_gain", preset.get("drone_gain", 0.45)))
+                gain = room_state.drone_gain(preset, cfg)
                 off = _drone_semis(cfg)
                 rate = (2 ** (off / 12.0)) if off else None
                 if cur is None or cur.poll() is not None:

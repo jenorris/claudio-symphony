@@ -563,13 +563,18 @@ def _spawn_one(path, gain, rate, delay_s, tag, block=False):
 # PUBLIC API
 # ----------------------------------------------------------------------------
 def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
-         rate_jitter=False, echo=None, tag="note"):
+         rate_jitter=False, echo=None, tag="note", preview=False):
     """Drop-in replacement for the old event.play(): identical signature and
     musical semantics. Computes the playback rate from semitones/jitter (the
     exact math from the original), then fires a dry hit plus a geometric echo
     fan-out — each as its own DETACHED play, deferred via a sleep-trampoline so
-    this process can return immediately (honoring the 1s hook timeout)."""
+    this process can return immediately (honoring the 1s hook timeout).
+
+    The last-resort mute gate: while muted, nothing plays unless the caller
+    marks it a preview (an audition the user asked for)."""
     if sample_path is None:
+        return
+    if not preview and _muted():
         return
     import random
     v = max(0.0, min(1.0, gain_linear))
@@ -594,8 +599,17 @@ def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
             _spawn_one(sample_path, eg, rate, delay_s + (ms / 1000.0) * i, tag)
 
 
+def _muted() -> bool:
+    import room_state
+    try:
+        return room_state.muted()
+    except Exception:
+        return False
+
+
 def play_simple(sample_path, gain_linear, tag="preview"):
-    """Plain immediate one-shot preview (CLI / web / TUI voice auditions)."""
+    """Plain immediate one-shot preview (CLI / web / TUI voice auditions).
+    Previews play through mute on purpose."""
     if sample_path is None:
         return
     _spawn_one(sample_path, max(0.0, min(1.0, gain_linear)), None, 0.0, tag)

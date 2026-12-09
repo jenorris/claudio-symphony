@@ -40,6 +40,7 @@ import hook_events  # noqa: E402
 import music  # noqa: E402
 import paths  # noqa: E402
 import preset_store  # noqa: E402
+import room_state  # noqa: E402
 import stateio  # noqa: E402
 PRESETS = paths.BUILTIN_PRESETS_DIR
 STATE = paths.STATE_DIR
@@ -156,10 +157,7 @@ class TuneUI:
         )
 
     def master_gain(self):
-        m = self.config.get("master_gain")
-        if m is None:
-            m = self.preset.get("master_gain", 0.5)
-        return float(m)
+        return room_state.master(self.preset, self.config)
 
     def settings_rows(self):
         """Live list of (label, kind, value_str, slider_or_marker).

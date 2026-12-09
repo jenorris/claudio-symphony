@@ -18,6 +18,7 @@ from http.cookies import SimpleCookie
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import audio  # noqa: E402  (cross-platform playback + process helpers)
+import room_state  # noqa: E402
 import cache_manager  # noqa: E402
 import hook_events  # noqa: E402
 import config_store  # noqa: E402
@@ -159,9 +160,7 @@ def play_sample(path, gain):
         return False
 
 def master_gain(preset_obj):
-    cfg = load_config()
-    m = cfg.get("master_gain")
-    return float(m if m is not None else preset_obj.get("master_gain", 0.5))
+    return room_state.master(preset_obj, load_config())
 
 def play_voice(preset, voice):
     p = load_preset(preset) or {}

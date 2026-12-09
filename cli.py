@@ -153,6 +153,7 @@ import music  # noqa: E402
 import paths  # noqa: E402
 import preset_schema  # noqa: E402
 import preset_store  # noqa: E402
+import room_state  # noqa: E402
 
 PRESETS = paths.BUILTIN_PRESETS_DIR
 STATE = paths.STATE_DIR
@@ -1053,9 +1054,7 @@ def cmd_voice(args):
         d = preset_store.sample_asset(pname, v.get("dir", name))
         samples = sorted(p for p in d.iterdir() if p.suffix == ".wav") if d.exists() else []
         if not samples: print(f"no samples in {d}"); return
-        cfg = load_config()
-        master = float(cfg.get("master_gain", preset.get("master_gain", 0.5)))
-        gain = max(0.0, min(1.0, v.get("gain", 0.5) * master))
+        gain = max(0.0, min(1.0, v.get("gain", 0.5) * room_state.master(preset)))
         sample = random.choice(samples)
         audio.play_simple(sample, gain)
         print(f"playing {name} → {sample.name} @ v={gain:.2f}")
