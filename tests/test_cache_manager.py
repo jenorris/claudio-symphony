@@ -63,6 +63,20 @@ class CacheManagerTests(unittest.TestCase):
         self.assertTrue((self.samples / "active").exists())
         self.assertLessEqual(result["total_bytes"], 64 * mb)
 
+    def test_trim_evicts_the_least_recently_played_not_the_oldest_render(self):
+        import os
+        mb = 1024 * 1024
+        sparse_file(self.samples / "favorite" / "voice" / "one.wav", 30 * mb)
+        sparse_file(self.samples / "unused" / "voice" / "one.wav", 30 * mb)
+        sparse_file(self.samples / "new" / "voice" / "one.wav", 30 * mb)
+        for name, rendered in (("favorite", 1000), ("unused", 2000), ("new", 3000)):
+            os.utime(self.samples / name / "voice" / "one.wav", (rendered, rendered))
+        (self.state / "favorite").mkdir(parents=True)
+        (self.state / "favorite" / ".rendered").write_text("1")   # played just now
+        cache_manager.set_limit(64, self.config, preserve=("new",))
+        self.assertTrue((self.samples / "favorite").exists())     # oldest render, kept
+        self.assertFalse((self.samples / "unused").exists())
+
     def test_clearing_generated_preset_never_touches_durable_custom_data(self):
         sparse_file(self.samples / "mine" / "voice" / "generated.wav", 1024)
         durable = self.user_presets / "mine" / "samples" / "voice" / "custom.wav"

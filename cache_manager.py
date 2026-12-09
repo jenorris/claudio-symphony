@@ -118,6 +118,18 @@ def _invalidate_render_state(names):
                 pass
 
 
+def _last_used(directory):
+    """When a preset last played: event.ensure_rendered touches its
+    .rendered marker on every event. Falls back to the render time, so a
+    preset that has never played is evicted before one in use."""
+    used = 0.0
+    try:
+        used = (paths.STATE_DIR / directory.name / ".rendered").stat().st_mtime
+    except OSError:
+        pass
+    return max(used, _updated(directory))
+
+
 def _render_in_progress(name):
     marker = paths.STATE_DIR / name / ".rendering.lock"
     try:
@@ -181,7 +193,7 @@ def trim(*, config_path=None, preserve=()):
                 (directory for directory in paths.SAMPLES_DIR.iterdir()
                  if directory.is_dir() and directory.name not in preserve
                  and not _render_in_progress(directory.name)),
-                key=_updated,
+                key=_last_used,     # least recently played first
             )
         for directory in candidates:
             if current <= target:
