@@ -88,11 +88,14 @@ class WorkTracker:
     """Thread-safe. observe() from the receiver, tick() from a timer thread."""
 
     def __init__(self, cfg, play_echo, drone_on=None, drone_off=None, clock=time.time,
-                 play_nudge=None):
+                 play_nudge=None, drone_alive=None):
         self.s = settings(cfg)
         self.play_echo = play_echo          # (span, gain) -> None
         self.drone_on = drone_on or (lambda: None)
         self.drone_off = drone_off or (lambda: None)
+        # The drone exits on its own (mute, preset change, idle). Without this
+        # check the tracker would think it still runs and never restart it.
+        self.drone_alive = drone_alive or (lambda: True)
         self.play_nudge = play_nudge or (lambda gain, seconds, step: None)
         self.nudge_armed = False            # set by activity, spent by the swells
         self.nudge_step = 0                 # swells played this quiet stretch
@@ -189,6 +192,8 @@ class WorkTracker:
                 except Exception:
                     pass
         if self.mode in ("drone", "both"):
+            if self.drone_running and not self.drone_alive():
+                self.drone_running = False
             if any_busy and not self.drone_running:
                 self.drone_running = bool(self.drone_on())
             elif not any_busy and self.drone_running and idle_for >= self.s["drone_linger_s"]:

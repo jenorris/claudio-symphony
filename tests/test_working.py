@@ -91,6 +91,19 @@ class TrackerTests(unittest.TestCase):
         self.clock.t += 6; t.tick()
         self.assertEqual(self.drone, ["on", "off"])
 
+    def test_drone_restarts_after_it_exits_on_its_own(self):
+        # e.g. drone.py exits on mute; after unmute a busy session brings it back.
+        alive = [True]
+        t = self.make(mode="drone")
+        t.drone_alive = lambda: alive[0]
+        t.observe(span("PreToolUse"))
+        self.clock.t += 1; t.tick()
+        self.assertEqual(self.drone, ["on"])
+        alive[0] = False
+        t.observe(span("PreToolUse"))
+        self.clock.t += 1; t.tick()
+        self.assertEqual(self.drone, ["on", "on"])
+
     def test_off_and_bad_config(self):
         t = self.make(mode="off")
         t.observe(span("PreToolUse"))

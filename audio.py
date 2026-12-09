@@ -32,6 +32,7 @@ at runtime via shutil.which — this module never pip/winget-installs anything.
 The chosen backend is detected once and cached. Override with CLAUDIO_PLAYER.
 """
 import os
+import re
 import sys
 import math
 import json
@@ -688,7 +689,17 @@ def _stop(tag: Optional[str]) -> None:
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            check=False)
         elif shutil.which("pkill"):
-            subprocess.run(["pkill", "-f", be.image_name], check=False)
+            # Match only players of Claudio's own files, so another app's
+            # afplay/mpv/ffplay keeps playing.
+            subprocess.run(["pkill", "-f", _sweep_pattern(be.image_name)], check=False)
+
+
+def _sweep_pattern(image_name: str) -> str:
+    """pkill -f regex: `image_name` with an argument under a Claudio root."""
+    roots = sorted({str(p) for p in (paths.APP_ROOT, paths.DATA_DIR,
+                                     paths.CACHE_DIR, paths.STATE_DIR)})
+    alts = "|".join(re.escape(r) for r in roots)
+    return f"{re.escape(image_name)} .*({alts})"
 
 
 def stop_all() -> None:

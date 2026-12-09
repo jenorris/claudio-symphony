@@ -251,7 +251,16 @@ class StopTests(unittest.TestCase):
              mock.patch("audio.subprocess.run") as run:
             pf.exists.return_value = False
             audio.stop_all()
-        run.assert_called_once_with(["pkill", "-f", "ffplay"], check=False)
+        run.assert_called_once_with(["pkill", "-f", audio._sweep_pattern("ffplay")],
+                                    check=False)
+
+    def test_sweep_matches_only_claudio_files(self):
+        import re
+        pat = re.compile(audio._sweep_pattern("afplay"))
+        ours = f"/usr/bin/afplay -v 0.3 {audio.paths.CACHE_DIR / 'samples' / 'x.wav'}"
+        self.assertTrue(pat.search(ours))
+        self.assertFalse(pat.search("/usr/bin/afplay /System/Library/Sounds/Glass.aiff"))
+        self.assertFalse(pat.search("/usr/bin/afplay /Users/me/Music/song.m4a"))
 
     def test_no_image_kill_for_generic_player_name(self):
         # sox 'play' / powershell must NEVER be image-killed (would hit unrelated procs).

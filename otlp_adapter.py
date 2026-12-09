@@ -518,16 +518,20 @@ def _drone_on():
     p = preset_store.load(config_store.active_preset(paths.CONFIG_FILE))
     if not (p or {}).get("drone"):
         return False
-    pid_file = paths.STATE_DIR / "drone.pid"
-    try:
-        if audio.pid_alive(int(pid_file.read_text().strip())):
-            return True
-    except Exception:
-        pass
+    if _drone_alive():
+        return True
     try: (paths.STATE_DIR / "drone.stop").unlink()
     except Exception: pass
     audio.spawn_python(str(Path(__file__).resolve().parent / "drone.py"), detached=True)
     return True
+
+
+def _drone_alive():
+    import audio, paths
+    try:
+        return audio.pid_alive(int((paths.STATE_DIR / "drone.pid").read_text().strip()))
+    except Exception:
+        return False
 
 
 def _drone_off():
@@ -585,7 +589,7 @@ def serve(port=None):
         cfg["port"] = int(port)
     import working
     tracker = working.WorkTracker(cfg, event.play_echo, _drone_on, _drone_off,
-                                  play_nudge=_nudge)
+                                  play_nudge=_nudge, drone_alive=_drone_alive)
     tracker.start()
     import paths, tempo
     cond = make_conductor()
