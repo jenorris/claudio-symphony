@@ -246,7 +246,8 @@ def conductor_state(cfg):
             "status": conductor.read_status(paths.STATE_DIR / "conductor.json")}
 
 def music_state():
-    cfg = load_config()
+    raw = load_config()
+    cfg = room_state.effective(raw)
     q = cfg.get("quant") or {}
     songs, gsong = [], None
     if song_mod:
@@ -268,7 +269,7 @@ def music_state():
                    "prog": {"enabled": bool(prog.get("enabled")), "preset": prog.get("preset"),
                             "steps": prog.get("steps") or [], "step_s": float(prog.get("step_s", 8) or 8),
                             "t0": float(prog.get("t0") or 0)}},
-        "conductor": conductor_state(cfg),
+        "conductor": conductor_state(raw),
     }
 
 # Note names by pitch class; A (pc 9) is Claudio's rendered root (A=432).
@@ -936,7 +937,7 @@ class Handler(BaseHTTPRequestHandler):
                 # a shipped progression, {steps:[labels]} for custom, {step_s},
                 # {enabled}, or {off:true}.
                 def mutate_chords(cfg):
-                    prog = cfg.get("progression") or {}
+                    prog = dict(room_state.effective(cfg)["progression"])
                     if b.get("off"):
                         prog["enabled"] = False
                     else:

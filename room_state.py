@@ -16,10 +16,19 @@ Settings:
 - harmony      pitch classes + phrase roots: the live chord when a progression
                (or the conductor) sets one, else a scale override, else None
 - quant        grid settings: the preset's own block, else the global one
+
+Layers, lowest first: defaults < the conductor's overlay < the user's
+config.json. A conducted key (root_offset, scale_override, progression,
+quant.grid) that the user set in config.json is held: the conductor never
+changes it. Remove the key to hand it back. The overlay
+(conductor-room.json) is written only by the conductor; the dominant hold
+in it counts only while the conductor is on and the overlay is fresh.
 """
 from __future__ import annotations
 
+import copy
 import math
+import time
 from dataclasses import dataclass
 from typing import Optional
 
@@ -30,6 +39,11 @@ import stateio
 
 DEFAULT_MASTER = 0.5
 DEFAULT_DRONE_GAIN = 0.45
+DEFAULT_PROGRESSION = {"preset": "pop", "steps": list(music.PROGRESSIONS["pop"]),
+                       "enabled": True}
+OVERLAY_FILE = paths.STATE_DIR / "conductor-room.json"
+CONDUCTED = ("root_offset", "scale_override", "progression")   # plus quant.grid
+HOLD_FRESH_S = 30.0         # the conductor's dominant hold expires after this
 
 
 def _num(value, default):
@@ -42,6 +56,53 @@ def _num(value, default):
 
 def load(cfg=None):
     return cfg if isinstance(cfg, dict) else config_store.load()
+
+
+def overlay():
+    o = stateio.load_json(OVERLAY_FILE, {})
+    return o if isinstance(o, dict) else {}
+
+
+def held(cfg=None):
+    """Conducted keys the user set, so the conductor must leave them alone."""
+    c = load(cfg)
+    out = {k for k in CONDUCTED if k in c}
+    if "grid" in (c.get("quant") if isinstance(c.get("quant"), dict) else {}):
+        out.add("quant.grid")
+    return out
+
+
+def effective(cfg=None, ov=None):
+    """The user's config over the conductor's overlay over defaults. Pass the
+    raw config.json dict: a key present there is held by the user."""
+    c = dict(load(cfg))
+    o = overlay() if ov is None else ov
+    for k in CONDUCTED:
+        if k not in c and k in o:
+            c[k] = copy.deepcopy(o[k])
+    uq = c.get("quant") if isinstance(c.get("quant"), dict) else {}
+    oq = o.get("quant") if isinstance(o.get("quant"), dict) else {}
+    if "grid" not in uq and "grid" in oq:
+        c["quant"] = dict(uq, grid=oq["grid"])
+    if not isinstance(c.get("progression"), dict):
+        c["progression"] = copy.deepcopy(DEFAULT_PROGRESSION)
+    return c
+
+
+def _dominant_hold(raw, now=None):
+    """The conductor's chord hold, unless the user holds the progression."""
+    if "progression" in raw:
+        return None
+    import conductor
+    if not conductor.settings(raw)["enabled"]:
+        return None
+    if conductor.current is not None:         # in the receiver: live, no file
+        return conductor.current.chord_override()
+    o = overlay()
+    now = time.time() if now is None else now
+    if now - _num(o.get("updated"), 0.0) > HOLD_FRESH_S:
+        return None
+    return o.get("chord_override")
 
 
 def muted(cfg=None):
@@ -74,22 +135,21 @@ def drone_gain(preset=None, cfg=None):
 
 
 def root_offset(cfg=None):
-    n = _num(load(cfg).get("root_offset", 0) or 0, 0)
+    n = _num(effective(cfg).get("root_offset", 0) or 0, 0)
     return max(-6, min(6, int(round(n))))
 
 
 def chord(cfg=None, now=None):
     """(pcs, roots, label) for the chord live now, or (None, None, None).
     Roots = chord root + fifth so phrase landings stay chordal."""
-    prog = load(cfg).get("progression") or {}
+    raw = load(cfg)
+    prog = effective(raw).get("progression") or {}
     label = None
     if prog.get("enabled"):
         _, label = music.chord_step(prog, now)
     # Outcome harmony: while the conductor hears trouble, the room sits on the
     # dominant until the work resolves.
-    import conductor
-    if conductor.current is not None:
-        label = conductor.current.chord_override() or label
+    label = _dominant_hold(raw, now) or label
     c = music.CHORDS.get(label) if label else None
     if not c:
         return None, None, None
@@ -104,7 +164,7 @@ def scale(session=None, cfg=None):
         name = ((sess.get("active") or {}).get(session) or {}).get("scale_override")
         if name in music.SCALES:
             return music.SCALES[name] + (name,)
-    name = load(cfg).get("scale_override")
+    name = effective(cfg).get("scale_override")
     if name in music.SCALES:
         return music.SCALES[name] + (name,)
     return None, None, None
@@ -126,7 +186,7 @@ def drone_semis(cfg=None, now=None):
     off A) when `drone_chords` is on. Clamped to ±9."""
     c = load(cfg)
     off = root_offset(c)
-    if c.get("drone_chords"):
+    if effective(c).get("drone_chords"):
         _, _, label = chord(c, now)
         ch = music.CHORDS.get(label) if label else None
         if ch:
@@ -135,7 +195,8 @@ def drone_semis(cfg=None, now=None):
 
 
 def quant(preset=None):
-    """Grid settings for a note: the preset's own quant block, else global."""
+    """Grid settings for a note: the preset's own quant block, else global
+    (song.quant_settings, which layers the conductor's grid)."""
     q = (preset or {}).get("quant")
     if q is not None:
         return q

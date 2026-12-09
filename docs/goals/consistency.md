@@ -1,6 +1,6 @@
 # Goal: one source of truth for what Claudio plays
 
-Status: draft · groundwork for the long-term goal below
+Status: groundwork done (2026-12-09) · see Result · long-term goal below
 
 ## Long-term goal
 
@@ -107,6 +107,23 @@ behaviour spec in the form of tests, plus a conductor ready to port.
 
 1 → 2. The conductor overlay merges through the play gate, so the gate comes
 first. Each step is one commit with its tests.
+
+## Result
+
+- Step 1 (`957c0ff`): `room_state.py` resolves every setting; `audio.play` is
+  the mute gate; previews play through mute. `tests/test_room_matrix.py` is
+  the setting × path spec.
+- Step 2: the conductor's decisions are rule tables in `conductor.py`
+  (`EVENT_RULES`, `HARMONY_RULES`, `MOOD_RULES`, `SECTION_RULES`,
+  `TEMPO_RULES`), run by `decide()` on plain signal dicts. It writes only
+  `conductor-room.json`. Layers: defaults < conductor < `config.json`; a
+  conducted key in `config.json` is held. Remove it to hand it back.
+  The dominant hold now reaches other processes (the drone) through the
+  overlay. On first start the receiver moves old conductor-written keys out
+  of `config.json` into the overlay.
+- Audible changes: echoes and replays follow the live chord; the drone and
+  nudge follow the master slider; a held progression is never swapped for
+  the dominant.
 
 ## Open questions (for the next goal)
 

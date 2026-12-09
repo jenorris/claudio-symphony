@@ -569,10 +569,17 @@ def _next_room():
 
 def make_conductor():
     import conductor, config_store, event, paths, tempo
+    read_overlay, update_overlay = conductor.file_overlay()
+    cfg = config_store.load()
+    if conductor.settings(cfg)["enabled"]:
+        moved = conductor.adopt_config(config_store.update, read_overlay, update_overlay)
+        if moved:
+            event.log(f"conductor: moved {moved} from config.json to its overlay")
     c = conductor.Conductor(
-        config_store.load(),
+        cfg,
         load_config=config_store.load,
-        update_config=config_store.update,
+        read_overlay=read_overlay,
+        update_overlay=update_overlay,
         read_tempo=lambda: tempo.read_live(paths.STATE_DIR / "tempo.json"),
         next_room=_next_room,
         state_file=paths.STATE_DIR / "conductor.json",

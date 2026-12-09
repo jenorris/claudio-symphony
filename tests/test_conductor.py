@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 import conductor
+import room_state
 import event
 import music
 import spans
@@ -123,15 +124,17 @@ class FastLayerTests(unittest.TestCase):
 class SlowLayerTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
-        self.cfg = {"root_offset": 0, "progression": {"enabled": True, "preset": "pop",
-                    "steps": list(music.PROGRESSIONS["pop"]), "step_s": 8},
-                    "quant": {"enabled": True, "grid": 0.5}}
+        self.cfg = {"quant": {"enabled": True}}           # the user's config.json
+        self.ov = {"root_offset": 0, "progression": {"enabled": True, "preset": "pop",
+                   "steps": list(music.PROGRESSIONS["pop"]), "step_s": 8},
+                   "quant": {"grid": 0.5}}                # the conductor's overlay
         self.tempo = None
         self.rooms = []
         self.dir = tempfile.TemporaryDirectory()
         self.c = conductor.Conductor(
             self.cfg, load_config=lambda: self.cfg,
-            update_config=lambda m: m(self.cfg),
+            read_overlay=lambda: self.ov,
+            update_overlay=lambda m: m(self.ov),
             read_tempo=lambda: self.tempo,
             next_room=lambda: self.rooms.append(1) or "bells",
             state_file=Path(self.dir.name) / "conductor.json", clock=self.clock)
@@ -147,16 +150,16 @@ class SlowLayerTests(unittest.TestCase):
 
     def test_sections_every_n_turns_move_key_and_material(self):
         self.turns(5); self.c.tick()
-        self.assertEqual(self.cfg["root_offset"], 0)
+        self.assertEqual(self.ov["root_offset"], 0)
         self.turns(1); self.c.tick()                                  # section 1
-        self.assertEqual(self.cfg["root_offset"], -5)                 # up a fifth
-        self.assertNotEqual(self.cfg["progression"]["preset"], "pop")
-        self.assertEqual(self.cfg["progression"]["t0"], self.clock.t)
+        self.assertEqual(self.ov["root_offset"], -5)                 # up a fifth
+        self.assertNotEqual(self.ov["progression"]["preset"], "pop")
+        self.assertEqual(self.ov["progression"]["t0"], self.clock.t)
         self.assertEqual(self.rooms, [1])
         self.turns(12); self.c.tick(); self.c.tick()                  # section 2 (pending once)
         self.turns(6); self.c.tick()                                  # section 3: modal
-        self.assertFalse(self.cfg["progression"]["enabled"])
-        self.assertIn(self.cfg["scale_override"], conductor.SCALES["neutral"])
+        self.assertFalse(self.ov["progression"]["enabled"])
+        self.assertIn(self.ov["scale_override"], conductor.SCALES["neutral"])
         status = json.loads((Path(self.dir.name) / "conductor.json").read_text())
         self.assertEqual(status["section"], 3)
 
@@ -172,28 +175,48 @@ class SlowLayerTests(unittest.TestCase):
         self.c.pending_section = True
         self.c.tick()
         self.assertEqual(self.c.mood, "dark")
-        self.assertEqual(self.cfg["root_offset"], 5)
-        self.assertIn(self.cfg["progression"]["preset"], conductor.PROGRESSIONS["dark"])
+        self.assertEqual(self.ov["root_offset"], 5)
+        self.assertIn(self.ov["progression"]["preset"], conductor.PROGRESSIONS["dark"])
 
     def test_tempo_sets_chord_length_without_jumping_chords(self):
-        self.cfg["progression"]["t0"] = self.clock.t - 17      # on chord 2 (F#m)
+        self.ov["progression"]["t0"] = self.clock.t - 17      # on chord 2 (F#m)
         self.tempo = {"bpm": 60.0, "groove": 0.1}
         self.c.tick()
-        prog = self.cfg["progression"]
+        prog = self.ov["progression"]
         self.assertEqual(prog["step_s"], 16.0)
         self.assertEqual(music.chord_step(prog, self.clock.t), (2, "F#m"))
-        self.assertEqual(self.cfg["quant"]["grid"], 1.0)
+        self.assertEqual(self.ov["quant"]["grid"], 1.0)
         self.tempo = {"bpm": 62.0, "groove": 0.6}               # < 10%: leave chords be
         self.c.tick()
         self.assertEqual(prog["step_s"], 16.0)
-        self.assertEqual(self.cfg["quant"]["grid"], 0.5)
+        self.assertEqual(self.ov["quant"]["grid"], 0.5)
+
+    def test_user_held_keys_survive_a_section(self):
+        self.cfg["root_offset"] = 2
+        self.cfg["progression"] = {"enabled": True, "preset": "canon",
+                                   "steps": list(music.PROGRESSIONS["canon"])}
+        self.c.pending_section = True
+        self.c.tick()
+        self.assertEqual(self.cfg["root_offset"], 2)                # never written
+        self.assertEqual(self.cfg["progression"]["preset"], "canon")
+        self.assertEqual(self.ov["root_offset"], 0)                 # skipped: held
+        room = room_state.effective(self.cfg, self.ov)
+        self.assertEqual(room["root_offset"], 2)
+        self.assertEqual(room["progression"]["preset"], "canon")
+
+    def test_conductor_moves_the_room_through_the_overlay(self):
+        self.c.pending_section = True
+        self.c.tick()
+        room = room_state.effective(self.cfg, self.ov)
+        self.assertEqual(room["root_offset"], -5)
+        self.assertNotIn("root_offset", self.cfg)
 
     def test_disabled_writes_nothing(self):
         self.cfg["conductor"] = {"enabled": False}
         self.turns(6); self.tempo = {"bpm": 60.0, "groove": 0.1}
         self.c.tick()
-        self.assertEqual(self.cfg["root_offset"], 0)
-        self.assertEqual(self.cfg["progression"]["step_s"], 8)
+        self.assertEqual(self.ov["root_offset"], 0)
+        self.assertEqual(self.ov["progression"]["step_s"], 8)
 
 
 class EventIntegrationTests(unittest.TestCase):
@@ -230,10 +253,86 @@ class EventIntegrationTests(unittest.TestCase):
         c = conductor.Conductor({})
         c.tension = 0.9; c.tension_at = c.clock()
         conductor.current = c
-        with mock.patch.object(event, "read_config", return_value={"progression": {}}):
+        with mock.patch.object(room_state.config_store, "load", return_value={}):
             pcs, roots, label = event.resolve_chord()
         self.assertEqual(label, "E")
         self.assertEqual(roots, [4, 11])
+
+    def test_user_held_progression_is_not_overridden(self):
+        c = conductor.Conductor({})
+        c.tension = 0.9; c.tension_at = c.clock()
+        conductor.current = c
+        held = {"progression": {"enabled": True, "steps": ["D"]}}
+        self.assertEqual(room_state.chord(held)[2], "D")
+
+    def test_dominant_hold_reaches_other_processes_while_fresh(self):
+        conductor.current = None              # e.g. drone.py: no live conductor
+        ov = {"chord_override": "E", "updated": 1000.0}
+        with mock.patch.object(room_state, "overlay", return_value=ov):
+            self.assertEqual(room_state.chord({}, now=1010.0)[2], "E")
+            self.assertEqual(room_state.chord({}, now=1120.0)[2], "A")  # stale: pop's I
+            off = {"conductor": {"enabled": False}}
+            self.assertNotEqual(room_state.chord(off, now=1010.0)[2], "E")
+
+
+class RuleTableTests(unittest.TestCase):
+    """The rules alone: plain signals in, moves out, no engine or files."""
+
+    def test_event_rules(self):
+        def steer(slot, tool=None, tense=False, step=None):
+            return conductor.decide(conductor.EVENT_RULES, {
+                "slot": slot, "tool": tool, "tense": tense, "motif_step": step},
+                first=True).get("steer")
+        self.assertEqual(steer("UserPromptSubmit"), ("cadence", "open"))
+        self.assertEqual(steer("Stop"), ("cadence", "home"))
+        self.assertEqual(steer("Stop", tense=True), ("cadence", "half"))
+        self.assertEqual(steer("PreToolUse", "Read", step=2), ("motif", "Read", 2))
+        self.assertIsNone(steer("PreToolUse"))
+        self.assertIsNone(steer("PostToolUse", "Read"))
+
+    def test_mood_and_section_rules(self):
+        self.assertEqual(conductor.mood_for(0.5, 0.9), "dark")
+        self.assertEqual(conductor.mood_for(0.1, 0.5), "bright")
+        self.assertEqual(conductor.mood_for(0.3, 0.5), "neutral")
+        sig = {"section": 1, "mood": "dark", "root_offset": 0, "scale": None,
+               "progression": "pop", "modal": False}
+        moves = conductor.decide(conductor.SECTION_RULES, sig)
+        self.assertEqual(moves["root_offset"], 5)                   # down a fifth
+        self.assertIn(moves["preset"], conductor.PROGRESSIONS["dark"])
+        moves = conductor.decide(conductor.SECTION_RULES, dict(sig, modal=True))
+        self.assertFalse(moves["progression_enabled"])
+        self.assertIn(moves["scale"], conductor.SCALES["dark"])
+
+    def test_tempo_and_harmony_rules(self):
+        self.assertEqual(conductor.decide(conductor.TEMPO_RULES,
+                         {"bpm": 60.0, "groove": 0.1, "bars": 4}), {"step_s": 16.0, "grid": 1.0})
+        self.assertEqual(conductor.decide(conductor.TEMPO_RULES,
+                         {"bpm": None, "groove": 0.1, "bars": 4}), {})
+        self.assertEqual(conductor.decide(conductor.HARMONY_RULES, {"tense": True}),
+                         {"chord_override": "E"})
+
+    def test_every_rule_has_a_name(self):
+        for table in (conductor.EVENT_RULES, conductor.HARMONY_RULES, conductor.MOOD_RULES,
+                      conductor.SECTION_RULES, conductor.TEMPO_RULES):
+            for name, when, then in table:
+                self.assertTrue(name and callable(when) and callable(then))
+
+
+class AdoptTests(unittest.TestCase):
+    def test_moves_conducted_keys_out_of_config_once(self):
+        cfg = {"preset": "p", "root_offset": -5, "progression": {"preset": "lofi"},
+               "quant": {"enabled": True, "grid": 1.0}}
+        ov = {}
+        moved = conductor.adopt_config(lambda m: m(cfg), lambda: ov,
+                                       lambda m: ov.update(m(ov)))
+        self.assertEqual(moved, ["progression", "quant", "root_offset"])
+        self.assertEqual(cfg, {"preset": "p", "quant": {"enabled": True}})
+        self.assertEqual(ov["root_offset"], -5)
+        self.assertEqual(ov["quant"], {"grid": 1.0})
+        cfg["root_offset"] = 3                                      # the user holds it
+        self.assertEqual(conductor.adopt_config(lambda m: m(cfg), lambda: ov,
+                                                lambda m: ov.update(m(ov))), [])
+        self.assertEqual(cfg["root_offset"], 3)
 
 
 if __name__ == "__main__":

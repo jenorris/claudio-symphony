@@ -305,7 +305,8 @@ def quant_settings():
     """Global grid. With quant.follow on and a live tempo from recent activity
     (tempo.py), the BPM and grid phase come from the work itself; otherwise
     the fixed bpm on a wall-clock grid."""
-    cfg = config_store.load(CONFIG)
+    import room_state
+    cfg = room_state.effective(config_store.load(CONFIG))
     q = cfg.get("quant") or {}
     out = {
         "enabled": bool(q.get("enabled", False)),

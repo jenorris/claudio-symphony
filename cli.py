@@ -1530,7 +1530,7 @@ def cmd_scale(args):
     that don't have their own pin. Resolution: session pin > config > preset default."""
     if not args or args[0] in ("list", "ls"):
         names = _scale_names()
-        cur = load_config().get("scale_override")
+        cur = room_state.effective(load_config()).get("scale_override")
         for n in names:
             tag = " *" if n == cur else "  "
             print(f"{tag} {n}")
@@ -1541,7 +1541,7 @@ def cmd_scale(args):
         print("scale override cleared")
         return
     if sub in ("show", "current", "status"):
-        cur = load_config().get("scale_override")
+        cur = room_state.effective(load_config()).get("scale_override")
         print(f"global scale: {cur or '(off — preset default)'}")
         sessions = load_json(SESSIONS_FILE, {"active": {}}).get("active", {})
         for sid, rec in sessions.items():
@@ -1576,7 +1576,7 @@ def cmd_root(args):
     every voice (and the drone) instantly, no re-render. The web 🎤 Listen mode
     drives this from your mic. Usage: claudio root <note|±semitones|off|show>."""
     if not args or args[0] in ("show", "status", "current"):
-        off = _clamp_root(load_config().get("root_offset", 0))
+        off = _clamp_root(room_state.effective(load_config()).get("root_offset", 0))
         print(f"root: {_NOTES[(9 + off) % 12]}  ({'+' if off >= 0 else ''}{off} from A)")
         return
     sub = args[0]
@@ -1602,7 +1602,7 @@ def cmd_chords(args):
     """Cycle the room through a chord progression (wall-clock, no daemon).
     Usage: claudio chords [show|list|off|use <preset>|every <sec>|<chords…>]"""
     def _show():
-        prog = load_config().get("progression") or {}
+        prog = room_state.effective(load_config())["progression"]
         if not prog.get("enabled") or not prog.get("steps"):
             print("chords: off"); return
         i, label = music.chord_step(prog)
@@ -1617,7 +1617,7 @@ def cmd_chords(args):
             print(f"  {name:<12} {' – '.join(steps)}")
         print(f"  chords available for custom: {', '.join(sorted(music.CHORDS))}")
         return
-    cfg = load_config(); prog = cfg.get("progression") or {}
+    cfg = load_config(); prog = dict(room_state.effective(cfg)["progression"])
     if sub in ("off", "stop", "disable"):
         prog["enabled"] = False
         cfg["progression"] = prog; save_config(cfg); print("chords off"); return

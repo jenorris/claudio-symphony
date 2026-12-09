@@ -11,7 +11,7 @@ Fast layer, per event (in memory, read by event.py while it picks a pitch):
   While tension is high the room sits on the dominant (V), and it resolves
   when the work does.
 
-Slow layer, per section (written to config.json, so the console shows it):
+Slow layer, per section (written to the overlay, room_state.OVERLAY_FILE):
 a section ends every `section_turns` turns, or when work resumes after
 `return_after_s` of quiet. Each new section picks a mood from tension and
 groove, then moves the key a fifth, picks a progression (or, every
@@ -19,8 +19,16 @@ groove, then moves the key a fifth, picks a progression (or, every
 in room mode. Continuously: chord length is `bars` bars at the live tempo,
 and the beat grid loosens to quarters when the groove is ragged.
 
+Every decision is a row in a rule table (EVENT_RULES, MOOD_RULES,
+SECTION_RULES, TEMPO_RULES): a named signal test and the move it makes.
+`decide()` evaluates a table against a plain dict of signals, so the rules
+can be read, tested and ported without the sample engine or any files.
+
+The conductor writes only its own overlay. A key the user sets in
+config.json is held and wins over the overlay (see room_state.effective).
+
 Config (config.json "conductor"): {"enabled": true, ...}; see DEFAULTS.
-Turning it off leaves the last settings in place for manual control.
+Turning it off freezes the overlay where it is; the dominant hold stops.
 """
 from __future__ import annotations
 
@@ -31,7 +39,9 @@ import time
 import zlib
 
 import music
+import room_state
 import spans
+import stateio
 
 DEFAULTS = {
     "enabled": True,
@@ -85,14 +95,6 @@ def fifth_move(offset, up=True):
     return ((int(offset) + (7 if up else 5) + 6) % 12) - 6
 
 
-def mood_for(tension, groove):
-    if tension >= 0.4:
-        return "dark"
-    if groove >= 0.4 and tension < 0.2:
-        return "bright"
-    return "neutral"
-
-
 def _pick(options, avoid, seed):
     choices = [o for o in options if o != avoid] or list(options)
     return choices[seed % len(choices)]
@@ -104,6 +106,77 @@ def chord_step_s(bpm, bars):
 
 def grid_for(groove):
     return 0.5 if groove >= 0.35 else 1.0
+
+
+# ---------- the rule tables (pure: signals in, moves out) ----------
+#
+# Each row: (name, when(signals) -> bool, then(signals) -> moves dict).
+
+EVENT_RULES = [         # per event, first match: how the melody is steered
+    ("a prompt opens on the root",
+     lambda s: s["slot"] == "UserPromptSubmit",
+     lambda s: {"steer": ("cadence", "open")}),
+    ("a turn ends on the fifth while things are going wrong",
+     lambda s: s["slot"] == "Stop" and s["tense"],
+     lambda s: {"steer": ("cadence", "half")}),
+    ("a turn ends home on the root",
+     lambda s: s["slot"] == "Stop",
+     lambda s: {"steer": ("cadence", "home")}),
+    ("each tool walks its own motif",
+     lambda s: s["slot"] == "PreToolUse" and bool(s["tool"]),
+     lambda s: {"steer": ("motif", s["tool"], s["motif_step"])}),
+]
+
+HARMONY_RULES = [       # continuously, first match: a chord to hold
+    ("trouble holds the dominant until the work resolves",
+     lambda s: s["tense"],
+     lambda s: {"chord_override": DOMINANT}),
+]
+
+MOOD_RULES = [          # per section, first match: the section's mood
+    ("failures make it dark", lambda s: s["tension"] >= 0.4, lambda s: {"mood": "dark"}),
+    ("a steady groove with little trouble makes it bright",
+     lambda s: s["groove"] >= 0.4 and s["tension"] < 0.2, lambda s: {"mood": "bright"}),
+    ("otherwise neutral", lambda s: True, lambda s: {"mood": "neutral"}),
+]
+
+SECTION_RULES = [       # per section, all matches: how the room changes
+    ("the key moves a fifth: up, or down when dark",
+     lambda s: True,
+     lambda s: {"root_offset": fifth_move(s["root_offset"], up=s["mood"] != "dark")}),
+    ("every Nth section drops the chords for a scale",
+     lambda s: s["modal"],
+     lambda s: {"progression_enabled": False,
+                "scale": _pick(SCALES[s["mood"]], s["scale"], s["section"])}),
+    ("other sections pick a progression for the mood",
+     lambda s: not s["modal"],
+     lambda s: {"progression_enabled": True,
+                "preset": _pick(PROGRESSIONS[s["mood"]], s["progression"], s["section"])}),
+]
+
+TEMPO_RULES = [         # each tick with a live tempo, all matches
+    ("chords last `bars` bars at the live tempo",
+     lambda s: bool(s.get("bpm")),
+     lambda s: {"step_s": chord_step_s(s["bpm"], s["bars"])}),
+    ("a ragged groove loosens the grid to quarters",
+     lambda s: bool(s.get("bpm")),
+     lambda s: {"grid": grid_for(s["groove"])}),
+]
+
+
+def decide(table, signals, first=False):
+    """Merge the moves of every matching row (or only the first match)."""
+    moves = {}
+    for _name, when, then in table:
+        if when(signals):
+            moves.update(then(signals))
+            if first:
+                break
+    return moves
+
+
+def mood_for(tension, groove):
+    return decide(MOOD_RULES, {"tension": tension, "groove": groove}, first=True)["mood"]
 
 
 # ---------- pitch steering (pure; event.py calls these) ----------
@@ -140,12 +213,13 @@ def cadence_target(kind, pool, roots, near=None):
 class Conductor:
     """Thread-safe. observe() per kept event; tick() from a timer thread."""
 
-    def __init__(self, cfg=None, *, load_config=None, update_config=None,
-                 read_tempo=None, next_room=None, state_file=None, clock=time.time,
-                 log=None):
+    def __init__(self, cfg=None, *, load_config=None, read_overlay=None,
+                 update_overlay=None, read_tempo=None, next_room=None, state_file=None,
+                 clock=time.time, log=None):
         self.s = settings(cfg)
         self.load_config = load_config or (lambda: cfg or {})
-        self.update_config = update_config
+        self.read_overlay = read_overlay or (lambda: {})
+        self.update_overlay = update_overlay
         self.read_tempo = read_tempo or (lambda: None)
         self.next_room = next_room or (lambda: None)
         self.state_file = state_file
@@ -196,32 +270,31 @@ class Conductor:
 
     def chord_override(self):
         """Chord label to hold instead of the progression, or None."""
-        return DOMINANT if self.tense() else None
+        return decide(HARMONY_RULES, {"tense": self.tense()}, first=True).get("chord_override")
+
+    def _motif_step(self, session, tool):
+        now = self.clock()
+        key = (session, tool)
+        with self.lock:
+            step, last = self.motifs.get(key, (-1, 0.0))
+            step = 0 if now - last > MOTIF_RESET_S else step + 1
+            self.motifs[key] = (step, now)
+            if len(self.motifs) > 512:
+                for k, (_, at) in list(self.motifs.items()):
+                    if now - at > MOTIF_RESET_S:
+                        del self.motifs[k]
+        return step
 
     def steer(self, span):
         """Pitch intent for this event: ('motif', tool, step), ('cadence',
         kind), or None to leave the melody to the Markov picker."""
         if not self.s["enabled"]:
             return None
-        slot = spans.slot(span)
-        if slot == "UserPromptSubmit":
-            return ("cadence", "open")
-        if slot == "Stop":
-            return ("cadence", "half" if self.tense() else "home")
-        tool = span.tool
-        if slot == "PreToolUse" and tool:
-            now = self.clock()
-            key = (span.session, tool)
-            with self.lock:
-                step, last = self.motifs.get(key, (-1, 0.0))
-                step = 0 if now - last > MOTIF_RESET_S else step + 1
-                self.motifs[key] = (step, now)
-                if len(self.motifs) > 512:
-                    for k, (_, at) in list(self.motifs.items()):
-                        if now - at > MOTIF_RESET_S:
-                            del self.motifs[k]
-            return ("motif", tool, step)
-        return None
+        slot, tool = spans.slot(span), span.tool
+        signals = {"slot": slot, "tool": tool, "tense": self.tense(),
+                   "motif_step": (self._motif_step(span.session, tool)
+                                  if slot == "PreToolUse" and tool else None)}
+        return decide(EVENT_RULES, signals, first=True).get("steer")
 
     # ----- slow layer -----
 
@@ -230,7 +303,7 @@ class Conductor:
             self.s = settings(self.load_config())     # pick up console changes
         except Exception:
             pass
-        if not self.s["enabled"] or self.update_config is None:
+        if not self.s["enabled"] or self.update_overlay is None:
             return
         with self.lock:
             run_section, self.pending_section = self.pending_section, False
@@ -246,60 +319,70 @@ class Conductor:
             changes.update(self._section_changes(section, mood))
             if self.next_room():
                 changes["room"] = "next"
-        if live.get("bpm"):
-            changes["step_s"] = chord_step_s(live["bpm"], self.s["bars"])
-            changes["grid"] = grid_for(groove)
-        applied = self._apply(changes) if changes else {}
+        changes.update(decide(TEMPO_RULES, {"bpm": live.get("bpm"), "groove": groove,
+                                            "bars": self.s["bars"]}))
+        changes["chord_override"] = self.chord_override()
+        applied = self._apply(changes)
         if applied:
             self.log(f"conductor: {applied}")
         self._write_state(tension, groove)
 
     def _section_changes(self, section, mood):
-        cfg = self.load_config()
-        prog = cfg.get("progression") or {}
-        out = {"root_offset": fifth_move(cfg.get("root_offset") or 0, up=mood != "dark")}
-        modal = self.s["modal_every"] > 0 and section % int(self.s["modal_every"]) == 0
-        if modal:
-            out["progression_enabled"] = False
-            out["scale"] = _pick(SCALES[mood], cfg.get("scale_override"), section)
-        else:
-            out["progression_enabled"] = True
-            out["preset"] = _pick(PROGRESSIONS[mood], prog.get("preset"), section)
-        return out
+        room = room_state.effective(self.load_config(), self.read_overlay())
+        every = int(self.s["modal_every"])
+        return decide(SECTION_RULES, {
+            "section": section, "mood": mood,
+            "root_offset": room.get("root_offset") or 0,
+            "scale": room.get("scale_override"),
+            "progression": (room.get("progression") or {}).get("preset"),
+            "modal": every > 0 and section % every == 0})
 
     def _apply(self, changes):
+        """Write `changes` into the overlay. Keys the user holds in
+        config.json are skipped. Returns the moves that changed something."""
         applied = {}
         now = self.clock()
+        raw = self.load_config()
+        hold = room_state.held(raw)
+        base = room_state.effective(raw, self.read_overlay())
 
-        def mutate(cfg):
-            prog = cfg.setdefault("progression", {})
-            q = cfg.setdefault("quant", {})
-            if "root_offset" in changes and cfg.get("root_offset") != changes["root_offset"]:
-                cfg["root_offset"] = applied["root_offset"] = changes["root_offset"]
-            if "scale" in changes and cfg.get("scale_override") != changes["scale"]:
-                cfg["scale_override"] = applied["scale"] = changes["scale"]
-            if "progression_enabled" in changes and bool(prog.get("enabled")) != changes["progression_enabled"]:
-                prog["enabled"] = applied["chords"] = changes["progression_enabled"]
-                prog["t0"] = now
-            if "preset" in changes and prog.get("preset") != changes["preset"]:
-                prog["preset"] = applied["preset"] = changes["preset"]
-                prog["steps"] = list(music.PROGRESSIONS[changes["preset"]])
-                prog["t0"] = now        # a new progression starts on its I
-            if "step_s" in changes:
-                old = float(prog.get("step_s", 8) or 8)
-                new = changes["step_s"]
-                if abs(new - old) / old > 0.1:
-                    # keep the current chord: restart its clock at the new length
-                    idx, _ = music.chord_step(prog, now)
-                    prog["step_s"] = applied["step_s"] = new
-                    prog["t0"] = now - (idx or 0) * new
-            if "grid" in changes and float(q.get("grid", 0.5)) != changes["grid"]:
+        def mutate(ov):
+            if "progression" not in ov:
+                ov["progression"] = dict(base["progression"])
+            prog = ov["progression"]
+            q = ov.setdefault("quant", {})
+            if "root_offset" in changes and "root_offset" not in hold \
+                    and ov.get("root_offset") != changes["root_offset"]:
+                ov["root_offset"] = applied["root_offset"] = changes["root_offset"]
+            if "scale" in changes and "scale_override" not in hold \
+                    and ov.get("scale_override") != changes["scale"]:
+                ov["scale_override"] = applied["scale"] = changes["scale"]
+            if "progression" not in hold:
+                if "progression_enabled" in changes and bool(prog.get("enabled")) != changes["progression_enabled"]:
+                    prog["enabled"] = applied["chords"] = changes["progression_enabled"]
+                    prog["t0"] = now
+                if "preset" in changes and prog.get("preset") != changes["preset"]:
+                    prog["preset"] = applied["preset"] = changes["preset"]
+                    prog["steps"] = list(music.PROGRESSIONS[changes["preset"]])
+                    prog["t0"] = now        # a new progression starts on its I
+                if "step_s" in changes:
+                    old = float(prog.get("step_s", 8) or 8)
+                    new = changes["step_s"]
+                    if abs(new - old) / old > 0.1:
+                        # keep the current chord: restart its clock at the new length
+                        idx, _ = music.chord_step(prog, now)
+                        prog["step_s"] = applied["step_s"] = new
+                        prog["t0"] = now - (idx or 0) * new
+            if "grid" in changes and "quant.grid" not in hold \
+                    and float(q.get("grid", 0.5)) != changes["grid"]:
                 q["grid"] = applied["grid"] = changes["grid"]
             if "room" in changes:
                 applied["room"] = "next"
-            return cfg
+            ov["chord_override"] = changes.get("chord_override")
+            ov["updated"] = now
+            return ov
 
-        self.update_config(mutate)
+        self.update_overlay(mutate)
         return applied
 
     # ----- status -----
@@ -333,6 +416,36 @@ class Conductor:
         t = threading.Thread(target=loop, name="claudio-conductor", daemon=True)
         t.start()
         return t
+
+
+def adopt_config(update_config, read_overlay, update_overlay):
+    """One-time move of conducted keys from config.json into a new overlay.
+    Before the overlay existed the conductor wrote these into config.json;
+    left there they would read as held by the user and freeze the conductor.
+    Does nothing once an overlay exists. Returns the keys it moved."""
+    if read_overlay():
+        return []
+    moved = {}
+
+    def take(cfg):
+        for k in room_state.CONDUCTED:
+            if k in cfg:
+                moved[k] = cfg.pop(k)
+        q = cfg.get("quant")
+        if isinstance(q, dict) and "grid" in q:
+            moved["quant"] = {"grid": q.pop("grid")}
+        return cfg
+
+    update_config(take)
+    if moved:
+        update_overlay(lambda ov: dict(moved, **ov))
+    return sorted(moved)
+
+
+def file_overlay():
+    """(read, update) for the shared overlay file."""
+    return (room_state.overlay,
+            lambda m: stateio.update_json(room_state.OVERLAY_FILE, {}, m))
 
 
 def read_status(state_file, now=None, stale_s=30.0):

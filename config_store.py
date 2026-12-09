@@ -10,12 +10,13 @@ import stateio
 
 DEFAULT_PRESET = "whittle"
 # No master_gain here on purpose: the preset's own master_gain governs.
+# No progression or quant.grid either: a key present in config.json is held
+# by the user, so the conductor's choices (room_state.effective) apply only
+# while these stay unset. room_state.DEFAULT_PROGRESSION is the fallback.
 DEFAULT_CONFIG = {
     "preset": DEFAULT_PRESET,
     "drone_gain": 0.0,
-    "quant": {"enabled": False, "bpm": 120.0, "grid": 0.5},
-    "progression": {"preset": "pop", "steps": ["A", "E", "F#m", "D"],
-                    "enabled": True},
+    "quant": {"enabled": False, "bpm": 120.0},
 }
 
 

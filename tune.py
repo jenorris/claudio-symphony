@@ -181,10 +181,11 @@ class TuneUI:
             marker += "  ● regen on save"
         rows.append(("reverb scale", "reverb", rs, marker))
 
-        scale_now = cfg.get("scale_override")
+        room = room_state.effective(cfg)     # shows the conductor's choices too
+        scale_now = room.get("scale_override")
         rows.append(("scale override", "scale", scale_now, scale_now or "(off — preset default)"))
 
-        q = cfg.get("quant", {}) or {}
+        q = room.get("quant", {}) or {}
         en = bool(q.get("enabled", False))
         rows.append(("quant", "quant_en", en, "ON" if en else "off"))
 
