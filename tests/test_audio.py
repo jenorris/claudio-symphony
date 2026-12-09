@@ -9,6 +9,7 @@ can exercise by monkeypatching `shutil.which` / `sys.platform`.
 
     python -m unittest tests.test_audio       (from the repo root)
 """
+import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
 import os
 import sys
 import wave

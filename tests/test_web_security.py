@@ -1,3 +1,4 @@
+import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
 import http.client
 import json
 import shutil

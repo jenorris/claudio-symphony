@@ -15,6 +15,7 @@ below the mute gate, so a test sees exactly what would reach a player.
 
 "-" means the setting does not apply to that path, by design.
 """
+import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
 import json
 import time
 import unittest

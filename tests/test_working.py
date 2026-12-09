@@ -1,3 +1,4 @@
+import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
 import unittest
 from unittest import mock
 
