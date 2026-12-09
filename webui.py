@@ -851,6 +851,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": bool(out.get("family")), "room": room_state()})
             if path == "/api/mute":
                 cfg = patch_config({"muted": bool(b.get("muted"))})
+                if cfg["muted"]:
+                    # Silence what is already playing (drone bed, nudge swell,
+                    # tails), as `claudio off` does.
+                    audio.stop_all()
                 return self._send(200, {"ok": True, "muted": cfg["muted"]})
             if path == "/api/master":
                 cfg = patch_config({"master_gain": round(clamp(float(b["gain"]), 0, 1), 3)})

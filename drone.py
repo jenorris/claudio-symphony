@@ -144,6 +144,8 @@ def play_nudge(gain=0.1, seconds=12.0, shift=0):
     """One drone swell up to `gain` and back, in the room's current key
     plus `shift` semitones.
     Non-blocking; returns the clip path, or None with nothing to play."""
+    if read_config().get("muted"):
+        return None
     src = nudge_source()
     if src is None:
         log("nudge: no drone sample; skipped")
@@ -211,6 +213,8 @@ def main():
             log(f"idle {age:.0f}s, exiting"); return True
         if STOP_SENTINEL.exists():
             log("stop sentinel; exiting"); return True
+        if read_config().get("muted"):
+            log("muted; exiting"); return True
         # If user switched presets while drone running, exit so
         # `claudio start` can re-spawn for the new preset.
         try:
