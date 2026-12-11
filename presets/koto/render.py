@@ -51,9 +51,9 @@ OUT = Path(__import__("os").environ.get("CLAUDIO_SAMPLES_DIR", str(HERE / "sampl
 for sub in ("koto", "bowl", "mokugyo"):
     (OUT / sub).mkdir(parents=True, exist_ok=True)
 
-# A In sen scale (A B♭ C E F) — pitch classes 9, 10, 0, 4, 5
-# Across octaves 3-5: A3, B♭3, C4, E4, F4, A4, B♭4, C5, E5, F5, A5
-INSEN_PITCHES = [57, 58, 60, 64, 65, 69, 70, 72, 76, 77, 81]
+# A in-sen scale (1 ♭2 4 5 ♭7: A B♭ D E G) — pitch classes 9, 10, 2, 4, 7
+# Across octaves 3-5: A3, B♭3, D4, E4, G4, A4, B♭4, D5, E5, G5, A5
+INSEN_PITCHES = [57, 58, 62, 64, 67, 69, 70, 74, 76, 79, 81]   # A B♭ D E G (in-sen)
 
 # Bowl voices: high register, fewer pitches
 BOWL_PITCHES = [69, 72, 76, 81]   # A4, C5, E5, A5

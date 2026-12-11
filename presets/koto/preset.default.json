@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "name": "koto",
-  "description": "Plucked silk strings and a temple bowl, in the A In sen scale (A B\u266d C E F). Spare and contemplative \u2014 like working through a tea ceremony.",
+  "description": "Plucked silk strings and a temple bowl, in the A in-sen scale (A B\u266d D E G). Spare and contemplative \u2014 like working through a tea ceremony.",
   "drone": null,
   "master_gain": 0.5,
   "drone_gain": 0.0,
   "phrase_roots": [9, 4],
-  "scale_pitches": [57, 58, 60, 64, 65, 69, 70, 72, 76, 77, 81],
+  "scale_pitches": [57, 58, 62, 64, 67, 69, 70, 74, 76, 79, 81],
   "interval_weights": {
     "0": 0.00,
     "1": 1.80,

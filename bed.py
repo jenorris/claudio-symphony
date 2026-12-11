@@ -211,7 +211,7 @@ def settings(cfg=None):
 # melody instrument by family.
 CAFE = {
     "bpm": {"morning": 120, "midday": 126, "afternoon": 122, "evening": 112, "night": 104},
-    "clave8": (0, 3, 6, 10, 12),
+    "clave8": (0, 3, 6, 10, 13),    # bossa clave: the son clave with its last stroke a half beat late
     "lead": {"wood": "vibes", "bells": "vibes", "strings": "flute", "keys": "ep",
              "air": "flute", "sparse": "vibes"},
     "cutoff_hz": 6000.0,
@@ -363,21 +363,38 @@ def voicing(layer, chord):
     return sorted(m for pc in pcs for m in _in_range(pc, 76, 93))
 
 
-def lofi_chord(chord, key_pc=9):
-    """Rootless jazz voicing (3rd, 5th, 7th, 9th, close, from MIDI 55 up)
-    for `chord`: minor 7th on minor chords, a dominant 7th on the key's V,
-    a major 7th otherwise."""
+def song_scale(song):
+    """The pitch classes a song's chords use: its key's scale as heard (A
+    major for the major progressions; A minor plus G♯ for the Andalusian)."""
+    return frozenset(p for bar in song for _, pcs in bar for p in pcs)
+
+
+def lofi_chord(chord, key_pc=9, scale=None):
+    """Rootless jazz voicing (3rd, 5th, 7th, then a tension, from MIDI 55 up)
+    for `chord`, with every added note taken from `scale` (default: the key's
+    major scale), so colour never leaves the key. Minor chords get a minor
+    7th; major chords a major 7th when the key has it, else a dominant 7th
+    (so the V is dominant without being told). The tension is the 9th when
+    the key has it, else the 11th on a minor chord (C♯m11 in A, not a
+    Lydian D♯), else the ♭9 on a dominant (E7♭9 in A minor), else none."""
     root, pcs = chord
+    if scale is None:
+        scale = {(key_pc + i) % 12 for i in (0, 2, 4, 5, 7, 9, 11)}
     minor = (root + 3) % 12 in pcs
-    dominant = not minor and root == (key_pc + 7) % 12
-    order = [(root + (3 if minor else 4)) % 12, (root + 7) % 12,
-             (root + (10 if minor or dominant else 11)) % 12, (root + 2) % 12]
+    seventh = 10 if minor or (root + 11) % 12 not in scale else 11
+    tension = next((t for t in ((2,) + ((5,) if minor else (1,) if seventh == 10 else ()))
+                    if (root + t) % 12 in scale), None)
+    order = [(root + (3 if minor else 4)) % 12, (root + 7) % 12, (root + seventh) % 12]
+    if tension is not None:
+        order.append((root + tension) % 12)
     out, lo = [], 55
-    for pc in order:
+    for pc in order[:3]:                        # 3rd, 5th, 7th stacked close
         m = next(x for x in range(lo, lo + 12) if x % 12 == pc)
         out.append(m)
         lo = m + 1
-    return out
+    for pc in order[3:]:                        # the tension tucks inside the octave above the 3rd
+        out.append(next(x for x in range(out[0] + 1, out[0] + 13) if x % 12 == pc))
+    return sorted(out)
 
 
 # ---------------- the song (what the bed plays, bar by bar) ----------------
@@ -395,9 +412,10 @@ SONG_FORM = "AABA"
 STYLE_PROGRESSIONS = {"lofi": ("lofi",), "cafe": ("lofi", "doo_wop"),
                       "village": ("pop", "doo_wop", "canon")}
 # The B section: a contrasting run that turns back toward the tonic.
-BRIDGES = {"pop": ("D", "E", "C#m", "F#m"), "doo_wop": ("D", "E", "C#m", "E"),
-           "canon": ("D", "C#m", "Bm", "E"), "lofi": ("D", "C#m", "Bm", "E"),
-           "andalusian": ("F", "G", "Am", "E")}
+# Each B leaves the A section's last chord and ends on V or a chord that falls a fifth into A's first.
+BRIDGES = {"pop": ("F#m", "C#m", "D", "E"), "doo_wop": ("D", "E", "C#m", "E"),
+           "canon": ("D", "C#m", "Bm", "E"), "lofi": ("D", "E", "C#m", "F#m"),
+           "andalusian": ("C", "G", "Dm", "E")}
 LATENCY_FRAMES = 2 * 16384      # pipe + player buffer: how far the mixer runs ahead of the ear
 LIMIT_CEIL = 0.8                # the shared limiter: bed plus notes never peak above this ...
 LIMIT_ATTACK = 64               # ... reaching it within this many frames ...
@@ -425,6 +443,10 @@ def song_plan(part, style, raw, now):
     progression if they hold one, else the style's (or the part's) choice
     for today."""
     prog = raw.get("progression") if isinstance(raw, dict) else None
+    if not isinstance(prog, dict):            # a dark section's minor progression from the conductor
+        ov = room_state.overlay().get("progression")
+        if isinstance(ov, dict) and ov.get("enabled") and ov.get("preset") in conductor.PROGRESSIONS["dark"]:
+            prog = ov
     if isinstance(prog, dict):
         a = tuple(x for x in (prog.get("steps") or []) if x in music.CHORDS) if prog.get("enabled") else ()
         a = a or ("A",)
@@ -492,15 +514,17 @@ MELODY = {
 }
 
 
-def _melody_pool(kind, chord, key_pc):
+def _melody_pool(kind, chord, key_pc, scale=None):
     spec = MELODY[kind]
     root, pcs = chord
+    if scale is None:
+        scale = {(key_pc + i) % 12 for i in (0, 2, 4, 5, 7, 9, 11)}
     if kind == "village":                       # the key's major pentatonic
         want = {(key_pc + i) % 12 for i in (0, 2, 4, 7, 9)}
     elif kind == "cafe":                        # the chord's colour tones
-        want = {m % 12 for m in lofi_chord(chord, key_pc)}
-    else:                                       # chord tones and the 9th
-        want = set(pcs) | {(root + 2) % 12}
+        want = {m % 12 for m in lofi_chord(chord, key_pc, scale)}
+    else:                                       # chord tones and the 9th, when the key has it
+        want = set(pcs) | ({(root + 2) % 12} & set(scale))
     return [m for m in range(spec["lo"], spec["hi"] + 1) if m % 12 in want]
 
 
@@ -512,8 +536,9 @@ def song_melody(song, key_pc, seed, kind):
     A2: the same three bars, then the first rest: a long note on the
     chord's 5th or 3rd (never its root or the tonic), so it pauses without
     ending. B: a sparser, higher contrast whose last note leans back (the
-    chord's 3rd or 5th). A3: A2 again, closing on the tonic (or the chord's
-    root) - the song's only resolution. When the section's third bar is the
+    chord's 3rd or 5th). A3: A2 again, closing on the tonic when the closing
+    chord holds it (else the chord's root); the harmony itself resolves on
+    the loop's downbeat, where A1 returns to the tonic chord. When the section's third bar is the
     tonic chord and its fourth is not (the lofi progression's vi
     turnaround), the rests move to that third bar and the fourth becomes a
     pickup. Strong beats land on chord tones; every note is in the pool."""
@@ -526,7 +551,7 @@ def song_melody(song, key_pc, seed, kind):
     contour = [int(x) for x in rng.choice([-1, -1, -1, 1, 1, 1, -2, 2], size=8)]
 
     def pool(bar, step=0):
-        return _melody_pool(kind, chord_at(song, bar, step // 2), key_pc)
+        return _melody_pool(kind, chord_at(song, bar, step // 2), key_pc, song_scale(song))
 
     def tones(bar, step=0):
         c = chord_at(song, bar, step // 2)
@@ -604,12 +629,16 @@ def song_melody(song, key_pc, seed, kind):
         out.append((bar * 8 + 7, p, 1))
         return out
 
-    def cadence(bar, m, pcs):
+    def cadence(bar, m, pcs, then=None):
         """A long note from beat 2 near `m`, approached from `m`'s side on the
-        downbeat."""
+        downbeat. When the bar changes chord on beat 3 (`then`: the second
+        chord's tones), the long note stops there and a last note takes a
+        tone of the new chord, so nothing is held across the change."""
         land = near(m, pick(bar, 2, pcs))
         a = fit(move(land, 1 if m >= land else -1, pool(bar)), bar, 0)   # from m's side
-        return [(bar * 8, a, 2), (bar * 8 + 2, land, 6)]
+        if not then:
+            return [(bar * 8, a, 2), (bar * 8 + 2, land, 6)]
+        return [(bar * 8, a, 2), (bar * 8 + 2, land, 2), (bar * 8 + 4, near(land, pick(bar, 4, then)), 4)]
 
     def shift(notes, by):
         return [(i + by * 8, m, ln) for i, m, ln in notes]
@@ -633,7 +662,9 @@ def song_melody(song, key_pc, seed, kind):
 
     def a_section(bar0, pcs, target):
         out = shift(head, bar0)
-        out += cadence(bar0 + rest_bar, out[-1][1], [pc for pc in pcs(bar0 + rest_bar, 2)])
+        bar = bar0 + rest_bar
+        then = list(pcs(bar, 4)) if len(song[bar % len(song)]) > 1 else None
+        out += cadence(bar, out[-1][1], list(pcs(bar, 2)), then)
         if early:                               # the turnaround bar is a pickup
             out += moving(bar0 + 3, out[-1][1], target)
         return out
@@ -784,7 +815,7 @@ def figures(mel, key_pc, seed, kind, skip=()):
     spec, f = MELODY[kind], FIGURES[kind]
     rng = np.random.default_rng(seed ^ zlib.crc32(b"figure"))
     scale = [m for m in range(spec["lo"] - 3, spec["hi"] + 4) if m % 12 in {(key_pc + i) % 12 for i in (0, 2, 4, 5, 7, 9, 11)}]
-    ends = [i for i, _, ln in mel if i >= 96 and ln >= 5]
+    ends = [i for i, _, ln in mel if i >= 96 and ln >= 4]   # the closing note (4 when it follows a chord change)
     final = ends[-1] if ends else None
     lens = {i: (m, ln) for i, m, ln in mel}
 
@@ -1159,7 +1190,7 @@ def _render_lofi(family, layer, song, bpm, key_pc, seed=0):
                 hits = ((0, 0.9, 2.4), (8, 0.8, 1.6)) if two else ((0, 0.9, 2.4), (6 if bar % 2 else 10, 0.62, 1.4))
                 for step, vel, length in hits:
                     start = at(bar, step)
-                    voices = lofi_chord(chord_at(song, bar, step // 4), key_pc)
+                    voices = lofi_chord(chord_at(song, bar, step // 4), key_pc, song_scale(song))
                     for j, m in enumerate(voices):
                         _note(buf, start + j * int(0.005 * SR), m, "ep", length, vel / len(voices))
         elif layer == "bass":                    # upright
@@ -1334,7 +1365,7 @@ def _render_cafe(family, layer, song, bpm, key_pc, seed=0):
         return index * eighth + int(rng.integers(-human, human + 1))
 
     if layer == "pad":                                # a soft sustained 7th chord
-        _sustain(buf, song, beat, lambda c: [_in_range(c[0], 48, 59)[0]] + lofi_chord(c, key_pc), 0.3, 4,
+        _sustain(buf, song, beat, lambda c: [_in_range(c[0], 48, 59)[0]] + lofi_chord(c, key_pc, song_scale(song)), 0.3, 4,
                  sf_kind="strings")
         wet, decay = 0.35, 2.5
     elif layer == "bass":                             # root on 1, fifth on 3, with pickups
@@ -1350,7 +1381,7 @@ def _render_cafe(family, layer, song, bpm, key_pc, seed=0):
     elif layer == "motion":                           # nylon guitar on the clave
         for rep in range(bars // 2):
             for k, step in enumerate(CAFE["clave8"]):
-                voices = lofi_chord(chord_at(song, rep * 2 + step // 8, (step % 8) // 2), key_pc)
+                voices = lofi_chord(chord_at(song, rep * 2 + step // 8, (step % 8) // 2), key_pc, song_scale(song))
                 vel = (0.95 if step % 2 else 0.75) * rng.uniform(0.9, 1.0)
                 for j, m in enumerate(voices):        # a quick roll, low string first
                     _note(buf, at8(rep * 16 + step) + j * int(0.009 * SR), m, "nylon", 0.45, vel / 2.0,

@@ -463,14 +463,20 @@ def _steer_target(steer, pool, roots, near):
     return None
 
 
+_A_MAJOR = frozenset(music.SCALES["A_major"][0])
+
+
 def _motif_pcs(override_pcs):
     """Pitch classes a tool motif walks: a scale override as is, but over a
-    bare chord (3-4 notes) the A pentatonic, so motifs keep their shape."""
+    bare chord (3-4 notes) a five-note scale so motifs keep their shape: the
+    A major pentatonic when the chord lives in A major, else the A minor
+    pentatonic (so Am, F, C and G never meet a C♯ or an F♯)."""
     if override_pcs is None:
         return None
     if len(override_pcs) >= 5:
         return list(override_pcs)
-    return list(music.SCALES["A_pent"][0])
+    name = "A_pent" if set(override_pcs) <= _A_MAJOR else "A_minor_pent"
+    return list(music.SCALES[name][0])
 
 
 def _steered_state(state, target, roots):

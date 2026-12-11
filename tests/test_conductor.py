@@ -221,12 +221,12 @@ class SlowLayerTests(unittest.TestCase):
             keys.append(room_state.effective(self.cfg, self.ov)["root_offset"])
         self.assertEqual(keys, [-5, 0, 5, 0, -5])              # V, I, IV, I, V
 
-    def test_dark_sections_sit_on_the_relative_minor(self):
+    def test_dark_sections_turn_to_a_minor(self):
         self.c.observe(span("PostToolUseFailure")); self.c.observe(span("PostToolUseFailure"))
         self.c.pending_section = True
         self.c.tick()
         self.assertEqual(self.c.mood, "dark")
-        self.assertEqual(self.ov["root_offset"], -3)
+        self.assertEqual(self.ov["root_offset"], 0)
         self.assertIn(self.ov["progression"]["preset"], conductor.PROGRESSIONS["dark"])
 
     def test_a_new_progression_starts_on_its_tonic(self):
@@ -423,7 +423,7 @@ class RuleTableTests(unittest.TestCase):
         sig = {"section": 1, "mood": "dark", "scale": None, "live_sessions": 1,
                "progression": "pop", "modal": False}
         moves = conductor.decide(conductor.SECTION_RULES, sig)
-        self.assertEqual(moves["root_offset"], -3)                  # relative minor
+        self.assertEqual(moves["root_offset"], 0)                   # A minor: same tonic
         self.assertIn(moves["preset"], conductor.PROGRESSIONS["dark"])
         moves = conductor.decide(conductor.SECTION_RULES, dict(sig, modal=True))
         self.assertFalse(moves["progression_enabled"])
@@ -467,6 +467,15 @@ class AdoptTests(unittest.TestCase):
         self.assertEqual(conductor.adopt_config(lambda m: m(cfg), lambda: ov,
                                                 lambda m: ov.update(m(ov))), [])
         self.assertEqual(cfg["root_offset"], 3)
+
+
+class ModeTests(unittest.TestCase):
+    def test_a_minor_progression_holds_a_minor_tonic(self):
+        minor = {"steps": ["Am", "G", "F", "E"]}
+        self.assertEqual(conductor.in_mode("A", minor), "Am")
+        self.assertEqual(conductor.in_mode("E", minor), "E")          # V stays major
+        self.assertEqual(conductor.in_mode("A", {"steps": ["A", "E", "F#m", "D"]}), "A")
+        self.assertEqual(conductor.in_mode("A", None), "A")
 
 
 if __name__ == "__main__":

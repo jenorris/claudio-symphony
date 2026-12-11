@@ -355,6 +355,28 @@ class LofiTests(unittest.TestCase):
         self.assertEqual(intervals((9, (1, 4, 9))), [2, 4, 7, 11])     # Amaj9 (no root)
         self.assertEqual(intervals((11, (2, 6, 11))), [2, 3, 7, 10])   # Bm9
         self.assertEqual(intervals((4, (4, 8, 11))), [2, 4, 7, 10])    # E9: the V is dominant
+        self.assertEqual(intervals((1, (1, 4, 8))), [3, 5, 7, 10])     # C♯m11: no D♯ in A major
+
+    def test_voicings_stay_in_a_minor_key(self):
+        song = bed.song_chords(bed.song_labels(("Am", "G", "F", "E"), bed.BRIDGES["andalusian"]))
+        scale = bed.song_scale(song)
+        for bar in song:
+            for chord in bar:
+                self.assertLessEqual({m % 12 for m in bed.lofi_chord(chord, 9, scale)}, scale, chord)
+        g = sorted((m - 7) % 12 for m in bed.lofi_chord((7, (7, 11, 2)), 9, scale))
+        self.assertEqual(g, [2, 4, 7, 10])                             # G9 (F♮), not Gmaj7 (F♯)
+        e = sorted((m - 4) % 12 for m in bed.lofi_chord((4, (4, 8, 11)), 9, scale))
+        self.assertEqual(e, [1, 4, 7, 10])                             # E7♭9
+
+    def test_bridges_turn_back_to_the_a_section(self):
+        for name, bridge in bed.BRIDGES.items():
+            a = bed.music.PROGRESSIONS[name] if name in bed.music.PROGRESSIONS else None
+            if a is None:
+                continue
+            last = bed.music.CHORDS[bridge[-1]][1]
+            first = bed.music.CHORDS[a[0]][1]
+            self.assertIn((last - first) % 12, (7, 0), name)           # V of A's first chord, or the same chord
+            self.assertNotEqual(bridge[0], a[-1], name)                # B enters on a new chord
 
     def test_the_drums_stop_while_you_are_waited_on(self):
         self.assertGreater(bed.levels(0.6)["beat"], 0.5)
@@ -443,7 +465,7 @@ class VillageTests(unittest.TestCase):
                 if i % 4 == 0:
                     self.assertIn(m % 12, bed.chord_at(song, i // 8, (i % 8) // 2)[1], (seed, i))
             closed = [m for i, m, _ in mel if 15 * 8 <= i][-1]
-            self.assertIn(closed % 12, {9, bed.chord_at(song, 15)[0]})  # only A3 closes home
+            self.assertIn(closed % 12, {9, bed.chord_at(song, 15, 3)[0]})  # only A3 closes home (or on the last chord's root)
             self.assertGreater(min(m for i, m, _ in mel if 64 <= i < 88),   # the bridge sits higher
                                min(m for i, m, _ in mel if i < 24) - 1)
 
@@ -463,18 +485,20 @@ class VillageTests(unittest.TestCase):
                     tag = (name, kind, seed)
                     self.assertTrue(all(ln <= 2 for i, _, ln in mel if 24 <= i < 32), tag)   # A1 moves on
                     self.assertTrue(all(ln >= 1 for *_, ln in mel), tag)
-                    long_ = [(i // 8, m) for i, m, ln in mel if ln >= 5 and i < 64]
+                    long_ = [(i, m) for i, m, ln in mel if ln >= 4 and i < 64]   # a rest stops at a mid-bar chord change
                     self.assertTrue(long_, tag)
-                    bar, m = long_[-1]
+                    at, m = long_[-1]
+                    bar = at // 8
                     self.assertEqual(bar, rest, tag)                          # the first rest
                     self.assertNotEqual(m % 12, 9, tag)                       # ... is not home
-                    self.assertIn(m % 12, third_fifth(bed.chord_at(song, bar, 1)), tag)
+                    self.assertIn(m % 12, third_fifth(bed.chord_at(song, bar, (at % 8) // 2)), tag)
                     last_b = [m for i, m, _ in mel if 88 <= i < 96][-1]
                     self.assertNotEqual(last_b % 12, bed.chord_at(song, 11, 2)[0], tag)   # B leans back
                     home_bar = rest + 8
-                    end = [m for i, m, ln in mel if i // 8 == home_bar and ln >= 5]
+                    end = [(i, m) for i, m, ln in mel if i // 8 == home_bar and ln >= 4]
                     self.assertTrue(end, tag)
-                    root, pcs = bed.chord_at(song, home_bar, 1)
+                    root, pcs = bed.chord_at(song, home_bar, (end[-1][0] % 8) // 2)   # the chord under the last note
+                    end = [m for _, m in end]
                     pool = {x % 12 for x in bed._melody_pool(kind, (root, pcs), 9)}
                     want = 9 if 9 in pcs and 9 in pool else root if root in pool else None
                     if want is not None:                                      # cafe's rootless pool may lack both
@@ -556,7 +580,7 @@ class VillageTests(unittest.TestCase):
                     self.assertEqual(f, bed.figures(mel, 9, seed, kind, skip=g), tag)   # deterministic
                     self.assertFalse(set(f) & set(g), tag)                              # never on a grace
                     self.assertFalse(any(i < 32 for i in f), tag)                       # A1 is plain
-                    final = [i for i, _, ln in mel if i >= 96 and ln >= 5][-1]
+                    final = [i for i, _, ln in mel if i >= 96 and ln >= 4][-1]
                     self.assertNotIn(final, f, tag)                                     # the ending stays clean
                     main = {i: (m, ln) for i, m, ln in mel}
                     for i, fig in f.items():

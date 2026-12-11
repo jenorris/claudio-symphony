@@ -343,7 +343,7 @@ def gen_all():
     # occasionally land on a less-final voicing — feels like the work isn't
     # over so much as resting.
     chords = [
-        [69, 76, 71],         # A4 E5 B4 — open, two stacked fifths
+        [69, 76, 83],         # A4 E5 B5 — open, two stacked fifths
         [69, 73, 76],         # A4 C#5 E5 — root-position triad, the home
         [69, 75, 78, 81],     # A4 D#5 F#5 A5 — Lydian color (raised 4)
         [73, 76, 81, 83],     # C#5 E5 A5 B5 — first inversion + 9 (floating)

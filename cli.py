@@ -75,7 +75,7 @@ Event mapping
 
 Key, scales & chords
   scale list                       Available scales (* marks active)
-  scale use <name>                 Set global scale override (or just `scale <name>`)
+  scale use <name>                 Play events in a scale instead of the chord cycle (turns chords off)
   scale off                        Clear global scale override (off/stop/disable/clear)
   scale show                       Print active override + session pins (show/current/status)
   root <note|±semis|off>           Live-transpose the key off A (e.g. `root C`, `root -2`, `root off`)
@@ -1263,8 +1263,13 @@ def cmd_scale(args):
         if name not in _scale_names():
             print(f"unknown scale '{name}'. available: {', '.join(_scale_names())}")
             return
-        cfg = load_config(); cfg["scale_override"] = name; save_config(cfg)
-        print(f"global scale → {name}")
+        cfg = load_config(); cfg["scale_override"] = name
+        prog = dict(room_state.effective(cfg)["progression"])
+        was_on = bool(prog.get("enabled"))
+        prog["enabled"] = False                 # a chord outranks the scale; without this you'd hear no change
+        cfg["progression"] = prog; save_config(cfg)
+        print(f"global scale → {name}" + ("  (chords off so you hear it; `claudio chords pop` turns them back on)"
+                                          if was_on else ""))
         return
     print(f"unknown scale subcommand: {sub}")
 

@@ -74,7 +74,7 @@ STEP_APPLY_WINDOW_S = 3.0   # a new chord length starts at a chord boundary
 PROGRESSIONS = {
     "bright": ["pop", "doo_wop", "canon"],
     "neutral": ["lofi", "pop", "doo_wop"],
-    "dark": ["andalusian", "lofi"],
+    "dark": ["andalusian"],              # minor material: dark means the minor, not a darker major
 }
 SCALES = {
     "bright": ["A_major", "A_lydian"],
@@ -83,7 +83,7 @@ SCALES = {
 }
 PENTATONIC = ("A_pent", "A_yo", "A_minor_pent")   # safe under stacked seats
 KEY_ORBIT = (0, -5, 0, 5)   # root_offset per section: I, V, I, IV (off A)
-DARK_KEY = -3               # the relative minor
+DARK_KEY = 0                # dark stays on A and turns to A minor (the Andalusian)
 TONIC, TONIC_PC, FIFTH_PC = "A", 9, 4   # samples are picked in A; offsets shift after
 DOMINANT = "E"              # V of A; root_offset transposes it with the room
 MOTIF_SHAPES = [(0, 1, 2), (2, 1, 0), (0, 2, 1), (0, -1, 1),
@@ -205,7 +205,7 @@ SECTION_RULES = [       # per section, all matches: how the room changes
     ("the key orbits home: I, V, I, IV",
      lambda s: s["mood"] != "dark",
      lambda s: {"root_offset": KEY_ORBIT[s["section"] % len(KEY_ORBIT)]}),
-    ("a dark section sits on the relative minor",
+    ("a dark section turns to the minor on the same tonic",
      lambda s: s["mood"] == "dark",
      lambda s: {"root_offset": DARK_KEY}),
     ("every Nth section drops the chords for a scale",
@@ -336,6 +336,15 @@ def cadence_target(kind, pool, roots, near=None):
         return low[0]
     ref = near if near is not None else pool[len(pool) // 2]
     return min(hits, key=lambda m: (abs(m - ref), m))
+
+
+def in_mode(label, prog):
+    """A held chord label in the progression's mode: the tonic of a minor
+    progression is Am, not A (no Picardy third mid-song). V stays major."""
+    steps = (prog or {}).get("steps") or [] if isinstance(prog, dict) else []
+    if label == TONIC and "Am" in steps and TONIC not in steps:
+        return "Am"
+    return label
 
 
 def tonic_t0(prog, now):

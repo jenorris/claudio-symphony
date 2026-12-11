@@ -180,13 +180,13 @@ def _dominant_hold(raw, now=None):
     import conductor
     if not conductor.settings(raw)["enabled"]:
         return None
-    if conductor.current is not None:         # in the receiver: live, no file
-        return conductor.current.chord_override()
     o = overlay()
+    if conductor.current is not None:         # in the receiver: live hold, the overlay's mode
+        return conductor.in_mode(conductor.current.chord_override(), o.get("progression"))
     now = time.time() if now is None else now
     if now - _num(o.get("updated"), 0.0) > HOLD_FRESH_S:
         return None
-    return o.get("chord_override")
+    return conductor.in_mode(o.get("chord_override"), o.get("progression"))
 
 
 def muted(cfg=None):

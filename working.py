@@ -22,7 +22,8 @@ Independently of the mode (except "off"), when every session has gone quiet for
 `nudge_after_s`, a drone sample swells once from silence to `nudge_gain` and
 back over `nudge_s` seconds: a nudge to get back to work, not a bed that
 lingers. If the quiet goes on, it builds: up to `nudge_repeats` more swells,
-each gap `nudge_growth` times longer, each a fourth lower and quieter. It
+each gap `nudge_growth` times longer and each quieter, alternating
+between the tonic and the dominant a fourth below. It
 re-arms only when a session becomes busy again. 0 turns it off.
 
 Config (config.json, under "otel"): {"working": {"mode": "echo", ...}}; see

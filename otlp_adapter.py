@@ -518,7 +518,7 @@ def _nudge(gain, seconds, step=0):
     """All sessions went quiet: swell a drone sample (see working.py). Each
     later swell in the same quiet stretch sits a fourth lower."""
     import nudge
-    nudge.play_nudge(gain, seconds, shift=-5 * step)
+    nudge.play_nudge(gain, seconds, shift=0 if step % 2 == 0 else -5)   # tonic, dominant, tonic, …
 
 
 def make_conductor():

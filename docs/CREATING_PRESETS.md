@@ -279,7 +279,7 @@ You can build a non-A-rooted preset, but: (a) set `phrase_roots` to the appropri
 | Bright, satisfying | Major pentatonic | 0 2 4 7 9 | meadow's territory; can do no wrong |
 | Lush modal | Lydian | 0 2 4 6 7 9 11 | cathedral's territory; raised 4 = "open" feel |
 | Spacious | Lydian + 9 | 0 2 4 6 7 9 11 (use sparsely) | rainfall's territory |
-| Contemplative | Hirajoshi or In Sen | 0 1 5 6 10 (In Sen) | koto's territory; minor 2nd is the gesture |
+| Contemplative | Hirajoshi or in-sen | 0 1 5 7 10 (in-sen) | koto's territory; minor 2nd is the gesture |
 | Wistful, modal-jazz | Dorian | 0 2 3 5 7 9 10 | natural minor with raised 6 |
 | Dark, cinematic | Phrygian | 0 1 3 5 7 8 10 | ♭2 is the gesture; very Spanish/Middle-Eastern |
 | Exotic warm | Phrygian dominant | 0 1 4 5 7 8 10 | maj 3 over Phrygian — flamenco |
