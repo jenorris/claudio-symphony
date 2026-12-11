@@ -97,7 +97,13 @@ class SettingsTests(unittest.TestCase):
                 soundfont.fetch(opener=lambda req, timeout: Reply(b"<html>not found</html>"))
             self.assertFalse(soundfont.BANK.exists())
             good = b"RIFF" + struct.pack("<I", 4) + b"sfbk" + b"\0" * 64
-            self.assertEqual(soundfont.fetch(opener=lambda req, timeout: Reply(good)), soundfont.BANK)
+            with self.assertRaises(ValueError):                      # a SoundFont, but not the pinned one
+                soundfont.fetch(opener=lambda req, timeout: Reply(good))
+            self.assertFalse(soundfont.BANK.exists())
+            import hashlib
+            self.assertEqual(soundfont.fetch(opener=lambda req, timeout: Reply(good),
+                                             sha256=hashlib.sha256(good).hexdigest()), soundfont.BANK)
+            self.assertIn("97049183643d5fc5a9322a69c5b09efb667c6c3a", soundfont.BANK_URL)   # pinned, not `main`
 
     def tmp(self):
         import tempfile

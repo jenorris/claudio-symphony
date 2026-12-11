@@ -79,3 +79,21 @@ class RuntimeTransactionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RotateTests(unittest.TestCase):
+    def test_rotates_at_the_cap_and_keeps_three(self):
+        import tempfile, os
+        d = tempfile.mkdtemp()
+        log = os.path.join(d, "event.log")
+        for gen in range(5):
+            with open(log, "w") as f:
+                f.write(str(gen) * 20)
+            self.assertTrue(stateio.rotate(log, max_bytes=10, keep=3))
+        self.assertFalse(os.path.exists(log))
+        self.assertEqual([open(os.path.join(d, f"event.log.{i}")).read()[0] for i in (1, 2, 3)], ["4", "3", "2"])
+        self.assertFalse(os.path.exists(os.path.join(d, "event.log.4")))
+        with open(log, "w") as f:
+            f.write("small")
+        self.assertFalse(stateio.rotate(log, max_bytes=10, keep=3))         # under the cap: untouched
+        self.assertFalse(stateio.rotate(os.path.join(d, "missing.log")))

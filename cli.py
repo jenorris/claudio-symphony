@@ -136,7 +136,6 @@ Control surfaces
   status-line                      Print one-line live state, for tmux/etc. (alias: statusline)
 
 Support
-  coffee                           Show on-chain tip addresses (alias: tip, donate)
 """
 import os, sys, json, time, fnmatch, shutil, subprocess
 from pathlib import Path
@@ -464,6 +463,33 @@ def cmd_doctor(args):
     svc = launchd_plist_path().exists() if audio.IS_MAC else False
     line(bool(opid), "otel receiver", (f"running pid={opid}" + (" (launchd)" if svc else ""))
          if opid else "not running → claudio otel start  (macOS login service: claudio otel install)")
+
+    # 7. traffic: has an agent reached the receiver lately?
+    st = load_json(paths.STATE_DIR / "otel.json", {}) or {}
+    last = st.get("last_received")
+    if opid:
+        if last:
+            mins = (time.time() - float(last)) / 60
+            line(mins <= 10, "agent traffic", f"last span {mins:.0f} min ago" + (
+                "" if mins <= 10 else " → is your agent's OTLP exporter pointed at the receiver?"))
+        else:
+            line(False, "agent traffic", "no spans yet → point your agent's OTLP exporter at "
+                 f"http://127.0.0.1:{st.get('port', 4319)}")
+    # 8. the backing bed and its instruments
+    import bed as bed_mod
+    import soundfont
+    bs = bed_mod.settings()
+    if bs["enabled"]:
+        play = shutil.which("play") or (Path("/opt/homebrew/bin/play").exists() and "/opt/homebrew/bin/play")
+        line(bool(play), "bed player (SoX)", "" if play else "the bed needs SoX → brew install sox")
+        fs, bank = soundfont.binary(), soundfont.BANK.exists()
+        if not bs.get("soundfont", True):
+            line(True, "bed instruments", "built-in (SoundFont turned off)")
+        elif fs and bank:
+            line(True, "bed instruments", "SoundFont (GeneralUser GS)")
+        else:
+            line(True, "bed instruments", "built-in; for real instruments: "
+                 + ("brew install fluidsynth, then " if not fs else "") + "claudio bed soundfont fetch")
 
     if fix and not wavs and have_np:
         render = preset_store.render_path(name)
@@ -1839,27 +1865,6 @@ def cmd_web(args):
 
 # ---------- support ----------
 
-def cmd_coffee(args):
-    d = load_json(HERE / "donate.json", None)
-    if not d or not d.get("methods"):
-        print("No donate.json found.")
-        return
-    print()
-    print(f"  ☕  {d.get('title', 'Buy me a coffee')}")
-    if d.get("blurb"):
-        print(f"      {d['blurb']}")
-    print()
-    for m in d["methods"]:
-        accepts = m.get("accepts", [])
-        extra = f"   ({', '.join(accepts[1:])})" if len(accepts) > 1 else ""
-        print(f"  {m['label']:<10} {m['symbol']:<5} {m['address']}{extra}")
-    print()
-    print("  Native coin first; the listed tokens ride the same address (same chain only).")
-    print("  QR codes + one-tap copy live in the web panel:  claudio web  →  ☕ Tip")
-    print()
-
-# ---------- record ----------
-
 def cmd_record(args):
     import record as rec
     args = list(args)
@@ -1972,7 +1977,6 @@ def main(argv):
     elif cmd == "quant":                cmd_quant(args)
     elif cmd == "tempo":                cmd_tempo(args)
     elif cmd == "grid":                 cmd_grid(args)
-    elif cmd in ("coffee", "tip", "donate"): cmd_coffee(args)
     elif cmd in ("record", "rec"):      cmd_record(args)
     else:
         print(__doc__)

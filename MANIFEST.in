@@ -1,4 +1,4 @@
-include LICENSE README.md requirements.txt donate.json
+include LICENSE README.md requirements.txt
 recursive-include bin *.py
 recursive-include presets *.json *.py
 recursive-include web *.html *.css *.js *.svg

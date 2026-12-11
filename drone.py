@@ -21,6 +21,7 @@ import config_store  # noqa: E402
 import room_state  # noqa: E402
 import paths  # noqa: E402
 import preset_store  # noqa: E402
+import stateio  # noqa: E402
 PRESETS = paths.BUILTIN_PRESETS_DIR
 STATE = paths.STATE_DIR
 LOGS = paths.LOG_DIR
@@ -36,6 +37,7 @@ IDLE_TIMEOUT_S = 10 * 60   # exit after 10 min of no events
 
 def log(msg):
     try:
+        stateio.rotate(LOG_FILE)
         with LOG_FILE.open("a") as f:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
     except Exception:

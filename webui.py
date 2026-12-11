@@ -734,8 +734,6 @@ class Handler(BaseHTTPRequestHandler):
             name = (q.get("name") or [active_preset_name()])[0]
             data = activity(name)
             return self._send(200, data) if data is not None else self._send(404, {"error": "not found"})
-        if path == "/api/donate":
-            return self._send(200, load_json(HERE / "donate.json", {"methods": []}))
         if path == "/api/palette":
             return self._send(200, {"palette": build_palette()})
         if path == "/api/record/status":

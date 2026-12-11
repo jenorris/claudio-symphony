@@ -36,7 +36,7 @@ Then add one exporter to your OpenTelemetry collector (see [OpenTelemetry input]
 - 🖥️ **A console you'll leave open just to watch.** A living constellation of your voices blooms in real time as your agent plays them — and the canvas *narrates the work*: a finished turn breaks across the screen as a slow wave of light, a sub-agent return is a smaller echo, "needs you" pulses the edges. Five physics-driven views (orbs that nudge each other, ripples, ribbons, a particle current, orbiting stars). Click an orb to hear it; drag a slider to tune.
 - 🎤 **It jams with the room.** Hit **Listen** and Claudio detects what you're humming — or what music you're playing — and re-keys its whole palette to match, live. Put on headphones, enable **mic monitor**, and your own voice or instrument comes back drenched in Claudio's reverb and delay: you're not listening to your agent anymore, you're *in the band with it*. Turn on a chord progression and the room cycles changes underneath you while you play.
 - 🎚️ **Tune everything, or nothing.** Sensible defaults out of the box — or open the TUI / web panel and shape every voice, reverb tail, and event mapping to taste.
-- 🪶 **Featherweight & private.** Pure Python, one dependency (numpy), no daemon, no telemetry, no network. Hooks have a 1-second cap and audio playback detaches immediately, so they stay out of the agent's way.
+- 🪶 **Light & local.** Pure Python and numpy. One small background receiver on your machine; nothing about your sessions leaves it. The only network calls are opt-in: weather (`claudio weather on`, one request every 30 minutes with your location rounded to about 10 km) and the SoundFont download (`claudio bed soundfont fetch`).
 
 ---
 
@@ -413,25 +413,6 @@ Slack pings condition you to flinch. A cathedral does not. A bell tuned to the r
 ---
 
 <a name="support"></a>
-
-## ☕ Support — buy me a coffee
-
-Claudio is free and MIT-licensed, built and maintained in my spare time. If it makes your sessions a little nicer, an on-chain tip means the world and keeps new presets coming. No platform, no cut, no signup — just send to whichever chain you already use:
-
-| Chain | Address | Also accepts | Scan |
-|---|---|---|---|
-| **Bitcoin** (BTC) | `3Ht6H531DyWjgsxV289cWLYKJG8tVza2P5` | — | <img src="web/qr/btc.svg" width="84" alt="BTC QR"> |
-| **Ethereum** (ETH) | `0xB239b34e42b4Bc571158e48a779099950C81C7d8` | USDC (ERC-20) · any EVM token | <img src="web/qr/eth.svg" width="84" alt="ETH QR"> |
-| **Solana** (SOL) | `2PiDya4hpbpki7iUceyE1uYBDR3dQgW6uCN27JVJUHwS` | USDC (SPL) | <img src="web/qr/sol.svg" width="84" alt="SOL QR"> |
-| **Dogecoin** (DOGE) | `D5HMGHjcRnvdcNY5LGAb1EcMpBm8FD8YHN` | — | <img src="web/qr/doge.svg" width="84" alt="DOGE QR"> |
-
-The Ethereum and Solana addresses receive their **native coin first** (ETH / SOL) and **also** take USDC on that chain — same address, no extra step. Send tokens only on the network listed above so they land somewhere I can reach them. You can also pull these up any time with `claudio coffee`, or via **⋯ → Buy me a coffee** in `claudio web` (with QR + one-tap copy).
-
-> **Verifying these addresses:** all four live in [`donate.json`](donate.json) as the single source of truth, and the app reads the same file. If an address here ever disagrees with `donate.json` or your wallet, treat it as a tampered diff and don't send. (These are public *receiving* addresses — never a private key.)
-
-⭐ Can't tip? **Starring the repo and sharing it** helps just as much.
-
----
 
 ## 🙏 Credits
 

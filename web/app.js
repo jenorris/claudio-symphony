@@ -406,17 +406,6 @@ async function builderCreate() {
   toast(`built <span class="g">${esc(r.name)}</span> · ${r.voices.length} voices — now playing`);
 }
 
-/* ---------------- tip / buy-me-a-coffee ---------------- */
-let DONATE = null;
-async function openTip() {
-  $('#tipModal').hidden = false;
-  if (!DONATE) { try { DONATE = await api.get('/api/donate'); } catch (e) { DONATE = { methods: [] }; } }
-  $('#tipTitle').textContent = DONATE.title || '☕ Buy me a coffee';
-  $('#tipBlurb').textContent = DONATE.blurb || '';
-  renderTip();
-}
-function closeTip() { $('#tipModal').hidden = true; }
-
 /* ---------------- record & share ---------------- */
 const REC_DURATIONS = [[15, '15s'], [30, '30s'], [60, '1m'], [120, '2m'], [300, '5m']];
 let recPick = 30, recDrone = false, recPoll = null;
@@ -562,30 +551,6 @@ const evTitle = (e) => (EVENT_INFO[e] && EVENT_INFO[e].title) || e;
 const evDesc  = (e) => (EVENT_INFO[e] && EVENT_INFO[e].desc) || '';
 const NOTE_N = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 
-function renderTip() {
-  const grid = $('#tipGrid'); grid.innerHTML = '';
-  (DONATE.methods || []).forEach(m => {
-    const card = document.createElement('div'); card.className = 'tip-card';
-    const accepts = (m.accepts || []).map(a => `<span class="tip-chip">${esc(a)}</span>`).join('');
-    card.innerHTML = `
-      <div class="tip-card-head"><span class="tip-coin">${esc(m.label)}</span><span class="tip-sym">${esc(m.symbol || '')}</span></div>
-      <img class="tip-qr" src="/static/qr/${encodeURIComponent(m.id)}.svg" alt="${esc(m.symbol)} address QR">
-      <div class="tip-accepts">${accepts}</div>
-      <div class="tip-addr-row">
-        <code class="tip-addr" title="${esc(m.address)}">${esc(m.address)}</code>
-        <button class="tip-copy" data-addr="${esc(m.address)}" data-sym="${esc(m.symbol)}">copy</button>
-      </div>`;
-    card.querySelector('.tip-copy').onclick = async (e) => {
-      const b = e.currentTarget;
-      try { await navigator.clipboard.writeText(b.dataset.addr); }
-      catch (_) { const t = document.createElement('textarea'); t.value = b.dataset.addr; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
-      b.textContent = 'copied ✓'; b.classList.add('done');
-      toast(`${b.dataset.sym} address copied — thank you 🙏`);
-      setTimeout(() => { b.textContent = 'copy'; b.classList.remove('done'); }, 1600);
-    };
-    grid.appendChild(card);
-  });
-}
 function renderBrowser(filter) {
   const grid = $('#browserGrid'); grid.innerHTML = '';
   const f = (filter || '').trim().toLowerCase();
@@ -1156,9 +1121,6 @@ function wireGlobal() {
   $('#browserClose').onclick = closeBrowser;
   $('#browser').onclick = (e) => { if (e.target.id === 'browser') closeBrowser(); };
   $('#browserSearch').oninput = e => renderBrowser(e.target.value);
-  $('#tipBtn').onclick = openTip;
-  $('#tipClose').onclick = closeTip;
-  $('#tipModal').onclick = (e) => { if (e.target.id === 'tipModal') closeTip(); };
   $('#recBtn').onclick = openRec;
   $('#recClose').onclick = closeRec;
   $('#recModal').onclick = (e) => { if (e.target.id === 'recModal') closeRec(); };
@@ -1235,7 +1197,6 @@ function wireGlobal() {
     else if (!$('#swap').hidden) closeSwap();
     else if (!$('#builder').hidden) closeBuilder();
     else if (!$('#browser').hidden) closeBrowser();
-    else if (!$('#tipModal').hidden) closeTip();
     else if (!$('#recModal').hidden) closeRec();
     else if (!$('#helpModal').hidden) closeHelp();
   });

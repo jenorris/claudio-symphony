@@ -20,6 +20,7 @@ instruments. config.json {"bed": {"soundfont": false}} turns it off.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import shutil
@@ -36,7 +37,10 @@ import paths
 import synth
 
 SR = 44100
-BANK_URL = "https://github.com/mrbumpy409/GeneralUser-GS/raw/main/GeneralUser-GS.sf2"
+# Pinned to the bank's last commit (2026-02-23) and checked against its SHA-256.
+BANK_URL = ("https://github.com/mrbumpy409/GeneralUser-GS/raw/"
+            "97049183643d5fc5a9322a69c5b09efb667c6c3a/GeneralUser-GS.sf2")
+BANK_SHA256 = "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe"
 BANK = paths.DATA_DIR / "soundfonts" / "GeneralUser-GS.sf2"
 PPQ = 480
 TICKS_PER_S = 960.0                 # MIDI tempo fixed at 120 bpm: positions are seconds
@@ -84,8 +88,9 @@ def enabled(cfg):
     return bool(b.get("soundfont", True)) and available()
 
 
-def fetch(url=BANK_URL, opener=urllib.request.urlopen):
-    """Download the bank to BANK (checked to be a SoundFont). Returns the path."""
+def fetch(url=BANK_URL, opener=urllib.request.urlopen, sha256=BANK_SHA256):
+    """Download the bank to BANK, checked to be a SoundFont and, unless
+    `sha256` is None, to match the pinned checksum. Returns the path."""
     BANK.parent.mkdir(parents=True, exist_ok=True)
     tmp = BANK.with_suffix(".part")
     req = urllib.request.Request(url, headers={"User-Agent": "claudio-symphony"})
@@ -96,6 +101,14 @@ def fetch(url=BANK_URL, opener=urllib.request.urlopen):
     if head[:4] != b"RIFF" or head[8:12] != b"sfbk":
         tmp.unlink(missing_ok=True)
         raise ValueError("the download is not a SoundFont")
+    if sha256:
+        h = hashlib.sha256()
+        with open(tmp, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != sha256:
+            tmp.unlink(missing_ok=True)
+            raise ValueError("the download does not match the pinned checksum")
     os.replace(tmp, BANK)
     _avail[1] = None
     return BANK

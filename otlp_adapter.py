@@ -384,6 +384,8 @@ class Receiver:
                   else spans_from_otlp(body, self.cfg.get("span_map")))
         events, paired = order_pairs(events)
         calls = {}      # call id -> MIDI pitch its start sound played
+        if events:
+            self.stats["last_received"] = time.time()
         for span in events:
             self.stats["received"] += 1
             if dropped(span, self.cfg.get("drop"), self.cfg.get("keep")):

@@ -55,6 +55,7 @@ DEFAULT_CONFIG = config_store.DEFAULT_CONFIG
 
 def log(msg):
     try:
+        stateio.rotate(LOG)
         with LOG.open("a") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
     except Exception:
@@ -1127,7 +1128,7 @@ def main():
     try:
         payload = json.loads(raw) if raw.strip() else {}
     except Exception as e:
-        log(f"json parse error: {e}; raw={raw[:200]!r}")
+        log(f"json parse error: {e} ({len(raw)} bytes; payload not logged: it can hold prompts and paths)")
         payload = None
     if payload is not None:
         try: handle(payload)

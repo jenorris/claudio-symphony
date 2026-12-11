@@ -102,6 +102,29 @@ def _write_unlocked(path: Path, data, *, indent=2, newline=True):
         raise
 
 
+LOG_MAX_BYTES = 5 * 1024 * 1024
+LOG_KEEP = 3
+
+
+def rotate(path, max_bytes=LOG_MAX_BYTES, keep=LOG_KEEP):
+    """Rotate a log at `max_bytes`: path -> path.1 -> ... -> path.<keep>
+    (the oldest is dropped). Cheap when there is nothing to do: one stat."""
+    try:
+        if os.path.getsize(path) < max_bytes:
+            return False
+    except OSError:
+        return False
+    try:
+        for i in range(keep - 1, 0, -1):
+            src = f"{path}.{i}"
+            if os.path.exists(src):
+                os.replace(src, f"{path}.{i + 1}")
+        os.replace(path, f"{path}.1")
+        return True
+    except OSError:
+        return False
+
+
 def save_json(path, data, *, indent=2, newline=True, timeout=5.0):
     path = Path(path)
     with file_lock(path, timeout=timeout):
