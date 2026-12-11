@@ -571,6 +571,29 @@ def make_conductor():
     return c
 
 
+def _start_bed(tracker):
+    """The backing bed (bed.py): one mixer thread that idles until
+    config.json bed.enabled. Optional: without numpy the receiver still runs."""
+    try:
+        import bed
+        import conductor
+        import orchestra
+    except Exception as e:
+        print(f"bed unavailable: {e}", flush=True)
+        return None
+
+    def signals():
+        o, c = orchestra.current, conductor.current
+        return {"intensity": o.intensity() if o else 0.0,
+                "quiet_s": o.quiet_s() if o else 0.0,
+                "waiting": len(tracker.waiting),
+                "tense": bool(c is not None and c.tense())}
+
+    b = bed.Bed(signals, log=lambda msg: print(msg, flush=True))
+    b.start()
+    return b
+
+
 def serve(port=None):
     import config_store
     import event
@@ -587,6 +610,7 @@ def serve(port=None):
     cond.start()
     import orchestra
     orchestra.current = orchestra.Orchestra()
+    _start_bed(tracker)
     receiver = Receiver(cfg, event.handle_span, tracker=tracker,
                         tempo=tempo.TempoTracker(paths.STATE_DIR / "tempo.json"),
                         conductor=cond)

@@ -375,6 +375,7 @@ claudio otel  (one long-lived process on 127.0.0.1:4319)
        │  ├─ resolves the preset: session pin → attribute / cwd rule → room / default
        │  ├─ room mode: each session plays a part (lead, counter, bass, bells) in one band
        │  ├─ pages you (a short rising figure) while a session waits on a prompt or question
+       │  ├─ optional backing bed (`claudio bed on`): generated chord layers that swell with the work
        │  ├─ rate-limits per voice, banks "pressure" for the next note
        │  ├─ picks a pitch: conductor motif or cadence, harmony, else a Markov walk on the chord
        │  └─ launches the detected player detached (afplay / ffplay / … via `audio.py`)

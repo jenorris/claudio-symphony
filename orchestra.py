@@ -185,6 +185,7 @@ class Orchestra:
         self.lead_note = None       # (midi before the room key offset, time, seq)
         self.answered = {}          # session -> seq of the lead note it answered
         self.flips = {}             # session -> next root/fifth toggle
+        self.last_onset = clock()   # the bed ebbs from here (see quiet_s)
 
     def _smooth(self, now):
         recent = sum(1 for t in self.onsets if now - t < RATE_WINDOW_S)
@@ -202,6 +203,7 @@ class Orchestra:
         with self.lock:
             self._smooth(now)
             self.onsets = [t for t in self.onsets if now - t < RATE_WINDOW_S] + [now]
+            self.last_onset = now
             if ranked and session:
                 p = self.players.get(session)
                 if p is None or now - p[1] > ACTIVE_S:
@@ -218,6 +220,11 @@ class Orchestra:
     def intensity(self):
         with self.lock:
             return self._smooth(self.clock())
+
+    def quiet_s(self):
+        """Seconds since the room's last event (or since start)."""
+        with self.lock:
+            return max(0.0, self.clock() - self.last_onset)
 
     def role(self, session):
         now = self.clock()

@@ -93,6 +93,11 @@ Quantization
   tempo <bpm>                      Set master quantization tempo
   grid <subdivision>               Beats per cell (0.25=16th, 0.5=8th, 1=quarter, half=2.0)
 
+Backing bed — an always-playing track that follows the work (needs SoX `play`)
+  bed on|off                       Start or stop the bed (the receiver picks it up in ~1 s)
+  bed gain <0..1>                  Bed level under the master volume (default 0.8)
+  bed status                       What it plays: chord, families and day blend, layer levels
+
 Session replay — re-run a captured session as music
   replay list                      Captured sessions with event counts + density (alias: session-replay)
   replay <id|latest> [--preset X] [--tempo 1] [--loop] [--render]
@@ -1209,6 +1214,41 @@ def cmd_replay(args):
     print("done.")
 
 
+def cmd_bed(args):
+    """Backing bed control (bed.py). The receiver's mixer reads config each
+    second, so no restart is needed."""
+    import bed as bed_mod
+    sub = args[0] if args else "status"
+    if sub in ("on", "off"):
+        cfg = config_store.update(lambda c: c.setdefault("bed", {}).update(enabled=sub == "on"))
+        print(f"bed {sub}  (gain {bed_mod.settings(cfg)['gain']})")
+        if sub == "on" and not (shutil.which("play") or Path("/opt/homebrew/bin/play").exists()):
+            print("  note: SoX `play` not found; install it (brew install sox)")
+        return
+    if sub == "gain" and len(args) > 1:
+        try:
+            g = max(0.0, min(1.0, float(args[1])))
+        except ValueError:
+            print("usage: claudio bed gain <0..1>"); return
+        config_store.update(lambda c: c.setdefault("bed", {}).update(gain=g))
+        print(f"bed gain {g}")
+        return
+    if sub != "status":
+        print("usage: claudio bed on|off|gain <0..1>|status"); return
+    s = bed_mod.settings()
+    st = bed_mod.status()
+    print(f"bed:      {'on' if s['enabled'] else 'off'}  gain {s['gain']}"
+          f"  {'playing' if st.get('playing') else 'not playing'}")
+    if st.get("chord"):
+        root, pcs = st["chord"]
+        print(f"chord:    root pc {root}  pcs {pcs}")
+    for d in st.get("decks") or []:
+        layers = "  ".join(f"{k} {v:.2f}" for k, v in d["layers"].items())
+        print(f"deck:     {d['part']:<9} {d['family']:<8} {d['bpm']} bpm  weight {d['weight']:.2f}  {layers}")
+    if st.get("levels"):
+        print("attention: " + "  ".join(f"{k} {v:.2f}" for k, v in st["levels"].items()))
+
+
 def _print_quant():
     q = quant_mod.quant_settings()
     state = "ON" if q["enabled"] else "off"
@@ -1770,6 +1810,7 @@ def main(argv):
     elif cmd in ("chords", "progression", "prog"): cmd_chords(args)
     elif cmd == "event":                cmd_event(args)
     elif cmd in ("replay", "session-replay"): cmd_replay(args)
+    elif cmd == "bed":                  cmd_bed(args)
     elif cmd == "quant":                cmd_quant(args)
     elif cmd == "tempo":                cmd_tempo(args)
     elif cmd == "grid":                 cmd_grid(args)

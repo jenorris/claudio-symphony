@@ -1,6 +1,6 @@
 # Conducting: how the room plays
 
-Claudio turns agent activity into music without anyone driving it. This guide covers the parts that make the decisions: the **room** (which instruments), the **orchestra** (who plays which part), the **conductor** (harmony, motifs, form) and the **day part** (how the hour colours all three). It also covers **paging** (how the room asks for you) and the **gain chain** that sets how loud a note is.
+Claudio turns agent activity into music without anyone driving it. This guide covers the parts that make the decisions: the **room** (which instruments), the **orchestra** (who plays which part), the **conductor** (harmony, motifs, form) and the **day part** (how the hour colours all three). It also covers **the bed** (the backing track under it all), **paging** (how the room asks for you) and the **gain chain** that sets how loud a note is.
 
 Every decision lives in a small, pure, tested table in code. This page shows those tables, explains why they are tuned as they are, and gives the evidence behind the tuning.
 
@@ -11,6 +11,7 @@ Every decision lives in a small, pure, tested table in code. This page shows tho
 | [`conductor.py`](../conductor.py) | motifs, cadences, tension, sections, tempo | `tests/test_conductor.py` |
 | [`daypart.py`](../daypart.py) | time-of-day families, material, register, chord length | `tests/test_orchestra.py` |
 | [`room_state.py`](../room_state.py) | one resolver for mute, volume, key, harmony | `tests/test_room_matrix.py` |
+| [`bed.py`](../bed.py) | the backing bed: generated chord layers, the attention track, the streaming mixer | `tests/test_bed.py` |
 | [`working.py`](../working.py) | echoes for ongoing work, the idle nudge, paging when a session waits on you | `tests/test_working.py`, `tests/test_paging.py` |
 | [`event.py`](../event.py) | the play path: preset → voice → pitch → gain → player | across all suites |
 
@@ -225,6 +226,89 @@ The day follows an arousal arc. The basis is the music-psychology findings on em
 > [!TIP]
 > Failures still darken the music at any hour: a dark mood replaces the day part's material with the dark lists until the work recovers.
 
+## The bed
+
+The bed is an always-playing backing track: agent events are accents, and the bed is the room they happen in. It is generated, not sampled, and it follows the same harmony as the notes: the conductor's progression, its dominant hold and the room key. It is **off by default**: `claudio bed on` starts it, `claudio bed off` stops it, and the receiver picks either up within a second.
+
+```mermaid
+flowchart LR
+    S["Attention signals<br/>intensity · quiet · waiting · tension"] --> L["Layer levels<br/>bed.levels"]
+    D["Day blend<br/>daypart.blend"] --> K["Decks<br/>one family per part"]
+    C["Live chord<br/>progression · key"] --> R["Stem renders<br/>per family × layer × chord"]
+    R --> K
+    L --> M["Mixer<br/>46 ms blocks"]
+    K --> M
+    M --> P["One SoX player"]
+```
+
+### Layers
+
+Each family renders four seamless loops for the live chord. A loop is 4 bars (16 beats) at the day part's bed tempo:
+
+| Layer | What it plays | Register (MIDI) |
+|---|---|---|
+| pad | the chord, sustained, with a slow swell; always on | root 48–59, upper voices 55–66 |
+| bass | the root on each bar, the fifth answering on bars 2 and 4 | 36–54 |
+| motion | an up-and-down arpeggio of chord tones in the family's instrument | 57–79 |
+| sparkle | five high chord tones per loop with a three-tap echo | 76–93 |
+
+| Family | Motion instrument | Note every | Pad brightness | Reverb |
+|---|---|---|---|---|
+| wood | marimba | 8th | 0.35 | 0.30 |
+| bells | bell | quarter | 0.50 | 0.40 |
+| strings | harp | 8th | 0.55 | 0.35 |
+| keys | electric piano (with tremolo) | quarter | 0.40 | 0.30 |
+| air | flute | half | 0.30 | 0.45 |
+| sparse | sine | half | 0.25 | 0.50 |
+
+**Why the loops are seamless.** Every pad partial and LFO is tuned to a whole number of cycles per loop (the pitch error is under 0.05 Hz). Note tails wrap into the loop head, and the reverb is a circular convolution, so its tail wraps too. All layers of a deck share one sample clock, so a chord change crossfades (pad 2.5 s, bass 0.4 s, motion 0.25 s, sparkle 1.5 s) without losing the beat.
+
+### The attention track
+
+`bed.levels` turns four signals into a target level for each layer. Levels then move with a 3 s attack and a 6 s release.
+
+| Signal | Source | Effect |
+|---|---|---|
+| intensity | orchestra (room event rate, smoothed) | the pad rises from 0.6 to 1.0; bass enters from 0.05, motion from 0.25, sparkle from 0.5 (smoothstep) |
+| quiet | seconds since the room's last event | after 3 min, everything ebbs over 10 min to 0.3 of its level; it never goes silent |
+| waiting | sessions waiting on you (the pager) | motion × 0.35, bass × 0.7, pad × 0.8, so the page is heard |
+| tension | conductor (failures) | the sparkle rests; the conductor already holds the dominant chord |
+
+### The day
+
+Around each day-part boundary the bed plays two decks at once and crossfades them linearly over 30 minutes, centred on the boundary (`daypart.blend`). At 05:50 night is at 0.83 and morning at 0.17; at 06:00 it is 50/50; at 06:15 morning plays alone. Each deck plays its part's family (the day of the year picks among the candidates, as for the room) at its part's tempo:
+
+| Part | Bed tempo | Loop length |
+|---|---|---|
+| morning | 82 bpm | 11.7 s |
+| midday | 88 bpm | 10.9 s |
+| afternoon | 78 bpm | 12.3 s |
+| evening | 70 bpm | 13.7 s |
+| night | 60 bpm | 16.0 s |
+
+### Level and gating
+
+The bed's level is `bed.gain` (default 0.8) × the master volume. Mute fades it out in about half a second and then closes the player. One SoX `play` process reads 16-bit stereo PCM from the mixer. If it dies, the mixer restarts it after 2 s; if it cannot start, the mixer retries every 30 s. Stems render on a separate thread (about 0.3 s for all four layers of a family), and the last 20 are cached as float16 (about 2.4 MB each).
+
+| Setting (`config.json` → `bed`) | Default | Effect |
+|---|---|---|
+| `enabled` | `false` | play the bed (`claudio bed on` / `off`) |
+| `gain` | 0.8 | bed level under the master volume (`claudio bed gain 0.6`) |
+
+`claudio bed status` shows the chord, each deck's family, tempo and blend weight, and each layer's level.
+
+> [!NOTE]
+> Recordings (`claudio record`) capture notes, not the bed. The bed needs numpy and SoX (`brew install sox`); without them the receiver runs without it.
+
+### Evidence: render, seams and level
+
+| Check | Result |
+|---|---|
+| Render time, all four layers of one family | 0.21–0.31 s |
+| Loop seam (jump at the wrap vs the largest step inside the loop) | 0.00–0.67 of the inner step for every family and layer: the wrap is never the largest step, so it cannot click |
+| 3-minute offline preview, evening (keys), level by phase | calm −31.8 dBFS RMS; working −23.2; busy −21.2; waiting on you −24.0; long quiet −30.9 |
+| Late-morning preview at 10:55 | bells 0.64 and wood 0.36, mid-blend toward midday |
+
 ## Paging
 
 A session that is waiting on you pages the room, so you keep up the work tempo without watching every window. Paging runs in the receiver's work tracker (`working.py`) and plays through the normal play path, so mute, master volume and the live key apply.
@@ -338,6 +422,8 @@ Net: about +6 dB on turns and alerts, and +8 to +10 dB on tool events.
 | `rooms.json` | `order`, `families`, `dayparts` | which presets form each family and which families each part uses |
 | `orchestra.py` | `LEVELS`, `COUNTER_PRE_AT`, `BELLS_AT` | how loud added parts are, and when they join |
 | `orchestra.py` | `ATTACK_S`, `RELEASE_S`, `RATE_FULL` | how fast the band swells and settles |
+| `config.json` | `bed.enabled`, `bed.gain` | the backing bed (see [The bed](#the-bed)) |
+| `bed.py` | `levels`, `LAYER_MIX`, `FAMILY`, `EBB_*` | how the bed answers the attention track, and each family's colour |
 | `config.json` | `otel.working.page_*` | when and how insistently a waiting session pages (see [Paging](#paging)) |
 | `daypart.py` | `PARTS`, `PROFILES` | the hours, and each part's colour |
 | `room_state.py` | `NOTE_MAKEUP` | the global level lift for voice notes |

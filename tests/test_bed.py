@@ -1,0 +1,208 @@
+import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
+import time
+import unittest
+from unittest import mock
+
+import numpy as np
+
+import bed
+import daypart
+
+A = (9, (1, 4, 9))
+E = (4, (4, 8, 11))
+NAMES = [p for fam in bed.rooms_mod.DEFAULT_ROOMS["families"].values() for p in fam]
+
+
+def at(hour, minute=0, yday=100):
+    return time.struct_time((2026, 4, 10, hour, minute, 0, 4, yday, 0))
+
+
+class AttentionTests(unittest.TestCase):
+    def test_the_pad_is_the_floor_and_layers_enter_with_intensity(self):
+        calm, busy = bed.levels(0.0), bed.levels(1.0)
+        self.assertGreater(calm["pad"], 0.5)
+        self.assertEqual((calm["bass"], calm["motion"], calm["sparkle"]), (0.0, 0.0, 0.0))
+        for k in bed.LAYERS:
+            self.assertGreaterEqual(busy[k], calm[k])
+        order = [next(i for i in np.linspace(0, 1, 101) if bed.levels(i)[k] > 0.05)
+                 for k in ("bass", "motion", "sparkle")]
+        self.assertEqual(order, sorted(order))              # bass, then motion, then sparkle
+
+    def test_a_waiting_session_makes_the_band_lean_back(self):
+        busy, waiting = bed.levels(0.9), bed.levels(0.9, waiting=1)
+        self.assertLess(waiting["motion"], busy["motion"] * 0.5)
+        self.assertLess(waiting["pad"], busy["pad"])
+
+    def test_trouble_rests_the_sparkle(self):
+        self.assertEqual(bed.levels(1.0, tense=True)["sparkle"], 0.0)
+
+    def test_a_long_quiet_ebbs_to_the_floor_but_never_silence(self):
+        pads = [bed.levels(0.0, quiet_s=q)["pad"] for q in (0, 180, 480, 780, 3600)]
+        self.assertEqual(pads, sorted(pads, reverse=True))
+        self.assertAlmostEqual(pads[-1], 0.6 * bed.EBB_FLOOR)
+        self.assertEqual(pads[0], pads[1])                  # the first 3 min do not ebb
+
+
+class DayBlendTests(unittest.TestCase):
+    def blend(self, h, m=0):
+        with mock.patch.object(daypart, "_local", return_value=at(h, m)):
+            return daypart.blend()
+
+    def test_one_part_between_boundaries(self):
+        self.assertEqual(self.blend(8), {"morning": 1.0})
+        self.assertEqual(self.blend(3), {"night": 1.0})
+
+    def test_boundaries_crossfade_over_half_an_hour(self):
+        self.assertEqual(self.blend(5, 50), {"night": 1 - 5 / 30, "morning": 5 / 30})
+        self.assertEqual(self.blend(6, 0), {"night": 0.5, "morning": 0.5})
+        w = [self.blend(17, m).get("evening", 0.0) for m in range(45, 60)]
+        w += [self.blend(18, m).get("evening", 1.0) for m in range(0, 15)]
+        self.assertEqual(w, sorted(w))
+        for h, m in ((10, 50), (14, 10), (22, 5)):
+            self.assertAlmostEqual(sum(self.blend(h, m).values()), 1.0)
+
+    def test_every_part_has_a_bed_tempo(self):
+        for prof in daypart.PROFILES.values():
+            self.assertTrue(55 <= prof["bed_bpm"] <= 100)
+
+
+class HarmonyTests(unittest.TestCase):
+    def test_chord_spec_follows_the_progression_and_the_key(self):
+        cfg = {"progression": {"enabled": True, "steps": ["E"], "step_s": 8, "t0": 0}}
+        self.assertEqual(bed.chord_spec(cfg, now=1000.0), E)
+        cfg["root_offset"] = 2
+        self.assertEqual(bed.chord_spec(cfg, now=1000.0), (6, (1, 6, 10)))
+
+    def test_a_modal_section_plays_the_scale_tonic_triad(self):
+        cfg = {"progression": {"enabled": False}, "scale_override": "A_dorian",
+               "conductor": {"enabled": False}}
+        self.assertEqual(bed.chord_spec(cfg, now=1000.0), (9, (0, 4, 9)))   # A minor
+
+    def test_voicings_stay_in_their_registers_and_the_chord(self):
+        for layer, lo, hi in (("pad", 48, 66), ("bass", 36, 54), ("motion", 57, 79), ("sparkle", 76, 93)):
+            notes = bed.voicing(layer, E)
+            self.assertTrue(all(lo <= m <= hi for m in notes), layer)
+            self.assertTrue(all(m % 12 in E[1] for m in notes), layer)
+        self.assertEqual(bed.voicing("pad", E)[0] % 12, 4)                   # root in the bass
+
+
+class StemTests(unittest.TestCase):
+    def test_stems_loop_seamlessly_at_the_bed_tempo(self):
+        for fam in ("wood", "air"):
+            for layer in bed.LAYERS:
+                stem = bed.render_stem(fam, layer, A, 70)
+                self.assertEqual(len(stem), bed.loop_frames(70))
+                self.assertAlmostEqual(float(np.abs(stem).max()), bed.STEM_PEAK, places=3)
+                inner = float(np.abs(np.diff(stem, axis=0)).max())
+                wrap = float(np.abs(stem[0] - stem[-1]).max())
+                self.assertLessEqual(wrap, inner, (fam, layer))
+
+    def test_renders_are_deterministic_and_fast(self):
+        t = time.time()
+        a = bed.render_stem("keys", "motion", A, 70)
+        self.assertLess(time.time() - t, 2.0)
+        self.assertTrue(np.array_equal(a, bed.render_stem("keys", "motion", A, 70)))
+        self.assertFalse(np.array_equal(a, bed.render_stem("keys", "motion", E, 70)))
+
+
+class FakeProc:
+    def __init__(self):
+        self.data = bytearray()
+        self.closed = False
+        self.stdin = self
+
+    def write(self, b):
+        if self.closed:
+            raise BrokenPipeError
+        self.data += b
+
+    def close(self):
+        self.closed = True
+
+    def terminate(self):
+        self.closed = True
+
+
+class MixerTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = {"bed": {"enabled": True, "gain": 0.8}, "master_gain": 0.5,
+                    "progression": {"enabled": True, "steps": ["A"], "step_s": 8, "t0": 0}}
+        self.t = [time.mktime((2026, 4, 10, 15, 0, 0, 0, 0, -1))]   # afternoon, no blend
+        self.procs = []
+        self.sig = {"intensity": 0.8, "quiet_s": 0.0, "waiting": 0, "tense": False}
+
+        def player():
+            p = FakeProc(); self.procs.append(p); return p
+        self.bed = bed.Bed(lambda: self.sig, load_config=lambda: self.cfg, clock=lambda: self.t[0],
+                           player=player, names=NAMES)
+
+    def settle(self, seconds=20.0):
+        for _ in range(int(seconds / 0.37)):
+            self.bed.control(0.37)
+            self.bed.render_pending(block=False)
+            for _ in range(bed.CONTROL_EVERY):              # as Bed.run does
+                self.bed._write(self.bed.mix_block())
+            self.t[0] += 0.37
+
+    def test_plays_through_one_player_with_every_layer(self):
+        self.settle()
+        self.assertEqual(len(self.procs), 1)
+        self.assertGreater(len(self.procs[0].data), 0)
+        deck = next(iter(self.bed.decks.values()))
+        self.assertIn(deck.family, ("strings", "keys"))                     # afternoon
+        self.assertTrue(all(l.stem is not None and l.gain > 0.05 for l in deck.layers.values()))
+        block = self.bed.mix_block()
+        self.assertGreater(float(np.abs(block).max()), 0.01)
+        self.assertLess(float(np.abs(block).max()), 1.0)
+
+    def test_a_chord_change_crossfades(self):
+        self.settle()
+        self.cfg["progression"] = {"enabled": True, "steps": ["E"], "step_s": 8, "t0": 0}
+        self.bed.control(0.37); self.bed.render_pending(block=False); self.bed.control(0.0)
+        pad = next(iter(self.bed.decks.values())).layers["pad"]
+        self.assertEqual(pad.key[2], E)
+        self.assertIsNotNone(pad.prev)
+        self.assertGreater(pad.xf, 0)
+
+    def test_mute_fades_out_then_closes_the_player(self):
+        self.settle()
+        self.cfg["muted"] = True
+        self.settle(5.0)
+        self.assertLess(self.bed.master, 1e-3)
+        self.assertFalse(self.bed.control(0.37))
+        self.bed._close()
+        self.assertTrue(self.procs[0].closed)
+
+    def test_disabled_never_starts_a_player(self):
+        self.cfg["bed"]["enabled"] = False
+        for _ in range(10):
+            self.assertFalse(self.bed.control(0.37))
+        self.assertEqual(self.procs, [])
+        self.assertEqual(self.bed.decks, {})
+
+    def test_master_and_bed_gain_scale_the_output(self):
+        self.settle()
+        loud = float(np.abs(self.bed.mix_block()).max())
+        self.cfg["bed"]["gain"] = 0.2
+        self.settle(5.0)
+        self.assertLess(float(np.abs(self.bed.mix_block()).max()), loud * 0.5)
+
+    def test_a_dead_player_is_restarted(self):
+        self.settle(3.0)
+        self.procs[0].closed = True
+        self.bed._write(self.bed.mix_block())
+        self.assertIsNone(self.bed.proc)
+        self.t[0] += 3.0
+        self.bed._write(self.bed.mix_block())
+        self.assertEqual(len(self.procs), 2)
+
+
+class SettingsTests(unittest.TestCase):
+    def test_off_by_default_and_clamped(self):
+        self.assertEqual(bed.settings({}), {"enabled": False, "gain": 0.8})
+        self.assertEqual(bed.settings({"bed": {"enabled": 1, "gain": 7}}), {"enabled": True, "gain": 1.0})
+        self.assertEqual(bed.settings({"bed": {"gain": "loud"}})["gain"], 0.8)
+
+
+if __name__ == "__main__":
+    unittest.main()
