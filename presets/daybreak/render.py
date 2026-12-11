@@ -4,7 +4,7 @@ daybreak — sample renderer (per-voice reverb read from preset.json).
 
 A dawn-bright, minimal palette: a curious music-box, warm rosewood marimba,
 sun catching on water (glass), soft warm blooms, and a low felt anchor.
-A major pentatonic @ A=432, additive only, never dreary.
+A major pentatonic, additive only, never dreary.
 
 Per-voice REVERB lives in preset.json under voices.<name>.reverb
 ({wet,decay,predelay_ms,brightness}) and is baked here. Per-voice DELAY is a

@@ -5,7 +5,7 @@ courtly — sample renderer (per-voice reverb from preset.json).
 A concert harp cascading through a sunlit hall while pizzicato strings dance
 underneath. Plucked strings both soft (harp, round and shimmering) and short
 (pizzicato, dry and bouncy) — elegant, cascading, regal but playful and bright,
-all sparkle and grace. A major @ A=432, additive only, never dreary.
+all sparkle and grace. A major, additive only, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

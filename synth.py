@@ -3,7 +3,7 @@
 Claudio Symphony — sample generator.
 
 Implements the SONIC_FRAMEWORK voice palette as pre-rendered WAV files.
-Pure numpy (no scipy). A=432 Hz, A Lydian, just-intoned drone bed,
+Pure numpy (no scipy). Concert pitch (A4 = 440 Hz), A Lydian, just-intoned drone bed,
 equal-tempered upper voices, FFT-convolved synthetic-IR reverb tail.
 
 Run once:  python3 synth.py
@@ -18,15 +18,15 @@ HERE = Path(__file__).resolve().parent
 # into its own samples/ folder. Falls back to the project-root samples/ dir.
 SAMPLES = Path(os.environ["CLAUDIO_SAMPLES_DIR"]) if os.environ.get("CLAUDIO_SAMPLES_DIR") else (HERE / "samples")
 
-# A = 432 Hz tuning. Equal-tempered upper voices off this root.
-A4 = 432.0
+# Concert pitch, A4 = 440 Hz. Equal-tempered upper voices off this root.
+A4 = 440.0
 def freq(midi):
     return A4 * (2 ** ((midi - 69) / 12.0))
 
 # Just-intoned drone fundamentals (frame says strict 3:2 between root and 5th)
-F_A1 = A4 / 8.0          # 54.0
-F_A2 = A4 / 4.0          # 108.0
-F_E3 = F_A2 * 1.5        # 162.0  (perfect fifth, just)
+F_A1 = A4 / 8.0          # 55.0
+F_A2 = A4 / 4.0          # 110.0
+F_E3 = F_A2 * 1.5        # 165.0  (just perfect fifth, 3:2)
 
 # ---------- helpers ----------
 

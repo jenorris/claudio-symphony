@@ -6,7 +6,7 @@ A major-tuned gamelan shimmering in tropical sunlight: bronze bells beating
 golden. Struck bronze metallophone bars with bright inharmonic partials and
 the characteristic paired-tuning shimmer-beat (two slightly-detuned strikes
 producing a slow golden amplitude beat). Sunny major gamelan — radiant,
-interlocking, joyful. A major @ A=432, additive only, never dreary.
+interlocking, joyful. A major, additive only, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here);
 per-voice DELAY is a live playback echo handled by event.py.

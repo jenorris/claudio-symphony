@@ -5,7 +5,7 @@ highland — sample renderer (per-voice reverb from preset.json).
 A pan flute breathing across a sunlit mountain meadow: round hollow breathy
 pipe tones with soft air-noise and gentle overblow. Highland/Andean calm —
 open, airy, peaceful but bright and uplifted, never lonely, never dreary.
-A major pentatonic @ A=432, additive only, hall reverb.
+A major pentatonic, additive only, hall reverb.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

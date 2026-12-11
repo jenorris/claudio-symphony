@@ -5,7 +5,7 @@ tinewarm — sample renderer (per-voice reverb from preset.json).
 A soft Rhodes electric piano glowing mellow and lo-fi cozy, tines humming in
 lamplight. Warm tine-keys with a soft bell-like attack and a mellow body, a
 gentle lo-fi haze laid over everything: plush, intimate, smiling, tender.
-A major pentatonic @ A=432, additive only (no FM), never dreary.
+A major pentatonic, additive only (no FM), never dreary.
 
 The Rhodes "tine" sound here is built additively: a strong sine fundamental,
 a warm octave, a soft bell-strike chime made of a few inharmonic partials with

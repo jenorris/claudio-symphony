@@ -5,7 +5,7 @@ glassbright — sample renderer (per-voice reverb from preset.json).
 Crystal singing bowls catching the sun, ringing pure and clear over still
 water. Frictionless glassy sine-pure tones with a faint inharmonic glassy
 shimmer that decays fast; ethereal yet wide-awake and joyful, never icy.
-Long bell rings, no buzz, all light. A major pentatonic @ A=432, hall reverb,
+Long bell rings, no buzz, all light. A major pentatonic, hall reverb,
 additive only.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
@@ -323,7 +323,7 @@ def voice_glassbreath(seed):
     breath = noise * breath_env
 
     # barely-there pure pre-ring: a faint high sine hinting the bowl wakes up
-    pre_f = 432.0 * (2 ** (rng.uniform(-1.0, 4.0) / 12.0))  # gentle drift, stays in air
+    pre_f = A4 * (2 ** (rng.uniform(-1.0, 4.0) / 12.0))  # gentle drift, stays in air
     pre = 0.12 * np.sin(2*np.pi*pre_f*t) * adsr(n, a=0.15, d=0.4, s_level=0.2, r=0.3)
 
     sig = 0.85 * breath + pre

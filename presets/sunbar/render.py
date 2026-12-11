@@ -7,7 +7,7 @@ Marimba and xylophone dancing in full sunshine: warm round rosewood bars
 bouncy marimba bass floor, a tumbling soft-mallet lead, a quick crisp counter
 line, a creamy woody tone, fast bright xylophone pings and flicks, a warm
 mallet-roll bloom, a shimmering wood-and-bar cluster, a near-dry woody tap, and
-a bouncy bright accent. A major pentatonic @ A=432, additive only, pure daylight.
+a bouncy bright accent. A major pentatonic, additive only, pure daylight.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

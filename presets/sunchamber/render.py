@@ -4,7 +4,7 @@ sunchamber — sample renderer (per-voice reverb from preset.json).
 
 Bright chamber strings: pizzicato sparkling and soft arco glowing, sunlit and
 gentle. A small string ensemble both plucked (dry bouncy) and bowed (warm soft
-swell) — elegant, warm-bright, tender, never severe. A major @ A=432, additive
+swell) — elegant, warm-bright, tender, never severe. A major, additive
 only, hall reverb character, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice

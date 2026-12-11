@@ -6,7 +6,7 @@ A mellow vibraphone glowing in a cozy lamplit room: warm struck-metal bars
 with a gentle motor tremolo, soft round mallets, a woody upright-bass thumb
 pluck walking underneath, bright bell-bar pings, a bowed-vibe bloom, a soft
 mallet-roll cluster, a muted time-keeping tap, and a happy little chirp.
-A major pentatonic @ A=432, additive only, late-evening but sunlit-warm.
+A major pentatonic, additive only, late-evening but sunlit-warm.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

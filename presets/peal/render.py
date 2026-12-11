@@ -8,7 +8,7 @@ partials and long bright tails. A low bourdon bell grounds the toll; mid and
 high handbells peal the melody and descant; a warm bell sings the sweet middle;
 tower-bell chimes ping; tiny top handbells flick and scatter with delay echoes;
 overlapping bell-tails bloom into a lush carillon wash; a change-ringing tumble
-shimmers; a damped tap pulses; a bright treble-bell chirps. A major @ A=432,
+shimmers; a damped tap pulses; a bright treble-bell chirps. A major,
 additive only, hall reverb, jubilant and never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice

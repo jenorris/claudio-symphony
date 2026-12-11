@@ -7,7 +7,7 @@ major sunlight. Many close strings per course give the santoor its shimmer —
 each course here is built additively as a small cluster of slightly-detuned
 sine "strings" struck together, with quick mallet flutter from fast-decaying
 inharmonic partials (all kept under ~5x and decayed fast, never buzzy, never
-FM). A Lydian @ A=432, radiant and cascading, devotional joy, never heavy.
+FM). A Lydian, radiant and cascading, devotional joy, never heavy.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

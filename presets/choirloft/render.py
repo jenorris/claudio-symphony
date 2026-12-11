@@ -5,7 +5,7 @@ choirloft — sample renderer (per-voice reverb from preset.json).
 Warm human voices singing oo and ah, angelic and bright, sunlight through
 stained glass. Soft additive vocal pads with formant warmth and gentle
 vibrato — ooh and ahh layered. Choir/angelic but joyful and major, radiant
-and human, never mournful. A major @ A=432, additive only, never dreary.
+and human, never mournful. A major, additive only, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

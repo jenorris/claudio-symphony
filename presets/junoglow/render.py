@@ -5,7 +5,7 @@ junoglow — sample renderer (per-voice reverb from preset.json).
 Soft analog synth pads breathing dreamy and warm, a Juno chorus shimmering in
 the sun. Warm Juno-style additive pads with gentle chorus shimmer and soft
 bleeps; plush and bright, retro-warm and optimistic, never cold or dark.
-A major pentatonic @ A=432, additive only, hall reverb, never dreary.
+A major pentatonic, additive only, hall reverb, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

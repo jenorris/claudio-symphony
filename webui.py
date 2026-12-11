@@ -259,7 +259,7 @@ def music_state():
         "conductor": conductor_state(raw),
     }
 
-# Note names by pitch class; A (pc 9) is Claudio's rendered root (A=432).
+# Note names by pitch class; A (pc 9) is Claudio's rendered root (A4 = 440 Hz).
 _NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 def root_offset_clamped(v):
     try: n = int(round(float(v or 0)))

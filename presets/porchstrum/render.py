@@ -5,7 +5,7 @@ porchstrum — sample renderer (per-voice reverb from preset.json).
 Banjo and ukulele plinking bright and playful on a sunny front porch.
 Plucked short-string folk tones: banjo (bright twangy ring) and ukulele
 (soft warm plink). Bouncy, grinning, cheerful — pure good-time.
-A major pentatonic @ A=432, additive only, never dreary.
+A major pentatonic, additive only, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

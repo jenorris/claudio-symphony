@@ -46,9 +46,9 @@ PPQ = 480
 TICKS_PER_S = 960.0                 # MIDI tempo fixed at 120 bpm: positions are seconds
 XFADE_S = 0.05
 GAIN = 0.5
-# The whole app is tuned to A = 432 Hz (synth.A4); General MIDI banks are at
-# 440. Every pitched channel gets a master fine-tune (RPN 1) of this many cents.
-TUNE_CENTS = 1200.0 * math.log2(synth.A4 / 440.0)        # -31.8
+# General MIDI banks play at A4 = 440 Hz. Every pitched channel gets a master
+# fine-tune (RPN 1) of this many cents so the bank matches synth.A4 (0 at concert pitch).
+TUNE_CENTS = 1200.0 * math.log2(synth.A4 / 440.0)
 TIMEOUT_S = 60.0
 
 # The bed's instrument names -> General MIDI programs (0-based)
@@ -151,7 +151,7 @@ def midi_file(notes, n):
     for k, ch in chan.items():
         trk += _vlq(0) + bytes([0xC0 | ch, PROGRAMS.get(k, 0)])
         for cc, val in ((101, 0), (100, 1), (6, tune >> 7), (38, tune & 0x7F), (101, 127), (100, 127)):
-            trk += _vlq(0) + bytes([0xB0 | ch, cc, val])          # RPN 1: fine-tune to A = 432
+            trk += _vlq(0) + bytes([0xB0 | ch, cc, val])          # RPN 1: fine-tune to synth.A4
     kits = {DRUMS[k][0] for *_, k in notes if k in DRUMS}
     if kits:
         trk += _vlq(0) + bytes([0xC9, min(kits)])

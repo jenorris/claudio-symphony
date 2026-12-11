@@ -7,7 +7,7 @@ nylon strings with warm woody body resonance and gentle fingertip noise:
 a round low bass string, a soft singing lead, a brighter counter-line,
 a thumb-plucked tone, a flute-pure harmonic chime, tiny string-flick
 sparkle, a strummed bloom, a rolled fingerstyle cluster, a soft body tap,
-and a tender little harmonic chirp. A major @ A=432, additive only,
+and a tender little harmonic chirp. A major, additive only,
 intimate and bright, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here);

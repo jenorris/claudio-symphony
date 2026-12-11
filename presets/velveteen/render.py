@@ -5,7 +5,7 @@ velveteen — sample renderer (per-voice reverb from preset.json).
 Warm bell-keys glowing through tape haze: a nostalgic celesta lullaby from a
 half-remembered summer. Soft celesta bell-keys with gentle tape wow and warm
 low-pass haze; Boards-of-Canada dreampop, hazy-bright like sunlight through old
-film, tender and happy. A major pentatonic @ A=432, additive only, never dreary.
+film, tender and happy. A major pentatonic, additive only, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

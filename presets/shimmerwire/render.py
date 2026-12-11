@@ -5,7 +5,7 @@ shimmerwire — sample renderer (per-voice reverb from preset.json).
 A hammered dulcimer cascading bright struck-wire shimmer, like rain on a tin
 sunroof at noon. Rapid struck-wire dulcimer tones, bright and ringing with
 overlapping metallic decay; cascading and shimmering, folk-bright and tumbling,
-pure daylit sparkle. A major pentatonic @ A=432, additive only, never dreary.
+pure daylit sparkle. A major pentatonic, additive only, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

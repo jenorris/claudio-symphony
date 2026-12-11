@@ -5,7 +5,7 @@ whittle — sample renderer (per-voice reverb from preset.json).
 A sunlit wooden desk that learned to sing: warm felt taps + knuckle knocks
 (dry, in-the-room) answered by a singing mallet, sweet celeste chimes, a soft
 bloom, a glowing pentatonic cluster, a bright chirp, and a breathing sub-bass.
-A major pentatonic @ A=432, additive only, never dreary.
+A major pentatonic, additive only, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

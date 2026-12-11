@@ -6,7 +6,7 @@ Bright steel pans ringing on a sunny beach: a deep round low-pan boom under a
 singing tenor-pan lead, a snappier ping-pan counter, a creamy double-second
 harmony, fast-decaying high pan pings, scattered top-pan sparkle, a rolled-pan
 bloom, a shimmering pan-roll cluster, a near-dry rim tap, and a bright island
-chirp. A major pentatonic @ A=432, additive only, never dreary — pure summer joy.
+chirp. A major pentatonic, additive only, never dreary — pure summer joy.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

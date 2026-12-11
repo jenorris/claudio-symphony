@@ -5,7 +5,7 @@ chapelbright — sample renderer (per-voice reverb from preset.json).
 Tubular bells ringing chapel-bright at high noon, chiming clear with no shadow.
 Bell-forward tubular chimes, struck and bright with clean harmonic partials and
 long shining tails, deliberately NO drone; chapel-bright and bell-led, clear and
-joyous, all light. A major @ A=432, additive only, never dreary.
+joyous, all light. A major, additive only, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

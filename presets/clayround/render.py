@@ -5,7 +5,7 @@ clayround — sample renderer (per-voice reverb from preset.json).
 A sweet ocarina singing round clay-flute melodies over a warm hill at
 dusk-bright. Round hollow ocarina tones, pure and soft-edged with a warm
 woody breath; sweet clay-whistle melodies, gentle and rounded, folk-bright
-and tender, never thin. A major pentatonic @ A=432, additive only, room
+and tender, never thin. A major pentatonic, additive only, room
 reverb, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice

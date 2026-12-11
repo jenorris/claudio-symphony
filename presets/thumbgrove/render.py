@@ -8,7 +8,7 @@ mbira/kalimba groove — hypnotic, joyful, African-sunlit, never harsh. A low
 gourd-resonated bass heartbeat, interlocking lead tines in cross-rhythm, a
 sweet muted tone, a bright chime ping, scattered seed-pod sparkles, a bowed-
 gourd bloom, a hocketed tine cluster, a dry calabash knuckle tap, and a happy
-buzzing chirp up top. A major pentatonic @ A=432, additive only, never dreary.
+buzzing chirp up top. A major pentatonic, additive only, never dreary.
 
 Per-voice REVERB lives in preset.json voices.<name>.reverb (baked here); per-voice
 DELAY is a live playback echo handled by event.py.

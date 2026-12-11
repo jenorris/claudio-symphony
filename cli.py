@@ -1538,7 +1538,7 @@ def _clamp_root(v):
     return max(-6, min(6, n))
 
 def cmd_root(args):
-    """Set the global live transpose off A (the rendered A=432 root). Re-keys
+    """Set the global live transpose off A (the rendered root, A4 = 440 Hz). Re-keys
     every voice (and the drone) instantly, no re-render. The web 🎤 Listen mode
     drives this from your mic. Usage: claudio root <note|±semitones|off|show>."""
     if not args or args[0] in ("show", "status", "current"):
