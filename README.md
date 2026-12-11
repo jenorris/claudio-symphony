@@ -1,331 +1,110 @@
-# Claudio Symphony 🎼
+# Claudio Symphony
 
-> **This is a fork.** Claudio Symphony was created by **[rmtbb](https://github.com/rmtbb)** — the original lives at **[rmtbb/claudio-symphony](https://github.com/rmtbb/claudio-symphony)**, and all the music, presets, and design are theirs. This fork grafts in **Ryan Decker**'s ([@allaspectsdev](https://github.com/allaspectsdev)) open PR [rmtbb/claudio-symphony#2](https://github.com/rmtbb/claudio-symphony/pull/2), "Harden web hooks and concurrent state" (authenticated loopback-only web console, path-traversal guards, cross-process state locking, preset import/export/undo, cache controls, no auto `pip install`), merged onto upstream `main` with its Codex and Gemini support intact. Please send improvements upstream.
->
-> **What this fork is for: an OpenTelemetry sink.** The sound engine reads one normalized, OpenTelemetry-shaped event (`spans.SpanEvent`), and the supported input is a local OTLP/HTTP receiver (`claudio otel`) behind an OpenTelemetry collector. Agents instrumented with the [GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai) (`invoke_agent`, `execute_tool`, `gen_ai.conversation.id`) map with no configuration. To keep that path clean, the fork removes the Claude Code and Codex plugin and marketplace bundles and the `claudio install` hook installer. The hook-payload normalizer (`hook_adapter.py`, fed through `event.py` on stdin) stays, so upstream can still adopt the adapter split without the removals.
+Ambient music that follows your coding agents. Each tool call, sub-agent return and finished turn becomes a note in one shared, in-key room, and an optional backing track turns the working day into a slow, generative song. You learn to hear which session is busy, which has finished, and which is waiting on you, without looking.
 
-> **Hear your coding-agent sessions.** Every tool call, file edit, and finished turn becomes a soft, in-key sound: ambient music driven by your agents' OpenTelemetry traces.
+> **This is a fork.** Claudio Symphony was created by [rmtbb](https://github.com/rmtbb), and the original lives at [rmtbb/claudio-symphony](https://github.com/rmtbb/claudio-symphony). The 36 presets and their sound design are rmtbb's. This fork adds Ryan Decker's ([@allaspectsdev](https://github.com/allaspectsdev)) hardening work from [rmtbb/claudio-symphony#2](https://github.com/rmtbb/claudio-symphony/pull/2), an OpenTelemetry input, the conductor and orchestra, the backing track, paging, and the status page. See [Credits](#credits).
 
-Claudio listens to lifecycle hook events and turns them into generative, always-in-key ambient music. Twenty tool calls in three seconds become one soft blur of tones, not twenty separate dings — because that's the difference between music and Slack notifications.
+Status: alpha, macOS only.
 
-It is **not** a notification system. It's a room your agent session is happening inside. After about twenty minutes you stop hearing it as *music* and start hearing it as *the room* — and the room moves with your work.
+## How it sounds
 
-![Claudio web console — a living constellation of voices that bloom in real time as an agent works](docs/web-console.png)
-> *The `claudio web` console: each voice is a glowing orb that lights up the instant your agent triggers it. Tune everything live; switch any of 36 presets with a click.*
+- **Every note is in key.** Event notes and the backing track share one key (A, at concert pitch A4 = 440 Hz) and follow the same chord at the same moment. Over a chord the event notes draw from that chord's tones and a five-note scale that suits it, so a burst of twenty tool calls blurs into one soft figure rather than twenty separate pings.
+- **Rare events are prominent; common ones are quiet.** A tool call is a soft pluck. A sub-agent return is a bell. A finished turn is a slow bloom that you notice because it happens every few minutes, not every few seconds.
+- **Several sessions make one band.** Each active session takes a part: lead, counter-melody, bass or bells. A second terminal adds a voice to the same piece instead of starting a second piece.
+- **The music carries state.** When a session stops to ask you something, a short, learnable rising figure plays, and repeats with longer gaps until you answer. When every session has gone quiet, a soft swell nudges you, alternating tonic and dominant. When the work keeps failing, the next section turns to A minor; when it recovers, it comes home.
 
----
+## The backing track
 
-## ⚡ Quick start
+Off by default (`claudio bed on`). It plays a 16-bar song in AABA form (two four-bar A sections, a contrasting bridge, and A again), one chord per bar, with a composed melody that rests at the end of each eight-bar period and closes on the last A.
 
-```bash
-uv tool install git+https://github.com/jenorris/claudio-symphony.git   # or pipx; brings numpy
-claudio setup              # render the sound library once
-claudio otel install       # macOS: receiver as a login service (elsewhere: claudio otel start)
-```
+| Style | Character | Tempo |
+|---|---|---|
+| `ambient` | Sustained pads, slow motion, no beat | ♩ = 60–88 |
+| `village` | Folk lilt: plucked melody with ornaments, oom-pah bass | ♩ = 80–100 |
+| `cafe` | Bossa nova: nylon guitar and rim on the bossa clave, upright bass | ♩ = 104–126 |
+| `lofi` | Rootless seventh chords on electric piano, swung 16ths, tape wobble | ♩ = 72–86 |
+| `pulse` | A steady pulse that takes over after 20 busy minutes | ♩ = 92–108 |
+| `auto` | Follows the day: village mornings, cafe at midday, ambient afternoons, lofi evenings | — |
 
-Then add one exporter to your OpenTelemetry collector (see [OpenTelemetry input](#-opentelemetry-input)) and start an agent session. **`claudio doctor`** checks Python, numpy, the audio player, rendered sounds and the receiver.
+Tempos run fastest at midday and slowest at night.
 
----
+Progressions are drawn from a small, conventional set, all in A: the I–V–vi–IV "pop" progression, doo-wop (I–vi–IV–V), Pachelbel's Canon (I–V–vi–iii–IV–I–IV–V), a lo-fi ii–V–I–vi, and the Andalusian cadence (i–♭VII–♭VI–V) for dark sections. Each has its own bridge that enters on a new chord and turns back to the A section by a falling fifth. Seventh chords take their added notes from the key, so iii in A major is C♯m11 rather than a C♯m9 with a foreign D♯, and the Andalusian's V is E7♭9.
 
-## ✨ Why you'll love it
+The day parts follow your local sunrise and sunset. With weather on, rain and snow add texture and temperature shades the timbre. With FluidSynth installed, the backing track can use a General MIDI SoundFont for real instruments; otherwise it uses its own additive synthesis.
 
-- 🎧 **It's calm, not noisy.** No beeps, no buzzes, no notification DNA. Soothing tones, soft mallets, distant bells — everything tuned to the same key (A = 432 Hz) so it never clashes, no matter how fast your agent is moving.
-- 👂 **You can *hear* what your agent is doing.** A pluck for a tool call, a chime when a sub-agent returns, a slow bloom when a turn finishes. Without looking, you know whether it is grinding, waiting, or done.
-- 🪟 **Hear every session at once.** Running five agents or terminals? Give each project its own room. Now the chord of your whole workspace is audible — you can tell the quiet one finished and the busy one hit an error, eyes closed.
-- 🎹 **36 presets, each a complete world.** Sunlit music box, lush cathedral, near-silent rainfall, plucked koto, vibraphone lounge, handbell carillon, Rhodes warmth… switch live, mid-session, with one command.
-- 🖥️ **A console you'll leave open just to watch.** A living constellation of your voices blooms in real time as your agent plays them — and the canvas *narrates the work*: a finished turn breaks across the screen as a slow wave of light, a sub-agent return is a smaller echo, "needs you" pulses the edges. Five physics-driven views (orbs that nudge each other, ripples, ribbons, a particle current, orbiting stars). Click an orb to hear it; drag a slider to tune.
-- 🎤 **It jams with the room.** Hit **Listen** and Claudio detects what you're humming — or what music you're playing — and re-keys its whole palette to match, live. Put on headphones, enable **mic monitor**, and your own voice or instrument comes back drenched in Claudio's reverb and delay: you're not listening to your agent anymore, you're *in the band with it*. Turn on a chord progression and the room cycles changes underneath you while you play.
-- 🎚️ **Tune everything, or nothing.** Sensible defaults out of the box — or open the TUI / web panel and shape every voice, reverb tail, and event mapping to taste.
-- 🪶 **Light & local.** Pure Python and numpy. One small background receiver on your machine; nothing about your sessions leaves it. The only network calls are opt-in: weather (`claudio weather on`, one request every 30 minutes with your location rounded to about 10 km) and the SoundFont download (`claudio bed soundfont fetch`).
-
----
-
-## 🎧 Listen first
-
-Pick the room you want to work in. **`whittle` is the default** — warm wooden taps and celeste chimes, no drone, with a gentle four-chord cycle turning underneath. Switch any time, live, no restart:
+## Quick start
 
 ```bash
-claudio preset use cathedral
+uv tool install git+https://github.com/jenorris/claudio-symphony.git   # or pipx; installs numpy
+claudio setup              # render the sample library once (a few minutes)
+claudio otel install       # run the receiver as a macOS login service
+claudio bed on             # optional: the backing track (needs SoX: brew install sox)
+claudio web                # the status page
 ```
 
-A few of the flagship rooms:
+Then point an OpenTelemetry collector at the receiver (see [OpenTelemetry input](#opentelemetry-input)) and start an agent session. `claudio doctor` checks Python, numpy, the audio player, the rendered samples and the receiver.
 
-### 🪵  `whittle` — the default one
-> *Warm felt taps and knuckle knocks on a wooden desk, answered by celeste chimes and a singing kalimba-mallet over a soft sub-bass. A-major pentatonic — cozy, tactile, never harsh.*
+**Requirements:** macOS, Python 3.9+ with numpy, about 250 MB for rendered samples. Optional: SoX (`play`) for the backing track, FluidSynth for SoundFont instruments.
 
-The room every fresh install wakes up in — on Claude Code, Codex, and Gemini CLI alike. Dry, in-the-room wood carries the tool calls; bright melodic voices float above it; the bass grounds it without ever turning dark or busy. Out of the box the four-chord pop cycle (A–E–F♯m–D) turns slowly underneath, so a long session quietly becomes a song.
+## The status page
 
-### 🌳  `meadow` — the happy one
-> *Wooden felt-mallets and kalimba in a sunlit room. A-major pentatonic — universal happy mode, no possible dissonance.*
+`claudio web` opens a local page on `127.0.0.1:8788` that answers "what is playing, and why?":
 
-Bright, satisfying, soft attacks. The "thock" of felt on wood for tool calls, kalimba tines for file edits, a small bird-chirp for shell commands, a 9-second major-triad bloom when the agent finishes. Like a music box in a sunny room.
+- the current chord, the key, and the bar within the AABA form, with the form's chords spelled in the sounding key
+- the backing track's style, day part and tempo, and the weather when it is on
+- **who is waiting on you**, for how long, and why (a permission prompt, a question, a plan to approve)
+- the active sessions and the part each plays
 
-### 🏛️  `cathedral` — the lush one
-> *Modal drone bed with a full event palette. Eight voices. Always-on. The Eno / Budd / Frahm lane.*
+Six controls: sound on/off, volume, backing track on/off, style, weather on/off, and next room. Everything else is in the CLI. The page loads nothing from the internet, and every API call needs a per-start random cookie.
 
-A low drone never stops. Soft felt-piano notes resolve as tools complete; faint airy tones pass by during bash commands; a tuned bell rings when a sub-agent finishes. Nothing has a melody, nothing repeats — the room just moves with the work.
-
-### 🌧️  `rainfall` — the quiet one
-> *Sparse drops in a still room with rare long blooms. Silence is the canvas.*
-
-Most of the time you hear nothing. PostToolUse plays a tiny 250 ms drop — a single bead of water on a still pond. Once a minute or two, a 25-second pad blooms in the distance and recedes. Late-night, deep-focus, almost-silent.
-
-### 🎋  `koto` — the contemplative one
-> *Plucked silk strings and a temple bowl in the A In-Sen scale. Spare, deliberate, like working through a tea ceremony.*
-
-A different emotional space from the bright A-major family — minor-leaning, Japanese, unhurried. Koto for melody, bowl for sustains, mokugyo (wooden fish) for accents.
-
-### 🌌  …and 36 more
-Crystal glass bowls (`glassbright`), vibraphone (`lounge`), handbell carillon (`peal`), steel pan (`isleshine`), hammered dulcimer (`shimmerwire`), Rhodes EP (`tinewarm`), vocal-oo choir (`choirloft`), nylon guitar (`courtyard`), ocarina (`clayround`), santoor (`sunraga`), and many more — each a complete, render-tested room.
-
-> **Hear them all in seconds:** `claudio audition` walks every preset on your speakers, or open the web panel and click ▶ on any card.
-
----
-
-## 👂 Hear all your sessions at once
-
-This is the part you didn't know you wanted. Claudio routes sound **per session**, with three lookup tiers (most specific wins):
-
-1. **Session pin** — `claudio session pin <id> cathedral` → that one terminal, forever
-2. **Rule** — `claudio rule add '*' cathedral --attr deployment.environment.name=home` → every session whose spans carry that attribute (directory rules, `claudio rule add "/Users/me/quiet*" rainfall`, apply to hook payloads that carry a cwd)
-3. **Global default** — `claudio preset use whittle` → the catch-all
+## Everyday commands
 
 ```bash
-claudio sessions
-#  #  sid       pin  preset      ago    src       cwd
-#  1  33159931       whittle     0m     default   ~/Projects/shipping-app
-#  2  ab12cd34  📌    rainfall    3m     pin       ~/Projects/quiet-stuff
+claudio off | on                 # silence everything / restore
+claudio volume 0.4               # master level
+claudio bed style auto           # ambient | village | cafe | lofi | pulse | auto
+claudio bed status               # the chord, the day blend and each layer's level
+claudio chords                   # the chord cycle; `claudio chords list` for the presets
+claudio chords canon             # cycle Pachelbel's Canon; `claudio chords A E F#m D` for your own
+claudio scale use A_dorian       # play events in a mode instead (turns the chord cycle off)
+claudio preset use cathedral     # switch the room's instruments, live
+claudio audition                 # hear every preset, then pick one
+claudio sessions                 # active sessions and their parts
+claudio weather on               # weather textures (one Open-Meteo request every 30 min)
+claudio daylight                 # today's sunrise, sunset and day-part boundaries
+claudio help                     # everything else
 ```
 
-Give your noisy refactor a different voice than your delicate prod fix, and the two coding sessions become *audibly* distinct. You stop alt-tabbing to check on them — you just *hear* which one needs you.
+## Presets
 
----
+A preset is a set of rendered instruments plus a map from agent events to voices. 36 ship. A few:
 
-## 🖥️ The web control panel
+| Preset | Instruments | Pitch set |
+|---|---|---|
+| `whittle` (default) | felt taps and knuckle knocks on wood, celesta, kalimba, soft sub-bass | A major pentatonic |
+| `meadow` | felt mallets on wood, kalimba | A major pentatonic |
+| `cathedral` | felt piano over a low drone, tuned bell | A Lydian |
+| `rainfall` | single water drops, a rare distant pad | A Lydian |
+| `koto` | plucked koto, temple bowl, mokugyo | A in-sen (A B♭ D E G) |
+| `lounge` | vibraphone, upright bass | A major pentatonic |
+| `peal` | handbells and a bourdon bell | A major |
+| `sunchamber` | chamber strings, arco and pizzicato | A major |
 
-```bash
-claudio web      # opens a local, no-deps control panel in your browser (lite page; full console at /full)
-```
+The pentatonic presets avoid half steps and tritones, so their notes sit together gently in any combination. All presets are rooted on A, so you can switch mid-session without a change of key. To make your own, see [docs/CREATING_PRESETS.md](docs/CREATING_PRESETS.md).
 
-A "warm nocturne observatory" you'll actually want to leave open:
+## OpenTelemetry input
 
-- 🌠 **A living constellation** — each voice is a glowing orb in a slow-drifting galaxy that **blooms in real time** the instant your agent triggers it — and when one bursts, it *pushes* its neighbours, so the whole sky wobbles like one fabric. Watch your session play itself.
-- 🌊 **Five ways to watch** — hover the canvas for the ✦ ◍ ≈ ❋ ✸ switcher: the orb **constellation** (orbs bloom and nudge their neighbours), a **still pond** of ripples, **flowing tides** of silk ribbons, a **flow field** that sprays particles into a drifting current, and **gravity** where each voice is a star and sounds fling orbiters that slingshot around it — all real-time physics.
-- ✨ **The light reacts to the work** — on top of every view, the moments that matter announce themselves: when your agent **finishes a turn** a luminous shockwave rolls out across the canvas; a **sub-agent** returning is a quieter ripple; a **notification or permission request** glows the edges; session start sweeps, session end fades. Tool calls stay calm, so the big beats land. You can feel the shape of a session from across the room.
-- 🎚️ **Tune anything live** — per-voice gain, reverb, echo; remap any event; switch presets; set per-session rules — all written to the same files the CLI and hooks read, so every change is instant.
-- 🔊 **The Sounds tab puts cause and effect in one view** — "your agent does this → you hear that" up top, the full voice rack right below. Hover any event and hit **✎** to jump straight to that voice's controls; clicking a constellation orb does the same. Three tabs total: **Sounds · Music · Setup**.
-- 🔭 **Browse 36 presets** in a searchable gallery, audition with one click.
-- 🎵 **Music tab** — global scale override, quantize-to-tempo, and a live **root-note** readout.
-- 🎶 **Chord progressions** — cycle the whole room through the four-chord pop song (I–V–vi–IV), doo-wop, the Andalusian cadence, Pachelbel's Canon, or a lo-fi ii–V–I–vi — or build your own from thirteen chords. The live chord glows in the Music tab and sweeps toward the next change. No daemon, no clock process: the chord is pure wall-time math, so every session and the browser always agree on where you are in the cycle. The drone holds its A pedal underneath — the classic ambient move — or flip **Drone follows chords** (Setup tab, `claudio drone follow on`) and the bed walks the progression's roots with you. And if you've mic-jammed to a new key, the whole progression transposes too. The pop cycle is on out of the box; `claudio chords off` returns the room to a static A. CLI: `claudio chords pop`, `claudio chords Am F C G`, `claudio chords every 12`, `claudio chords off`.
-- 🎤 **Jam with the room** — hit **Listen** and Claudio tunes its key to whatever's around you. (See below.)
-- 🎨 **Make it yours** — the **⋯ → Options** menu re-skins the whole console to any accent color (six presets or a custom hue — orbs, glows, sparklines, everything), and sets headphone mode, mic monitoring, and how lively the constellation feels. Saved per-browser.
+Claudio listens for OTLP/HTTP JSON on `127.0.0.1:4319`. Agents instrumented with the [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai) need no configuration:
 
-Pure Python standard library on the backend (`127.0.0.1` only), Fraunces + Hanken + Space Mono on the front. No build step, no node_modules.
-
-### 🎤 Listen — jam with the room
-
-Hit **🎤 Listen** in the top bar and Claudio starts singing along with whatever's happening around your computer. It listens through your mic and **detects the note you're humming** — or the key of the music you're playing, a guitar, a piano down the hall — and **re-keys its entire palette to match, live**. Hum a note and watch the button flip to it; put an album on and Claudio slides into its key. The whole room shifts with you; nothing re-renders, so it's instant. Turn the **drone bed** on (Setup tab, or `claudio drone on`) and it's the best part: the bed **bends to your voice within about half a second** — hum a new note and hear the room's foundation lean over to meet you.
-
-**Tap to latch it on** (it keeps listening until you tap again), or **press-and-hold to jam only while held** — handy for grabbing one note and letting go. Either way, **turning Listen off restores the key you were in before** — the mic is a live performance mode, not a permanent setting. The on-button readout shows the note it's settled on and only changes when one note clearly wins, so it reads steady instead of twitchy.
-
-It stays out of its own way without any audio routing or extra dependencies: Claudio is sparse and ambient, so it **listens in the gaps** between its own notes (ignoring the ~0.4s right after it plays), runs a noise gate so quiet hiss is ignored, and only commits to a note that *holds steady* for a beat. If it ever does catch its own tail, that just re-affirms the key it's already in — so it settles instead of drifting. Pitch detection is plain Web Audio autocorrelation in the browser; the mic stream is released the moment you toggle it off.
-
-> Set the key by hand too: the **Root note** field in the Music tab (↺ back to A), or `claudio root C` / `claudio root -2` / `claudio root off` from the CLI. Heads-up: an always-on drone preset (e.g. `cathedral`) gives the mic fewer gaps to listen in — the bright, sparse presets jam most readily.
-
-**🎧 Headphone mode — the real jam setup.** Wearing headphones? Tell Claudio in **⋯ → Options** and Listen gets sharper: with the output in your ears the mic physically can't hear Claudio, so the listening-in-the-gaps filter switches off entirely and it tracks you continuously. Then flip on **Mic monitor** — mic passthrough with **Claudio's reverb and delay on your own voice or instrument**, straight into your headphones. You're processed into the same room Claudio is playing in, and now you can actually **jam with your Claudio**: it follows your key, you ride its texture. A **Monitor space** slider runs dry ↔ drenched. Monitoring is headphones-only by design, so it can never feed back through your speakers, and none of it leaves the browser.
-
-**Take it further: jam over changes.** Turn on a [chord progression](#-the-web-control-panel) (Music tab → Chord progression, or `claudio chords pop`) while Listen and the monitor are running — Claudio cycles the four-chord song (or your own changes) underneath you, in your key, while your voice floats through its reverb. A coding-session ambient system is now, quietly, a backing band.
-
----
-
-## 🎙️ Record & share your sounds
-
-Found a preset + workflow that sounds *amazing*? Capture it and show it off.
-
-```bash
-claudio record           # record 30 seconds (the default)
-claudio record 120       # record up to 5 minutes (300s max)
-claudio record --drone   # add a faded drone bed for a more song-like clip
-claudio record stop      # finish early and save right now
-claudio record list      # see your saved clips
-```
-
-Here's the neat part: because Claudio already knows every sound it plays, recording **doesn't touch your mic or system audio** — it mixes the *exact* samples back into one clean track. Only Claudio, no room noise, no other apps, no virtual-audio-device setup. Clips land in `recordings/` as a `.wav` plus a small `.m4a` for easy sharing.
-
-**Optional drone bed.** The drone stays **off** for everyday use, but recordings can opt into one (`--drone`, or the toggle in `claudio web`). It lays a low, A-rooted drone under the clip and **fades it in and out**, so the take feels like one cohesive piece rather than scattered sounds. Off by default — it's there when you want body, gone when you don't.
-
-Prefer buttons? Hit **● Rec** in `claudio web` — pick a length, optionally flip on the drone bed, go work in your sessions, and grab the clip with a built-in player and download link.
-
-**🎬 Session mini-tracks — replay your workflow.** Every agent session is quietly captured as a tiny **symbolic timeline** (a few KB of JSON — just *what happened, when*, no audio). In `claudio web`, each session in the left rail gets a **heavy-traffic sparkline** (see the dense, bursty stretches at a glance) and a **▶ replay** button. Replay re-runs your actual workflow as music through *any* preset — so you can audition the same session across presets and tune until it sounds great. Idle gaps are compressed so the busy parts stay punchy. Then **● render WAV** bounces it to a shareable clip, or **⤓ score** saves the tiny `.score.json` (far lighter to share than a WAV, and replayable anywhere). From the CLI: `claudio replay list`, `claudio replay <session|latest> [--preset X] [--tempo 1] [--loop] [--render]`.
-
-> **Share it! 🎧** Post your clip with the preset name so others can hear how their sessions could sound. The more sounds people share, the richer Claudio gets — and if you tune a combination you love, [open a PR with the preset](#-make-your-own-preset) too.
-
----
-
-## 📦 Install
-
-### Isolated CLI with `uv` or `pipx` (recommended)
-
-Install straight from GitHub into its own environment. This installs numpy, keeps Claudio out of your system Python, and puts `claudio` on your PATH:
-
-```bash
-uv tool install git+https://github.com/jenorris/claudio-symphony.git
-# or: pipx install git+https://github.com/jenorris/claudio-symphony.git
-
-claudio setup              # migrate legacy data + render sounds
-claudio otel install       # macOS login service; or `claudio otel start` for this login only
-```
-
-Upgrade with `uv tool upgrade claudio-symphony` (or `pipx upgrade`), then run `claudio otel install` again so the login service points at the new interpreter. Claudio supports Python 3.9+. Current pipx needs 3.10+, so use `uv` on a 3.9-only machine.
-
-### From a clone
-
-```bash
-git clone https://github.com/jenorris/claudio-symphony.git
-cd claudio-symphony
-python3 install.py         # check deps + render samples + write starter config
-./bin/claudio otel install # or ./bin/claudio otel start
-```
-
-### Run the receiver
-
-- **macOS:** `claudio otel install` writes `~/Library/LaunchAgents/com.claudio-symphony.otel.plist` and loads it.
-  - The receiver starts at login and restarts if it crashes.
-  - `claudio otel stop` stops it until the next login or `claudio otel start`.
-  - `claudio otel uninstall` removes the service.
-  - The log is at `~/Library/Logs/Claudio/otel.out`.
-- **Linux:** run `claudio otel start` from your session startup, or wrap `python3 otlp_adapter.py --port 4319` in a systemd user unit.
-
-Other sources can still drive the engine directly. Pipe an agent-hook JSON payload into `event.py` on stdin (`hook_adapter.py` normalizes Claude Code, Codex and Gemini CLI names), or POST OTLP JSON. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
-
-> **👉 There's a full UI.** Run **`claudio web`** to open the lite page (sessions, default preset, random-per-session toggle, volume, mute). The full control panel is at **`/full`**: a live constellation of your voices where you can tune everything, browse and switch all 36 presets, build your own, and record clips. No build step, runs locally on `127.0.0.1`. See [The web control panel](#️-the-web-control-panel).
-
-**Requirements**
-- 🖥️ **macOS or Linux.** Claudio auto-detects the best audio player on your system (override with `CLAUDIO_PLAYER`):
-  - 🍎 **macOS** — built-in `afplay`. Nothing to install; full quality.
-  - 🐧 **Linux** — `ffplay` (from `ffmpeg`) for full quality; falls back to `mpv` / `sox` / `pw-play` / `paplay` / `aplay`. `sudo apt install ffmpeg` (or your distro's equivalent) recommended.
-- 🐍 Python 3.9+ with **numpy** — still the only Python dependency. (Players are auto-detected, never auto-installed.)
-- 💾 ~250 MB free for generated samples (one-time render, then static)
-
-Pitch micro-tuning is native on afplay/ffplay/mpv/sox; on volume-only backends (`pw-play`/`paplay`) it's reproduced by an offline numpy pre-render in Claudio's platform cache, so it still works everywhere.
-
-All mutable data lives outside the checkout in the platform-standard config, data, state, cache, and log directories. Set `CLAUDIO_HOME=/path` for a portable installation, or run `claudio migrate` to copy data from an older checkout-local installation without deleting the originals.
-
-For a manual clone, add `alias claudio='~/path/to/claudio-symphony/bin/claudio'` to your shell profile. The `uv`/`pipx` installation needs no alias.
-
----
-
-## 🎛️ Use it
-
-```bash
-claudio status                          # what's installed and active
-claudio preset list                     # see all 36 presets
-claudio preset use cathedral            # switch live (no Claude restart)
-claudio preset diff cathedral           # inspect edits from the shipped baseline
-claudio preset undo cathedral           # undo the most recent preset edit
-claudio preset export cathedral room.json
-claudio preset import room.json my-room
-claudio cache status                     # generated sounds, pitch cache, and limit
-claudio cache limit 512                  # trim oldest generated rooms above 512 MB
-claudio cache clear preset cathedral     # settings stay; sounds render again on demand
-claudio off / claudio on                # silence everything / restore
-claudio web                             # the browser control panel
-claudio tune                            # interactive terminal tuner (TUI)
-claudio audition                        # hear every preset, then pick one
-claudio test                            # walk every voice in the active preset
-claudio volume 0.4                      # master gain
-claudio coffee                          # ☕ support the project (see below)
-```
-
-### `claudio tune` — the interactive tuner
-
-```
-─────────────── claudio tune ─────────────────────────────────
- preset: meadow   master: ▰▰▰▰▰▱▱▱▱▱ 0.55              ✓ saved
-─ Voices — [gain]  press t for mioi ──────────────────────────
- ▶ mallet     gain ▰▰▰▰▰▱▱▱ 0.55  mioi ▰▰▱▱ 0.35s
-   kalimba    gain ▰▰▰▰▰▱▱▱ 0.50  mioi ▰▰▱▱ 0.30s
-   bloom      gain ▰▰▰▰▰▱▱▱ 0.55  mioi ▰▰▰▰ 10.00s
-─ Events ─────────────────────────────────────────────────────
-   PreToolUse              → wood
-       · Bash              → bird
-   PostToolUse             → mallet
-       · Edit              → kalimba
-       · on_failure        → chime
-   Stop                    → bloom
-─ TAB pane │ ↑↓ row │ ←→ value │ SPC play │ s save │ q ──────
-```
-
-Arrow keys move sliders, SPACE previews, `s` saves, `q` saves + quits. Changes are live — the next event picks them up without restarting your agent.
-
-### Power-user CLI
-
-```bash
-claudio voice mallet gain 0.45            # per-voice gain in the active preset
-claudio voice mallet mioi 0.5             # rate-limit (min seconds between hits)
-claudio map PostToolUse:Edit pluck        # remap by tool
-claudio map PostToolUse:on_failure -      # silence the failure variant
-claudio scale use A_lydian                # global scale override
-claudio root C                            # live-transpose the whole room (root off → back to A)
-claudio chords pop                        # cycle the four-chord song (chords Am F C G · every 12 · off)
-```
-
----
-
-## 🎨 Make your own preset
-
-**The easy way — build one in the browser.** Open `claudio web`, hit **✚ Build a preset**, and you get a palette of *every voice from all 36 presets*. Audition any sound with ▶, pick the ones you love, name it, and hit Create — Claudio copies those samples into a new, self-contained preset that works everywhere instantly (start blank, or duplicate an existing preset and add to it). No code, no render step.
-
-- **Swap a single sound** — in the Sounds tab, the **↺** button on any voice lets you replace just that one sound with any voice from any preset, keeping its level, echo, and event mappings.
-- **Manage your presets** — custom presets you build get **rename** (✎) and **delete** (🗑) right on their gallery card; the 40 shipped presets are protected and can't be deleted.
-- **Move and recover your presets** — Setup → Preset actions can import/export portable JSON, browse automatic edit history, restore any snapshot, or undo the latest change.
-- **Control disk use** — Setup → Generated audio cache shows what sounds consume, sets a soft cap, trims the oldest rendered rooms, and clears pitch/current/all generated audio without touching preset settings or custom-preset data.
-
-**The hands-on way — author it in code.** Each preset is three things:
-
-```
-presets/<your-preset>/
-├── preset.json    # voice configs + event → voice mapping
-├── render.py      # generates the WAV samples
-└── samples/       # output (gitignored — generated by render.py)
-```
-
-`render.py` imports the shared DSP helpers from the top-level `synth.py` (FFT-convolved reverb, ADSR envelopes, FFT lowpass, A = 432 frequency math) and writes WAVs into `samples/<voice>/`.
-
-There's a full [composer's brief](docs/SONIC_FRAMEWORK.md) covering scale choices, palette design, and the anti-machine-gun strategies (per-voice MIOI, pressure accumulators, voice stealing, reverb-as-glue). **If you build a room you love, open a PR — we'd genuinely love to hear it.**
-
----
-
-## 📡 OpenTelemetry input
-
-This is Claudio's input. Run one local receiver and point a collector (or any OTLP/HTTP exporter) at it:
-
-```bash
-claudio otel start            # 127.0.0.1:4319, POST /v1/traces (JSON)
-claudio otel status           # pid, port, received / played / dropped / rate-limited
-claudio otel stop
-claudio otel install          # macOS login service (uninstall to remove)
-```
-
-Each finished span plays like a tool call:
-
-| Span | Plays |
+| Span | Plays as |
 |---|---|
-| `gen_ai.operation.name=execute_tool` | `PostToolUse` (even without a parent) — tool slot is `gen_ai.tool.name` |
-| `gen_ai.operation.name=invoke_agent` | `Stop` for the root invocation (`gen_ai.agent.invocation.root`, or no parent), `SubagentStop` when nested |
-| other span with a parent | `PostToolUse` — tool slot is `gen_ai.tool.name` / `tool.name`, else the span name, so `by_tool` works |
-| other span with no parent | `Stop` — the end of a turn or request |
-| error status or `error.type` | `PostToolUse`'s `on_failure` voice |
-| listed in `otel.span_map` | the named event, e.g. `SessionStart`, `PreToolUse` (wins over everything above) |
+| `gen_ai.operation.name=execute_tool` | a tool call (`PostToolUse`); the tool is `gen_ai.tool.name` |
+| `invoke_agent`, root | the end of a turn (`Stop`) |
+| `invoke_agent`, nested | a sub-agent return (`SubagentStop`) |
+| any span with an error status | the tool's failure voice |
+| a name listed in `otel.span_map` | the event you name |
 
-Agents instrumented with the [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai) (`invoke_agent` / `execute_tool` spans) need no `span_map`. The Claudio session is `gen_ai.conversation.id`, else `session.id`, else the resource's `service.name`, so pins and per-session scales follow each conversation.
-
-**One theme per environment.** Rules can match span or resource attributes, so the same receiver can play work agents in one room and home agents in another:
-
-```bash
-claudio rule add '*' whittle   --attr deployment.environment.name=work
-claudio rule add '*' cathedral --attr deployment.environment.name=home
-``` The receiver binds 127.0.0.1 only, accepts `Content-Type: application/json` (gzip OK), rejects browser `Origin`s and non-loopback `Host` headers (plus `host.docker.internal` for a collector in Docker Desktop), and caps bodies (4 MB by default, checked again after decompression). Protobuf is not decoded, so set the exporter's `encoding: json`.
+The session is `gen_ai.conversation.id`, else `session.id`, else the resource's `service.name`.
 
 Collector exporter:
 
@@ -338,99 +117,67 @@ exporters:
 service:
   pipelines:
     traces:
-      exporters: [otlphttp/claudio]     # add alongside your existing exporters
+      exporters: [otlphttp/claudio]     # alongside your existing exporters
 ```
 
-Tune it under `"otel"` in `config.json` (all keys optional):
+The receiver binds to loopback only, accepts JSON (gzip allowed), rejects browser origins and non-loopback `Host` headers, caps request bodies, and rate-limits per service so a noisy source thins out without losing its errors or turn ends. Drop rules, sampling, `span_map` and `log_map` are configured under `"otel"` in `config.json`; see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
-```json
-"otel": {
-  "port": 4319,
-  "rate_per_s": 4, "burst": 8, "sample": 1.0,
-  "span_map": { "agent.turn.end": "Stop", "agent.session.start": "SessionStart", "just pkg *": "PostToolUse" },
-  "drop": [ { "agent.host": "claude-code" }, { "service.name": "workbench-just" } ],
-  "keep": [ { "span.name": "just pkg *" } ],
-  "log_map": { "api_error": "PostToolUseFailure", "api_retries_exhausted": "PostToolUseFailure" }
-}
-```
-
-- **Rules** (`drop`, `keep`): a rule matches when every key matches. A key is a span or resource attribute, or `span.name`. A value matches exactly, or as a glob when it contains `*`, `?` or `[`. A missing attribute never matches.
-- **Volume guard:** spans first pass `drop` (skipped when a `keep` rule matches), then `sample` (keep probability), then a per-`service.name` token bucket (per service, not per conversation) (`rate_per_s` sustained, `burst` peak). Failures and spans that play `Stop` always pass, so a noisy service thins out but never loses its errors or turn ends.
-- **`span_map`** is for sources that export lifecycle moments as parentless spans. Without it, every root span would play `Stop`. Keys are exact names or globs; an exact match wins.
-- **Logs** (`POST /v1/logs`): OTLP log records play only when their event name (`eventName`, `event.name`, or a short string body) is in `log_map`. A record with severity ERROR or above, or `success=false`, plays the failure voice. So does mapping it to `PostToolUseFailure`. This is how [Claude Code's built-in telemetry](https://code.claude.com/docs/en/monitoring-usage) adds moments hooks never see, such as API errors and exhausted retries. Point its log exporter at your collector and add Claudio to the collector's logs pipeline.
-- **Don't double up:** if something else also pipes the same agent's hook payloads into `event.py`, `drop` that agent's spans here (for example `{"agent.host": "claude-code"}`), or every tool call plays twice.
-
-## ⚙️ How it actually works
+## How it works
 
 ```
-agent (Claude Code, Cursor, …) with OTel hooks / instrumentation
-       │  spans (GenAI semconv: execute_tool, invoke_agent)
-       ▼
-OpenTelemetry collector ── otlp_http exporter, encoding: json
-       ▼
-claudio otel  (one long-lived process on 127.0.0.1:4319)
-       │  ├─ drop rules → sampling → per-service token bucket
-       │  ├─ span → SpanEvent → preset event (execute_tool → PostToolUse, root invoke_agent → Stop, …)
-       │  ├─ resolves the preset: session pin → attribute / cwd rule → room / default
-       │  ├─ room mode: each session plays a part (lead, counter, bass, bells) in one band
-       │  ├─ pages you (a short rising figure) while a session waits on a prompt or question
-       │  ├─ optional backing bed (`claudio bed on`): a 16-bar song whose layers swell with the work;
-       │  │    real instruments with FluidSynth (`claudio bed soundfont fetch`)
-       │  ├─ the day follows the sun: styles and colours turn at sunrise and golden hour (`claudio daylight`)
-       │  ├─ optional weather (`claudio weather on`): rain and snow textures; cold sounds crisp, warm round
-       │  ├─ rate-limits per voice, banks "pressure" for the next note
-       │  ├─ picks a pitch: conductor motif or cadence, harmony, else a Markov walk on the chord
-       │  └─ launches the detected player detached (afplay / ffplay / … via `audio.py`)
-       ▼
-   (your speakers)
+agent with OpenTelemetry instrumentation
+   │  spans (execute_tool, invoke_agent)
+   ▼
+OpenTelemetry collector ── otlphttp exporter, encoding: json
+   ▼
+claudio otel   (one long-lived process on 127.0.0.1:4319)
+   ├─ filters: drop rules → sampling → per-service rate limit
+   ├─ span → event (tool call, sub-agent return, turn end, failure)
+   ├─ orchestra: which session plays which part (lead, counter, bass, bells)
+   ├─ conductor: the chord now, the section's mood and key, a motif per tool
+   ├─ paging: a learnable figure while a session waits on you
+   ├─ backing track: a 16-bar song whose layers swell and thin with the work
+   └─ with the backing track on, one mixer and one limiter for notes and track together
+   ▼
+speakers
 ```
 
-The receiver is the only always-on process. With weather on, it is also the only thing that talks to the network: one request to Open-Meteo every 30 minutes with a location rounded to about 10 km. It keeps no state beyond tiny per-voice timestamp files and a stats file. `drone.py` runs only when a preset has a drone bed, and it exits after 10 minutes of silence. Pure Python, one dependency.
+Pitch selection, in order: a conductor motif or cadence when one is due, else a note from the live chord, else a Markov walk on the scale. [docs/CONDUCTING.md](docs/CONDUCTING.md) explains each layer, with the rule tables and the measurements behind them.
 
----
+## Privacy and network
 
-## 🎼 The composer's notes
+- The receiver and the status page bind to `127.0.0.1` only.
+- Nothing about your sessions leaves the machine. Claudio stores session IDs, their room seats and, for hook input, the working directory. It does not store prompts, tool input or tool output.
+- Network calls are opt-in: weather (`claudio weather on`) sends one request to Open-Meteo every 30 minutes with your location rounded to about 10 km, and `claudio bed soundfont fetch` downloads the GeneralUser GS SoundFont from a pinned commit and checks its SHA-256.
 
-Three principles shaped every design choice:
+## Documentation
 
-1. **Inverse frequency → prominence.** Rare events get the foreground; common events whisper. The end-of-turn bloom feels loud because it happens once every few minutes; tool-starts get the softest, most disposable voice because they fire 5–30× a minute.
-2. **No tempo, no melody, no notification DNA.** With nothing to predict and no memorable hook, the ear settles into landscape mode instead of flinch-mode. The instant something sounds like a notification, your nervous system flags every event as a possible interruption.
-3. **The reverb tail is the glue.** A long tail on every voice means dense bursts smear into a wash rather than stack as discrete hits. The same patch handles the calm session and the chaotic one — the wash gets *thicker*, not *louder*.
+| Document | What it covers |
+|---|---|
+| [CONDUCTING.md](docs/CONDUCTING.md) | How the room is conducted today: the orchestra, the conductor, the backing track, paging, the gain chain |
+| [INTEGRATIONS.md](docs/INTEGRATIONS.md) | OTLP input in detail, and the hook-payload bridge |
+| [CREATING_PRESETS.md](docs/CREATING_PRESETS.md) | Building a preset: renderers, voices, event maps |
+| [SONIC_FRAMEWORK.md](docs/SONIC_FRAMEWORK.md) | The original upstream design brief, kept for history |
+| [TRIGGER_SURFACE.md](docs/TRIGGER_SURFACE.md) | The original upstream Claude Code hook reference, kept for history |
 
-Read [the full composer's brief](docs/SONIC_FRAMEWORK.md) — it's worth your time even if you never touch the code. For how the room is conducted today (the band, the conductor's rule tables, the time-of-day arc and the gain chain, with the evidence behind each), read [Conducting](docs/CONDUCTING.md).
+## Development
 
----
-
-## 💛 Why I built this
-
-I wanted my coding-agent sessions to make soothing, pleasant sounds — all in key, all cohesive — so that AI-assisted coding simply felt nicer to sit inside.
-
-Then something happened while I was building it: I started to *rely* on it. I could suddenly hear what was happening across all of my active coding sessions — which one was busy, which had gone quiet, which just finished. What began as a small idea turned into something I genuinely don't want to use a coding agent without.
-
-Slack pings condition you to flinch. A cathedral does not. A bell tuned to the room you're working in becomes a *fact about the room*, not an interruption. The hope is that the room starts to move with your work — and that you fall for it the way I did. 🌙
-
----
-
-<a name="support"></a>
-
-## 🙏 Credits
-
-- The two design briefs in [`docs/`](docs/) — `SONIC_FRAMEWORK.md` and `TRIGGER_SURFACE.md` — were drafted as the spec for this project, and are worth reading on their own.
-- DSP synthesis: pure numpy. Synthetic-IR FFT convolution for the reverb. No scipy, no external audio libraries.
-- Inspired by Brian Eno (*Music for Airports*), Harold Budd (*The Pearl*), Stars of the Lid, Nils Frahm (*Felt*), William Basinski, Susumu Yokota.
-- Tuning: A = 432 Hz throughout. Drone fundamentals are strictly just-intoned (3:2 root-to-fifth); upper voices are equal-tempered.
-
----
-
-## 📄 License
-
-MIT. Do whatever you want with it. If you build a preset you love, we'd love to see it. 💫
-
----
-
+```bash
+git clone https://github.com/jenorris/claudio-symphony.git && cd claudio-symphony
+python3 -m unittest discover -s tests      # about 370 tests, under a minute
+./bin/claudio help
 ```
-   tune the drone first
-   get the reverb right
-   add the pluck
-   everything else is decoration on those three foundations
-```
+
+Pure Python and numpy. All DSP (additive synthesis, envelopes, FFT-convolved reverb) is in `synth.py` and each preset's `render.py`.
+
+## Credits
+
+- **rmtbb** created Claudio Symphony: the concept, the 36 presets and their sound design, and the original engine.
+- **Ryan Decker** ([@allaspectsdev](https://github.com/allaspectsdev)) wrote the hardening in [rmtbb/claudio-symphony#2](https://github.com/rmtbb/claudio-symphony/pull/2): loopback-only web authentication, path-traversal guards, cross-process state locking, and preset import, export and undo.
+- The GeneralUser GS SoundFont is by S. Christian Collins, downloaded on request and never bundled.
+- Weather data, when enabled, comes from [Open-Meteo](https://open-meteo.com/).
+- The ambient lineage the original brief cites: Brian Eno (*Music for Airports*), Harold Budd (*The Pearl*), Stars of the Lid, Nils Frahm (*Felt*), William Basinski.
+
+## License
+
+MIT. See [LICENSE](LICENSE) (© 2026 rmtbb).

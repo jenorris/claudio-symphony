@@ -3,8 +3,8 @@
 Meadow preset — sample renderer.
 
 Aesthetic: wooden felt-mallets and kalimba in a sunlit room. Bright partials
-over warm bodies. A major pentatonic (A B C# E F#) — no half-steps
-anywhere in the scale, so every random combination is resolved and consonant.
+over warm bodies. A major pentatonic (A B C# E F#) — no half steps or
+tritones, so random combinations stay gentle (major 2nds and minor 7ths remain).
 
 Voices:
   mallet  — felt mallet on warm wood (the satisfying voice)
