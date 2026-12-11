@@ -732,6 +732,7 @@ def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
     # `claudio record` window is open) lives in audio._spawn_one, so every
     # tag="note" play — hook events, jukebox, and session replay — is mixed
     # into the clip, just as it was when this function did the spawning.
+    gain_linear = room_state.note_gain(sample_path, gain_linear)
     audio.play(sample_path, gain_linear, shift_semitones=shift_semitones,
                delay_s=delay_s, rate_jitter=rate_jitter, echo=echo)
 

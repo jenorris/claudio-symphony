@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 import time
 from dataclasses import dataclass
 from typing import Optional
@@ -43,12 +44,79 @@ DEFAULT_MASTER = 0.5
 # +6 dB puts a full-level note at about voice x master; audio.play still
 # clamps the final gain at 1.0, so a single note never clips.
 NOTE_MAKEUP = 2.0
+# Headroom. Samples share a peak (~0.8) but not a loudness: the loudest 400 ms
+# of a long, sustained sample runs up to 5.5 dB over the median (-12 dB RMS),
+# and a loud event at the 1.0 clamp put those near full scale, where the bed
+# and a second note pushed the output into clipping. So each note is trimmed
+# down to the median loudness (never up), and its peak is capped.
+NOTE_LOUD_REF_DB = -12.0
+NOTE_PEAK_CEILING = 0.6         # -4.4 dBFS per note: room for the bed and another note
+SAMPLE_STATS_FILE = paths.CACHE_DIR / "sample-stats.json"
+_sample_stats = {}
+_stats_loaded = []
 DEFAULT_DRONE_GAIN = 0.45
 DEFAULT_PROGRESSION = {"preset": "pop", "steps": list(music.PROGRESSIONS["pop"]),
                        "enabled": True}
 OVERLAY_FILE = paths.STATE_DIR / "conductor-room.json"
 CONDUCTED = ("root_offset", "scale_override", "progression")   # plus quant.grid
 HOLD_FRESH_S = 30.0         # the conductor's dominant hold expires after this
+
+
+def sample_stats(path):
+    """(peak, loudest-400 ms RMS in dB) of a 16-bit WAV, cached by path and
+    mtime in memory and in SAMPLE_STATS_FILE; None if unreadable."""
+    import wave
+    import numpy as np
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return None
+    key = str(path)
+    if not _stats_loaded:
+        _stats_loaded.append(True)
+        loaded = stateio.load_json(SAMPLE_STATS_FILE, {})
+        if isinstance(loaded, dict):
+            _sample_stats.update(loaded)
+    hit = _sample_stats.get(key)
+    if hit and hit[0] == mtime:
+        return hit[1], hit[2]
+    try:
+        with wave.open(key) as w:
+            if w.getsampwidth() != 2:
+                return None
+            ch, sr = w.getnchannels(), w.getframerate()
+            x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+    except Exception:
+        return None
+    if x.size == 0:
+        return None
+    x = x.reshape(-1, ch).astype(np.float32) / 32768.0
+    e = (x ** 2).mean(axis=1)
+    c = np.concatenate([[0.0], np.cumsum(e, dtype=np.float64)])
+    win = max(1, min(int(0.4 * sr), len(e)))
+    loud_db = 10 * math.log10(float(((c[win:] - c[:-win]) / win).max()) + 1e-12)
+    peak = float(np.abs(x).max())
+    _sample_stats[key] = [mtime, peak, loud_db]
+    try:
+        stateio.save_json(SAMPLE_STATS_FILE, _sample_stats,
+                          indent=None, newline=False)
+    except Exception:
+        pass
+    return peak, loud_db
+
+
+def note_gain(path, gain):
+    """`gain` with headroom: trimmed toward NOTE_LOUD_REF_DB if the sample is
+    louder than that, and capped so the note peaks at NOTE_PEAK_CEILING."""
+    st = sample_stats(path)
+    g = max(0.0, float(gain))
+    if st is None:
+        return min(g, NOTE_PEAK_CEILING / 0.8)
+    peak, loud_db = st
+    g *= min(1.0, 10 ** ((NOTE_LOUD_REF_DB - loud_db) / 20.0))
+    if peak > 0:
+        g = min(g, NOTE_PEAK_CEILING / peak)
+    return g
 
 
 def _num(value, default):

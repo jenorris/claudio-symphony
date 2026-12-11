@@ -1,4 +1,5 @@
 import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
+import math
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -232,3 +233,32 @@ class PickTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoteHeadroomTests(unittest.TestCase):
+    def wav(self, seconds, level):
+        import tempfile, wave
+        import numpy as np
+        t = np.arange(int(seconds * 44100)) / 44100
+        x = (np.sin(2 * np.pi * 220 * t) * level * np.exp(-t / max(seconds / 6, 0.05)) * 32767)
+        f = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+        with wave.open(f.name, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+            w.writeframes(x.astype("<i2").tobytes())
+        return f.name
+
+    def test_a_loud_long_tone_is_trimmed_and_capped(self):
+        import room_state
+        long_loud = self.wav(6.0, 0.85)                # sustained: loud 400 ms well over -12 dB
+        short = self.wav(0.3, 0.85)                    # a pluck: same peak, little energy
+        g_long = room_state.note_gain(long_loud, 1.0)
+        g_short = room_state.note_gain(short, 0.5)
+        peak, loud = room_state.sample_stats(long_loud)
+        self.assertLessEqual(g_long * peak, room_state.NOTE_PEAK_CEILING + 1e-6)
+        self.assertLessEqual(loud + 20 * math.log10(g_long), room_state.NOTE_LOUD_REF_DB + 1e-6)
+        self.assertAlmostEqual(g_short, 0.5)            # quiet enough: untouched, never boosted
+
+    def test_unreadable_samples_still_get_the_ceiling(self):
+        import room_state
+        self.assertAlmostEqual(room_state.note_gain("/nonexistent.wav", 1.0),
+                               room_state.NOTE_PEAK_CEILING / 0.8)
