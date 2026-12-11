@@ -1,0 +1,294 @@
+# Conducting: how the room plays
+
+Claudio turns agent activity into music without anyone driving it. This guide covers the parts that make the decisions: the **room** (which instruments), the **orchestra** (who plays which part), the **conductor** (harmony, motifs, form) and the **day part** (how the hour colours all three). It also covers the **gain chain** that sets how loud a note is.
+
+Every decision lives in a small, pure, tested table in code. This page shows those tables, explains why they are tuned as they are, and gives the evidence behind the tuning.
+
+| Module | Owns | Tests |
+|---|---|---|
+| [`rooms.py`](../rooms.py) | the family, today's ensemble, when the family changes | `tests/test_rooms.py` |
+| [`orchestra.py`](../orchestra.py) | roles, the shared melody, swells | `tests/test_orchestra.py` |
+| [`conductor.py`](../conductor.py) | motifs, cadences, tension, sections, tempo | `tests/test_conductor.py` |
+| [`daypart.py`](../daypart.py) | time-of-day families, material, register, chord length | `tests/test_orchestra.py` |
+| [`room_state.py`](../room_state.py) | one resolver for mute, volume, key, harmony | `tests/test_room_matrix.py` |
+| [`event.py`](../event.py) | the play path: preset → voice → pitch → gain → player | across all suites |
+
+## The path of one note
+
+```mermaid
+flowchart TD
+    A["1 · OTLP span<br/>tool start, turn end, …"] --> B["2 · Receiver<br/>drop, sample, rate-limit"]
+    B --> C["3 · Preset<br/>pin › rule › room"]
+    C --> D{"4 · Orchestra<br/>session's role"}
+    D -->|lead or alert| E["5a · Lead kit<br/>its own event map"]
+    D -->|counter · bass · bells| F["5b · Role voice<br/>from the ensemble"]
+    D -->|resting| X(["silence"])
+    E --> G["6 · Pitch<br/>motif · cadence · harmony · walk"]
+    F --> G
+    G --> H["7 · Gain chain<br/>voice × master × event × role"]
+    H --> I["8 · Player<br/>afplay, rate-shifted"]
+    K["Conductor tick<br/>every 2 s"] -.->|key, chords, grid| G
+    T["Day part"] -.->|family| C
+    T -.->|material, register| K
+```
+
+1. **Span.** An OTLP span or log record arrives as a `SpanEvent` with a slot: `PreToolUse`, `PostToolUse`, `Stop`, `UserPromptSubmit`, `Notification` and so on.
+2. **Receiver.** Drop rules, sampling and a per-service token bucket keep bursts in check (`otlp_adapter.py`).
+3. **Preset.** A session pin wins, then a matching rule, then the new-session mode. In `room` mode the session sits on the room's anchor preset.
+4. **Orchestra.** Room sessions get a role by when they joined (see [The orchestra](#the-orchestra)).
+5. **Voice.** The lead plays the anchor preset's own event map. The other roles play one voice taken from another preset in the ensemble, or rest.
+6. **Pitch.** The conductor steers with a tool motif or a turn cadence. A role steers with harmony or a chord root. Otherwise the Markov walk picks a pitch. Every pitch stays on the live chord or scale.
+7. **Gain.** Several multipliers combine into one linear level (see [The gain chain](#the-gain-chain)).
+8. **Player.** `audio.py` starts the detected player detached. A semitone shift becomes a playback rate.
+
+## The room
+
+A room is one **family** of similar presets. The day part chooses the family (see [The day](#the-day)). The family's installed presets, rotated so that today's **anchor** leads, form the **ensemble**:
+
+| Family | Presets, in order |
+|---|---|
+| wood | whittle, sunbar, meadow, glow, thumbgrove |
+| bells | chapelbright, peal, hum, glassbright, sunbronze, isleshine, daybreak |
+| strings | courtly, courtyard, porchstrum, sunraga, shimmerwire, sunchamber |
+| keys | lounge, tinewarm, velveteen, felt, junoglow |
+| air | highland, clayround, choirloft, breeze |
+| sparse | wisp, rainfall, droplet, firefly, paper, brook, toybox, koto |
+
+- **Anchor.** The day of the year picks the anchor (`day % len(family)`), so the same family leads with a different instrument on different days.
+- **When the family changes.** A new day part takes over only after `QUIET_SWITCH_S` (120 s) with no room events, so a change never lands mid-phrase. Back-to-back sessions keep the room as it is.
+- **Next room.** The console's **Next room** button opens the next family in `order` and holds it until the day part turns.
+- **Overrides.** `rooms.json` in the config directory can replace `order`, `families` or `dayparts`, for example `{"dayparts": {"night": ["keys"]}}`.
+
+> [!NOTE]
+> Pinned sessions and rule-matched sessions keep their own preset. They are outside the band, but their events still count toward the room's intensity.
+
+## The orchestra
+
+Earlier versions of room mode gave every session a whole preset. This table records why that sounded random:
+
+| Cause | Effect | Fix |
+|---|---|---|
+| Each session brought a whole kit of 10–16 voices | Three sessions meant three unrelated timbre sets | One ensemble, and a session adds one part |
+| Each preset and voice kept its own melody state | Each session walked its own line, with no coordination | One lead line, and the other parts answer it |
+| Seats were shifted +7 / −5 semitones | Seven-note presets clashed (E major's D♯ against A major's D), and the rate shift changed the timbre | No seat shifts. A role picks its register by voice |
+| Voices have only 5–11 samples | A part steered to a sampled pitch could not reach chord tones between the samples | Harmony and root targets aim at any scale pitch and shift the nearest sample |
+
+### Roles
+
+A session counts as playing while it has had an event in the last `ACTIVE_S` (120 s). Players rank by when they joined. When the lead goes quiet, the next player moves up.
+
+| Rank | Role | Voice | Plays | Rests |
+|---|---|---|---|---|
+| 1 | **lead** | anchor preset, full event map | everything, as a single session always has | never |
+| 2 | **counter** | 2nd preset's melody voice | a third or sixth from the lead's latest note, voice-led from its own last note | tool starts while intensity < 0.4 |
+| 3 | **bass** | first bass voice in the ensemble | chord root, then fifth, alternating; turn ends land on the root | tool starts |
+| 4 | **bells** | 3rd preset's bell voice | chord tones; turn cadences | tool starts, and tool ends while intensity < 0.25 |
+| 5+ | counter, bells, … | as above | as above | as above |
+
+> [!IMPORTANT]
+> Alerts and lifecycle events always play the lead kit, whatever the role: `PermissionRequest`, `Notification`, `PostToolUseFailure`, `SessionStart`, `SessionEnd`, `SubagentStop`, `PreCompact`. "The agent needs you" must sound the same whichever session asks.
+
+**How voices map to roles.** `orchestra.voice_roles` reads each preset's own event map and its sample ranges:
+
+| Role voice | Source |
+|---|---|
+| pulse | the `PreToolUse` default voice |
+| melody | the `PostToolUse` default voice, if it is pitched; else the lowest pitched voice starting at MIDI 55 or above |
+| bell | the `Stop` default voice |
+| bass | the lowest pitched voice whose top sample is MIDI 64 or below |
+
+The presets' registers already fit these roles. Examples from the rendered sample cache:
+
+| Voice | MIDI range | Role |
+|---|---|---|
+| `sunbar/bass`, `lounge/bass`, `courtly/harp_bass` | 33–52 | bass |
+| `sunbar/lead`, `whittle/dewspring` | 57–81 | melody |
+| `courtly/harp_lead`, `lounge/lead` | 57–76 | melody |
+| `lounge/chime`, `whittle/jewel_celeste` | 69–88 | bell |
+| `whittle/felt_hush`, `courtly/muted_pizz` | unpitched | pulse |
+
+### Harmony rules
+
+| Part | Rule | Fallback |
+|---|---|---|
+| counter | a pool note a minor or major third, or a minor or major sixth, below the lead, within the octave below if possible | a fourth or fifth below when the scale has no third or sixth there (B in A pentatonic) |
+| counter | answers each lead note **once**, if it is under 10 s old (`LEAD_FRESH_S`) | the free Markov walk in between, so it never repeats one pitch |
+| bass | the chord root, then the chord's fifth, alternating per session | the lead voice in the root role when no preset has a bass voice |
+| bells | the Markov walk on chord tones; cadences on turn ends | the lead kit when the voice is missing |
+
+### Swells
+
+**Intensity** is the room's event rate over the last 30 s: 40 events/min or more counts as 1. It is smoothed with a 4 s attack and a 25 s release, so the band swells quickly and settles slowly. Each role's level runs from its floor at intensity 0 to its ceiling at intensity 1:
+
+| Role | Level at intensity 0 | Level at intensity 1 |
+|---|---|---|
+| lead | 0.85 | 1.0 |
+| counter | 0.5 | 0.85 |
+| bass | 0.55 | 0.85 |
+| bells | 0.35 | 0.75 |
+
+Within a tool motif, the level rises over the three notes: ×0.92, ×1.0, ×1.08.
+
+### Evidence: a three-session simulation
+
+These came from 3 interleaved sessions run through the real play path, with real samples, with playback captured instead of played (evening, keys family). The "before" runs fell on different chords than the "after" runs.
+
+| Lead note | Counter answer | Interval |
+|---|---|---|
+| 69 (A) | 66 (F♯) | minor third below |
+| 73 (C♯) | 69 (A) | major third below |
+| 66 (F♯) | 57 (A) | major sixth below |
+| 57 (A) | 66 (F♯) | major sixth above (the voice has nothing below) |
+
+| Check | Before the fix | After the fix |
+|---|---|---|
+| Counter with the lead quiet | one pitch (73) eight times in a row | answers once, then walks: 66, 57, 73, 69, 61 … |
+| Bass root and fifth | root only (E 40, 52 under E); the fifth, B, had no sample | root and fifth alternate (F♯ 42, C♯ 37 under F♯m), root on the turn end |
+| Counter on tool starts, start of a burst (low intensity) | n/a | rests |
+| Counter on tool starts, once intensity passes 0.4 | n/a | joins |
+
+## The conductor
+
+The conductor runs inside the receiver. It reads every event (the fast layer) and ticks every 2 s (the slow layer). It writes only its own overlay (`state/conductor-room.json`). A key you set in `config.json` is **held**, and the conductor never changes it. Every decision is a row in a rule table, so the rules can be read and tested without the sample engine.
+
+### Fast layer: per event
+
+| Table | Rule | Move |
+|---|---|---|
+| EVENT | a prompt opens on the chord root | cadence `open` |
+| EVENT | a turn ends on the fifth while things are going wrong | cadence `half` |
+| EVENT | a turn ends home on the tonic | cadence `home` |
+| EVENT | each tool walks its own motif | motif (tool, step, session degree, day-part register) |
+| HARMONY | trouble holds the dominant (E) until the work resolves | chord override V |
+| HARMONY | when it resolves, the room lands on the tonic for one chord | chord override I, then the progression restarts there |
+
+**Motifs.** Each common tool owns a three-note shape over the scale. Under a bare chord it walks the A pentatonic. Repeat calls sequence the shape a step higher, then return. Each **session** starts the shape on its own scale degree (0–4, from a hash of its id), so two sessions on one instrument still sound distinct while the tool stays recognisable. The **day part** leans the whole motif up or down by a sixth of the pool.
+
+| Tool | Shape (pool steps) |
+|---|---|
+| Bash, Shell | 0 1 2 |
+| Read | 2 1 0 |
+| Edit | 0 2 1 |
+| Write, MultiEdit | 0 −1 1 |
+| Grep | 0 2 4 |
+| Glob | 0 1 −1 |
+| Agent, Task | 0 −2 −1 |
+| WebFetch, WebSearch | 0 1 3 |
+| any other tool | one of the above, by hash |
+
+**Tension.** A failure adds 0.3, a success removes 0.05, and tension halves every 90 s on its own. At 0.5 or above the room holds the dominant. A clean turn end clears whatever tension is left below that.
+
+### Slow layer: per section
+
+A **section** lasts tens of minutes. One starts when any of these happens:
+
+| Trigger | Condition |
+|---|---|
+| work returns after a quiet spell | ≥ 180 s quiet, and the section is ≥ 600 s old |
+| the day part turns | at a calm turn end |
+| a long stretch ends | at a calm turn end, after ≥ 1200 s of active time |
+
+Each section picks a mood, a key and material:
+
+| Mood | When | Key (root offset from A) | Material |
+|---|---|---|---|
+| dark | tension ≥ 0.4 | the relative minor (−3) | andalusian or lofi; aeolian, dorian or minor pentatonic |
+| bright | tension < 0.1 and no failures | orbit I, V, I, IV (0, −5, 0, +5) | the day part's |
+| neutral | otherwise | orbit I, V, I, IV | the day part's |
+
+Every third section is **modal**: the chords drop out for a scale. With two or more sessions playing, only pentatonic scales are allowed, so the stacked lines stay consonant.
+
+### Tempo and grid
+
+| Rule | Move |
+|---|---|
+| chords follow the tempo only when there is a groove (≥ 0.45) | 4 bars at the live BPM × the day part's chord factor, at the octave nearest the current length |
+| without a groove for 30 s, chords settle | 12 s × the day part's chord factor (4–24 s) |
+| a steady groove tightens the grid | eighths, after the grid has held for ≥ 60 s |
+| a ragged groove (≤ 0.30) loosens the grid | quarters, after the grid has held for ≥ 60 s |
+
+A new chord length starts only at a chord boundary, so no chord is cut short.
+
+## The day
+
+The day follows an arousal arc. The basis is the music-psychology findings on emotion and musical structure (the Gabrielsson & Lindström review): brighter modes, a higher register and faster harmonic rhythm read as alert and positive, while Dorian, the minor pentatonic, a lower register and slower chords read as calm.
+
+| Part | Hours (local) | Families | Progressions | Scales | Register | Chord length |
+|---|---|---|---|---|---|---|
+| morning | 06–11 | bells, air | canon, pop | Lydian, major, pentatonic | +1 | ×1.0 |
+| midday | 11–14 | wood, strings | pop, doo-wop | pentatonic, major | 0 | ×0.85 |
+| afternoon | 14–18 | strings, keys | doo-wop, lofi | Dorian, pentatonic, yo | 0 | ×1.0 |
+| evening | 18–22 | keys, air | lofi, doo-wop | Dorian, yo, pentatonic | −1 | ×1.35 |
+| night | 22–06 | sparse, keys | lofi | minor pentatonic, yo, Dorian | −1 | ×1.6 |
+
+> [!TIP]
+> Failures still darken the music at any hour: a dark mood replaces the day part's material with the dark lists until the work recovers.
+
+## The gain chain
+
+A note's linear level is the product of:
+
+```
+voice gain × master × event level × role level × phrase × 10^(pressure/20) × NOTE_MAKEUP
+```
+
+clamped to 1.0 at the player. The samples peak near full scale, so the clamp means a single note never clips.
+
+| Factor | Source | Typical |
+|---|---|---|
+| voice gain | `preset.json` voice `gain` | 0.4–0.55 |
+| master | `config.json` `master_gain`, else the preset's, else 0.5 | 0.73 |
+| event level | `LOUDNESS_RULES` × `DENSITY_RULES` (or your `event_gain`) | see below |
+| role level | orchestra, by intensity | 0.35–1.0 |
+| phrase | motif position | 0.92–1.08 |
+| pressure | −0.5 dB per note the rate limit swallowed, down to −3 dB | 0 to −3 dB |
+| `NOTE_MAKEUP` | `room_state.py` | 2.0 (+6 dB) |
+
+| Event | Level | Busy room (> 30 notes/min) |
+|---|---|---|
+| `PreToolUse` | 0.7 | × 0.85 |
+| `PostToolUse` | 0.8 | × 0.85 |
+| `PostToolUseFailure`, `SubagentStop` | 0.8 | — |
+| `Notification`, `PermissionRequest` | 1.15 | — |
+| everything else (turns, prompts) | 1.0 | — |
+
+### Evidence: why it was too quiet
+
+Rendered samples, measured from the sample cache (median per preset):
+
+| Preset | Samples measured | Peak | RMS |
+|---|---|---|---|
+| whittle | 90 | −1.9 dBFS | −18.6 dBFS |
+| sunbar | 66 | −1.9 dBFS | −19.2 dBFS |
+| meadow | 38 | −1.7 dBFS | −19.9 dBFS |
+| glow | 25 | −2.9 dBFS | −19.3 dBFS |
+| thumbgrove | 62 | −1.9 dBFS | −19.3 dBFS |
+
+The samples were never the problem: the multipliers stacked. This table shows a 0.5 voice at master 0.73, before role levels:
+
+| Note | Before | After |
+|---|---|---|
+| tool start | 0.5 × 0.73 × 0.55 = 0.20 (−14 dB) | × 0.7 × 2.0 = 0.51 (−5.8 dB) |
+| tool start, busy room | × 0.7 = 0.14 (−17 dB) | × 0.85 = 0.43 (−7.3 dB) |
+| tool start, busy, full pressure | −3 dB more (−20 dB) | −3 dB more (−10.3 dB) |
+| turn end | 0.5 × 0.73 × 1.0 = 0.37 (−8.7 dB) | × 2.0 = 0.73 (−2.7 dB) |
+| permission request | × 1.15 = 0.42 (−7.5 dB) | × 2.0 = 0.84 (−1.5 dB) |
+
+Net: about +6 dB on turns and alerts, and +8 to +10 dB on tool events.
+
+## Tuning knobs
+
+| Where | Knob | Effect |
+|---|---|---|
+| `config.json` | `master_gain` | overall level (0–1) |
+| `config.json` | `event_gain` | per-event level, overrides the loudness table (0–4) |
+| `config.json` | `conductor` | `enabled`, section timings, tension constants (see `conductor.DEFAULTS`) |
+| `config.json` | `root_offset`, `scale_override`, `progression` | hold the key or harmony yourself; the conductor leaves a held key alone |
+| `rooms.json` | `order`, `families`, `dayparts` | which presets form each family and which families each part uses |
+| `orchestra.py` | `LEVELS`, `COUNTER_PRE_AT`, `BELLS_AT` | how loud added parts are, and when they join |
+| `orchestra.py` | `ATTACK_S`, `RELEASE_S`, `RATE_FULL` | how fast the band swells and settles |
+| `daypart.py` | `PARTS`, `PROFILES` | the hours, and each part's colour |
+| `room_state.py` | `NOTE_MAKEUP` | the global level lift for voice notes |
+
+> [!NOTE]
+> The receiver loads code at start. After you edit a module, restart it: `launchctl kickstart -k gui/$(id -u)/com.claudio-symphony.otel` (macOS login service) or `claudio otel start`.

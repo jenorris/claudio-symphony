@@ -375,9 +375,10 @@ OpenTelemetry collector ── otlp_http exporter, encoding: json
 claudio otel  (one long-lived process on 127.0.0.1:4319)
        │  ├─ drop rules → sampling → per-service token bucket
        │  ├─ span → SpanEvent → preset event (execute_tool → PostToolUse, root invoke_agent → Stop, …)
-       │  ├─ resolves the preset: session pin → attribute / cwd rule → global default
+       │  ├─ resolves the preset: session pin → attribute / cwd rule → room / default
+       │  ├─ room mode: each session plays a part (lead, counter, bass, bells) in one band
        │  ├─ rate-limits per voice, banks "pressure" for the next note
-       │  ├─ picks a pitch melodically (Markov-weighted, stays in scale)
+       │  ├─ picks a pitch: conductor motif or cadence, harmony, else a Markov walk on the chord
        │  └─ launches the detected player detached (afplay / ffplay / … via `audio.py`)
        ▼
    (your speakers)
@@ -395,7 +396,7 @@ Three principles shaped every design choice:
 2. **No tempo, no melody, no notification DNA.** With nothing to predict and no memorable hook, the ear settles into landscape mode instead of flinch-mode. The instant something sounds like a notification, your nervous system flags every event as a possible interruption.
 3. **The reverb tail is the glue.** A long tail on every voice means dense bursts smear into a wash rather than stack as discrete hits. The same patch handles the calm session and the chaotic one — the wash gets *thicker*, not *louder*.
 
-Read [the full composer's brief](docs/SONIC_FRAMEWORK.md) — it's worth your time even if you never touch the code.
+Read [the full composer's brief](docs/SONIC_FRAMEWORK.md) — it's worth your time even if you never touch the code. For how the room is conducted today (the band, the conductor's rule tables, the time-of-day arc and the gain chain, with the evidence behind each), read [Conducting](docs/CONDUCTING.md).
 
 ---
 
