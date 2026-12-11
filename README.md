@@ -35,7 +35,8 @@ The day parts follow your local sunrise and sunset. With weather on, rain and sn
 ## Quick start
 
 ```bash
-uv tool install git+https://github.com/jenorris/claudio-symphony.git   # or pipx; installs numpy
+uv tool install git+https://github.com/jenorris/claudio-symphony.git   # installs numpy
+# or: pipx install git+https://github.com/jenorris/claudio-symphony.git
 claudio setup              # render the sample library once (a few minutes)
 claudio otel install       # run the receiver as a macOS login service
 claudio bed on             # optional: the backing track (needs SoX: brew install sox)
