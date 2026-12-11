@@ -9,7 +9,7 @@ can exercise by monkeypatching `shutil.which` / `sys.platform`.
 
     python -m unittest tests.test_audio       (from the repo root)
 """
-import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
+import tests  # noqa: F401  (first: isolates ROOMTONE_HOME before any app import)
 import os
 import sys
 import wave
@@ -92,12 +92,12 @@ class DetectionTests(unittest.TestCase):
         self._saved = (audio.IS_MAC, audio.IS_LINUX, audio.IS_WIN,
                        audio.winsound, audio._BACKEND)
         audio._BACKEND = None
-        os.environ.pop("CLAUDIO_PLAYER", None)
+        os.environ.pop("ROOMTONE_PLAYER", None)
 
     def tearDown(self):
         (audio.IS_MAC, audio.IS_LINUX, audio.IS_WIN,
          audio.winsound, audio._BACKEND) = self._saved
-        os.environ.pop("CLAUDIO_PLAYER", None)
+        os.environ.pop("ROOMTONE_PLAYER", None)
 
     def _platform(self, mac=False, linux=False, win=False):
         audio.IS_MAC, audio.IS_LINUX, audio.IS_WIN = mac, linux, win
@@ -146,7 +146,7 @@ class DetectionTests(unittest.TestCase):
 
     def test_env_override_wins(self):
         self._platform(mac=True)
-        os.environ["CLAUDIO_PLAYER"] = "mpv"
+        os.environ["ROOMTONE_PLAYER"] = "mpv"
         with mock.patch("audio.shutil.which", self._which({"afplay", "mpv"})):
             b = audio._detect()
         self.assertEqual(b.name, "mpv")
@@ -255,7 +255,7 @@ class StopTests(unittest.TestCase):
         run.assert_called_once_with(["pkill", "-f", audio._sweep_pattern("ffplay")],
                                     check=False)
 
-    def test_sweep_matches_only_claudio_files(self):
+    def test_sweep_matches_only_roomtone_files(self):
         import re
         pat = re.compile(audio._sweep_pattern("afplay"))
         ours = f"/usr/bin/afplay -v 0.3 {audio.paths.CACHE_DIR / 'samples' / 'x.wav'}"

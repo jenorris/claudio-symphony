@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claudio's one input type: a normalized, OpenTelemetry-shaped event.
+"""Roomtone's one input type: a normalized, OpenTelemetry-shaped event.
 
 The sound engine (voice resolution, routing, activity) reads only
 ``SpanEvent``. Adapters turn their source into it:
@@ -29,10 +29,19 @@ GENAI_OP = "gen_ai.operation.name"
 GENAI_ROOT = "gen_ai.agent.invocation.root"
 # Explicit lifecycle override: set by otel.span_map (or any adapter) to route a
 # span to a named preset event instead of the generic kind/status/root rules.
-EVENT_ATTR = "claudio.event"
-CWD_ATTR = "claudio.cwd"
-RUNTIME_TOOL_ATTR = "claudio.runtime_tool"
-HOOK_EVENT_ATTR = "claudio.hook_event"
+EVENT_ATTR = "roomtone.event"
+CWD_ATTR = "roomtone.cwd"
+RUNTIME_TOOL_ATTR = "roomtone.runtime_tool"
+HOOK_EVENT_ATTR = "roomtone.hook_event"
+# Spans from before the rename may still carry the old keys.
+LEGACY_ATTRS = {EVENT_ATTR: "claudio.event", CWD_ATTR: "claudio.cwd",
+                RUNTIME_TOOL_ATTR: "claudio.runtime_tool", HOOK_EVENT_ATTR: "claudio.hook_event"}
+
+
+def attr(attributes, key):
+    """attributes[key], or the same attribute under its old claudio.* name."""
+    value = attributes.get(key)
+    return value if value is not None else attributes.get(LEGACY_ATTRS.get(key, ""))
 
 
 @dataclass
@@ -58,7 +67,7 @@ class SpanEvent:
 
     @property
     def session(self) -> str:
-        """Claudio session key: gen_ai.conversation.id, else session.id, else
+        """Roomtone session key: gen_ai.conversation.id, else session.id, else
         the resource's service.name."""
         for key in SESSION_ATTRS:
             value = self.attr(key)
@@ -76,7 +85,7 @@ class SpanEvent:
 
     @property
     def cwd(self) -> str:
-        return str(self.attributes.get(CWD_ATTR) or "")
+        return str(attr(self.attributes, CWD_ATTR) or "")
 
     @property
     def tool(self) -> str:
@@ -86,25 +95,25 @@ class SpanEvent:
                 return str(value)
         # A non-root span with no tool attribute is named for its operation.
         if (self.kind in (START, END) and not self.is_root
-                and not self.attributes.get(EVENT_ATTR)
+                and not attr(self.attributes, EVENT_ATTR)
                 and self.operation in ("", "execute_tool")):
             return self.name
         return ""
 
     @property
     def runtime_tool(self) -> str:
-        return str(self.attributes.get(RUNTIME_TOOL_ATTR) or "")
+        return str(attr(self.attributes, RUNTIME_TOOL_ATTR) or "")
 
 
 def slot(span: SpanEvent) -> str:
     """The preset event this span plays.
 
-    explicit claudio.event > span event name > start → PreToolUse >
+    explicit roomtone.event > span event name > start → PreToolUse >
     GenAI execute_tool end → PostToolUse (Failure) even when parentless >
     GenAI invoke_* end → Stop when it is the root invocation, else SubagentStop >
     root end → Stop > error end → PostToolUseFailure > end → PostToolUse.
     """
-    explicit = span.attributes.get(EVENT_ATTR)
+    explicit = attr(span.attributes, EVENT_ATTR)
     if explicit:
         name = hook_events.canonical_event_name(str(explicit))
         return "PostToolUseFailure" if (name == "PostToolUse" and span.failed) else name
@@ -126,4 +135,4 @@ def slot(span: SpanEvent) -> str:
 def label(span: SpanEvent) -> str:
     """Name used for logs and activity dots. Hook spans
     keep their original canonical hook name so those views are unchanged."""
-    return str(span.attributes.get(HOOK_EVENT_ATTR) or slot(span))
+    return str(attr(span.attributes, HOOK_EVENT_ATTR) or slot(span))

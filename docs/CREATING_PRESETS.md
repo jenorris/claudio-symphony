@@ -1,6 +1,6 @@
-# Creating presets for Claudio Symphony
+# Creating presets for Roomtone
 
-A preset is a **room** — a self-contained tonal world that responds to coding-agent lifecycle events with a coherent set of sounds. Thirty-six ship in the box (meadow, cathedral, rainfall, koto, and 32 more — `claudio preset list`). This doc walks you through making your own in code.
+A preset is a **room** — a self-contained tonal world that responds to coding-agent lifecycle events with a coherent set of sounds. Thirty-six ship in the box (meadow, cathedral, rainfall, koto, and 32 more — `roomtone preset list`). This doc walks you through making your own in code.
 
 The bar to clear is not novelty but **cohesion**: every voice in a preset should belong to the same room. A bright kalimba next to a dusty granular pad is fine; a buzzy FM bell next to a warm piano is not.
 
@@ -8,7 +8,7 @@ The bar to clear is not novelty but **cohesion**: every voice in a preset should
 
 ## What you're building
 
-A contributed built-in preset is a directory at `presets/<name>/` with three things. Runtime edits and custom presets live in Claudio's platform data directory; generated audio lives in its cache, so upgrades never overwrite user work.
+A contributed built-in preset is a directory at `presets/<name>/` with three things. Runtime edits and custom presets live in Roomtone's platform data directory; generated audio lives in its cache, so upgrades never overwrite user work.
 
 ```
 presets/your-preset/
@@ -23,7 +23,7 @@ presets/your-preset/
         └── 00.wav
 ```
 
-`samples/` illustrates the logical layout only. Renderers must honor `CLAUDIO_SAMPLES_DIR`; Claudio sets it to the platform cache when it runs `claudio regen <name>`. Don't check generated WAVs into git.
+`samples/` illustrates the logical layout only. Renderers must honor `ROOMTONE_SAMPLES_DIR`; Roomtone sets it to the platform cache when it runs `roomtone regen <name>`. Don't check generated WAVs into git.
 
 ---
 
@@ -33,7 +33,7 @@ Full schema, with every field documented. Required fields are bold.
 
 ```jsonc
 {
-  // **REQUIRED.** Incremented when Claudio's preset contract changes.
+  // **REQUIRED.** Incremented when Roomtone's preset contract changes.
   "schema_version": 1,
 
   // **REQUIRED.** Preset identity.
@@ -45,7 +45,7 @@ Full schema, with every field documented. Required fields are bold.
   // without one borrow cathedral's. null or omitted = no drone of its own.
   "drone": null,
 
-  // Optional default gain. Users can override via `claudio volume <0..1>`.
+  // Optional default gain. Users can override via `roomtone volume <0..1>`.
   // Default 0.5; shipped presets tend to sit at 0.55. (`drone_gain` is still
   // accepted by the validator but nothing plays a continuous drone now.)
   "master_gain": 0.55,
@@ -138,7 +138,7 @@ Common mapping shape:
 
 ## File 2 — `render.py`
 
-The renderer is pure Python + numpy. It imports synthesis primitives from the project-root `synth.py`, reads `CLAUDIO_PRESET_CONFIG` when set, and writes WAVs below `CLAUDIO_SAMPLES_DIR` when set. Falling back to the preset directory keeps direct contributor runs convenient.
+The renderer is pure Python + numpy. It imports synthesis primitives from the project-root `synth.py`, reads `ROOMTONE_PRESET_CONFIG` when set, and writes WAVs below `ROOMTONE_SAMPLES_DIR` when set. Falling back to the preset directory keeps direct contributor runs convenient.
 
 ### Skeleton
 
@@ -165,7 +165,7 @@ from synth import (
     reverb_stereo, to_stereo, write_wav,
 )
 
-OUT = Path(os.environ.get("CLAUDIO_SAMPLES_DIR", str(HERE / "samples")))
+OUT = Path(os.environ.get("ROOMTONE_SAMPLES_DIR", str(HERE / "samples")))
 
 # ---------- voice synthesis ----------
 
@@ -335,7 +335,7 @@ These are the failure modes the shipped presets actively avoid. Most have an exp
 2. **Reverb on everything.** Even a percussive wood tap with a 0.6 s tail makes the whole preset feel washy and distant. Be ruthless about the per-voice policy above.
 3. **Click attacks.** Anything with attack time below ~5 ms will click on a sharp pluck. Use ≥5 ms minimum, ≥15 ms ideal.
 4. **Harsh upper partials.** Anything above ~5x the fundamental needs to decay fast (exp(-t * 4) or steeper), or it screeches. The original koto bowl had 8.93x partials and had to go.
-5. **Walking up the scale.** If your sample directory is sorted by MIDI and you don't have the Markov picker, you'll get A → B → C# → D# every time. The picker handles this — but if you're testing your render directly via `claudio voice <name> play`, it picks at random; don't conclude "the scale sounds boring" from that test.
+5. **Walking up the scale.** If your sample directory is sorted by MIDI and you don't have the Markov picker, you'll get A → B → C# → D# every time. The picker handles this — but if you're testing your render directly via `roomtone voice <name> play`, it picks at random; don't conclude "the scale sounds boring" from that test.
 6. **Preset gain too loud by default.** The project's calibrated default is `master_gain` 0.45–0.55. Voices typically 0.15–0.55. Err on the side of slightly-too-quiet — users can turn up.
 7. **Voices fighting each other.** If your `cluster` voice is 4 seconds of dense pentatonic flourishes and your `pluck` voice fires every 0.5 s, the pluck will smear into the cluster's tail and you'll hear nothing. Use MIOI to space slow voices apart, or layer them with intent.
 8. **One key too far.** A preset is one room. If you mix scales (a Phrygian voice next to a Lydian voice), pick which one is dominant — the other voices should be in *that* world or simply unpitched. Don't have two melodic voices in incompatible scales.
@@ -352,27 +352,27 @@ The implementation cycle:
 python3 presets/your-preset/render.py
 
 # 3. Quick sanity check on one voice
-claudio voice <name> play   # plays a random sample at active master gain
+roomtone voice <name> play   # plays a random sample at active master gain
 
 # 4. Walk every event mapping
-claudio preset use your-preset
-claudio test                # walks every mapped event
+roomtone preset use your-preset
+roomtone test                # walks every mapped event
 
 # 5. Realistic preview
-claudio demo                # 60-second musical script
+roomtone demo                # 60-second musical script
 
 # 6. Iterate while listening
-claudio voice <name> gain 0.4   # per-voice level
-claudio voice <name> mioi 2.0   # per-voice minimum gap between triggers (s)
+roomtone voice <name> gain 0.4   # per-voice level
+roomtone voice <name> mioi 2.0   # per-voice minimum gap between triggers (s)
 ```
 
-Per-voice edits save a user overlay and keep automatic history; bundled files remain unchanged. Use `claudio preset diff <name>`, `history`, and `undo` while refining. Contributors can export the result, then deliberately copy it into `preset.json` and `preset.default.json` for a PR.
+Per-voice edits save a user overlay and keep automatic history; bundled files remain unchanged. Use `roomtone preset diff <name>`, `history`, and `undo` while refining. Contributors can export the result, then deliberately copy it into `preset.json` and `preset.default.json` for a PR.
 
 ### What "good" sounds like
 
-- A 60-second `claudio demo` should feel **like a moment**, not a checklist.
+- A 60-second `roomtone demo` should feel **like a moment**, not a checklist.
 - Switch to your preset, then to one of the shipped presets — does the transition feel like changing rooms or like an abrupt cut? Same A-root → continuous; mixed roots → discontinuous (sometimes intentional).
-- Run `claudio test`. The Markov picker should produce melodic motion, not random pitch leaps.
+- Run `roomtone test`. The Markov picker should produce melodic motion, not random pitch leaps.
 - After 5 minutes of normal coding-agent use, the preset should fade into the background — not because it's quiet, but because your nervous system stops tracking it as "music" and starts tracking it as "the room."
 
 If after 5 minutes you're still consciously hearing it as a notification, gain or MIOI is too high somewhere.
@@ -385,12 +385,12 @@ Before you ship a preset, walk this:
 
 - [ ] **One scale per preset.** Pitched voices share a tonal world. Unpitched voices either sit out or use tonal-overlay onto the same scale.
 - [ ] **One reverb language.** All voices' reverb settings sit on the same continuum (per-voice policy table above). No wood-tap-with-cathedral-reverb.
-- [ ] **Gain budget balanced.** No single voice clips when others are quiet; no single voice disappears when the mix is busy. Check with `claudio demo` and adjust with `claudio voice <name> gain`.
+- [ ] **Gain budget balanced.** No single voice clips when others are quiet; no single voice disappears when the mix is busy. Check with `roomtone demo` and adjust with `roomtone voice <name> gain`.
 - [ ] **Slow voices have long MIOI.** Pads / blooms / clusters with `mioi: 8.0+`. Otherwise they pile up and turn to mud.
 - [ ] **Bloom inversions vary.** If a chord voice has 3 voicings, at least one is an inversion. Otherwise every Stop sounds identical.
 - [ ] **Failure has a different sound.** `PostToolUse.on_failure` should map to a *different timbre*, not just a different pitch. The user needs to hear that something went wrong.
 - [ ] **Description matches the sound.** If `description` says "bright and happy," the preset shouldn't open with a minor 6th drone. Re-read it after listening.
-- [ ] **Phrase landings are correct.** If the scale is non-A-rooted, set `phrase_roots`. Check by running `claudio test` and listening for pitches recurring at phrase boundaries.
+- [ ] **Phrase landings are correct.** If the scale is non-A-rooted, set `phrase_roots`. Check by running `roomtone test` and listening for pitches recurring at phrase boundaries.
 
 ---
 
@@ -398,10 +398,10 @@ Before you ship a preset, walk this:
 
 Once it's working:
 
-- **For yourself:** import validated JSON with `claudio preset import file.json [name]`. Claudio stores it in user data, keeps automatic edit history, and supports `claudio preset undo <name>` and `claudio preset export <name> file.json`.
-- **For others (PR to the public repo):** include `preset.json`, `preset.default.json` (a copy of preset.json snapshotted at the moment you decided this was good), and `render.py`. Don't commit `samples/` — the recipient regenerates with `claudio regen <name>`. Add a short description of the preset to the README. Voice files go through a real listen test before merge.
+- **For yourself:** import validated JSON with `roomtone preset import file.json [name]`. Roomtone stores it in user data, keeps automatic edit history, and supports `roomtone preset undo <name>` and `roomtone preset export <name> file.json`.
+- **For others (PR to the public repo):** include `preset.json`, `preset.default.json` (a copy of preset.json snapshotted at the moment you decided this was good), and `render.py`. Don't commit `samples/` — the recipient regenerates with `roomtone regen <name>`. Add a short description of the preset to the README. Voice files go through a real listen test before merge.
 
-Before sharing, run `claudio preset validate <name>` (or `--all` for the repository).
+Before sharing, run `roomtone preset validate <name>` (or `--all` for the repository).
 
 ---
 

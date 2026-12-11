@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Versioned validation contract for Claudio preset JSON documents."""
+"""Versioned validation contract for Roomtone preset JSON documents."""
 from __future__ import annotations
 
 import re

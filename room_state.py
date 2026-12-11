@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claudio Symphony — the room's global playback settings, resolved in one place.
+"""Roomtone — the room's global playback settings, resolved in one place.
 
 Every play path (live event, echo, nudge, preview) asks
 here for mute, volume, key, scale, chord and quantize instead of reading

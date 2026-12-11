@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Platform-native paths and legacy-data migration for Claudio Symphony.
+"""Platform-native paths and legacy-data migration for Roomtone.
 
 The source/plugin checkout is immutable application code.  User configuration,
 runtime state, generated samples, custom presets, logs, and
 recordings live in OS-appropriate directories so plugin upgrades cannot erase
-them.  Set ``CLAUDIO_HOME`` to keep every mutable directory under one portable
+them.  Set ``ROOMTONE_HOME`` to keep every mutable directory under one portable
 root (also used by the test suite).
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ def _expand_env_path(name, fallback):
     return Path(value).expanduser() if value else Path(fallback).expanduser()
 
 
-PORTABLE_HOME = os.environ.get("CLAUDIO_HOME")
+PORTABLE_HOME = os.environ.get("ROOMTONE_HOME") or os.environ.get("CLAUDIO_HOME")   # the old name still works
 if PORTABLE_HOME:
     USER_ROOT = Path(PORTABLE_HOME).expanduser().resolve()
     CONFIG_DIR = USER_ROOT / "config"
@@ -35,15 +35,15 @@ if PORTABLE_HOME:
     CACHE_DIR = USER_ROOT / "cache"
     LOG_DIR = USER_ROOT / "logs"
 elif sys.platform == "darwin":
-    USER_ROOT = Path.home() / "Library" / "Application Support" / "Claudio"
+    USER_ROOT = Path.home() / "Library" / "Application Support" / "Roomtone"
     CONFIG_DIR = USER_ROOT / "config"
     STATE_DIR = USER_ROOT / "state"
     DATA_DIR = USER_ROOT / "data"
-    CACHE_DIR = Path.home() / "Library" / "Caches" / "Claudio"
-    LOG_DIR = Path.home() / "Library" / "Logs" / "Claudio"
+    CACHE_DIR = Path.home() / "Library" / "Caches" / "Roomtone"
+    LOG_DIR = Path.home() / "Library" / "Logs" / "Roomtone"
 elif sys.platform.startswith("win"):
-    roaming = _expand_env_path("APPDATA", Path.home() / "AppData" / "Roaming") / "Claudio"
-    local = _expand_env_path("LOCALAPPDATA", Path.home() / "AppData" / "Local") / "Claudio"
+    roaming = _expand_env_path("APPDATA", Path.home() / "AppData" / "Roaming") / "Roomtone"
+    local = _expand_env_path("LOCALAPPDATA", Path.home() / "AppData" / "Local") / "Roomtone"
     USER_ROOT = roaming
     CONFIG_DIR = roaming / "config"
     DATA_DIR = roaming / "data"
@@ -51,10 +51,10 @@ elif sys.platform.startswith("win"):
     CACHE_DIR = local / "cache"
     LOG_DIR = local / "logs"
 else:
-    CONFIG_DIR = _expand_env_path("XDG_CONFIG_HOME", Path.home() / ".config") / "claudio"
-    STATE_DIR = _expand_env_path("XDG_STATE_HOME", Path.home() / ".local" / "state") / "claudio"
-    DATA_DIR = _expand_env_path("XDG_DATA_HOME", Path.home() / ".local" / "share") / "claudio"
-    CACHE_DIR = _expand_env_path("XDG_CACHE_HOME", Path.home() / ".cache") / "claudio"
+    CONFIG_DIR = _expand_env_path("XDG_CONFIG_HOME", Path.home() / ".config") / "roomtone"
+    STATE_DIR = _expand_env_path("XDG_STATE_HOME", Path.home() / ".local" / "state") / "roomtone"
+    DATA_DIR = _expand_env_path("XDG_DATA_HOME", Path.home() / ".local" / "share") / "roomtone"
+    CACHE_DIR = _expand_env_path("XDG_CACHE_HOME", Path.home() / ".cache") / "roomtone"
     LOG_DIR = STATE_DIR / "logs"
     USER_ROOT = DATA_DIR
 
@@ -199,4 +199,36 @@ def startup():
             pass
 
 
+def _old_name_pairs():
+    """(old dir, new dir) for data kept under the old name, Claudio."""
+    if PORTABLE_HOME:
+        return []
+    home = Path.home()
+    if sys.platform == "darwin":
+        lib = home / "Library"
+        return [(lib / "Application Support" / "Claudio", USER_ROOT),
+                (lib / "Caches" / "Claudio", CACHE_DIR), (lib / "Logs" / "Claudio", LOG_DIR)]
+    if sys.platform.startswith("win"):
+        return [(USER_ROOT.parent / "Claudio", USER_ROOT), (STATE_DIR.parent.parent / "Claudio", STATE_DIR.parent)]
+    return [(d.parent / "claudio", d) for d in (CONFIG_DIR, STATE_DIR, DATA_DIR, CACHE_DIR)]
+
+
+def migrate_old_name():
+    """Move config, state, samples and logs from Claudio's directories to
+    Roomtone's, once: only where the old one exists and the new one does
+    not. A rename on the same disk, so the 1.5 GB sample cache moves at once.
+    Runs on import, before ensure_dirs() creates empty new directories."""
+    moved = []
+    for old, new in _old_name_pairs():
+        try:
+            if old.is_dir() and not new.exists():
+                new.parent.mkdir(parents=True, exist_ok=True)
+                old.rename(new)
+                moved.append((str(old), str(new)))
+        except OSError:
+            pass
+    return moved
+
+
+RENAMED = migrate_old_name()
 ensure_dirs()

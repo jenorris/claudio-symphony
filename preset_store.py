@@ -335,6 +335,6 @@ def diff_from_default(name):
 def renderer_env(name):
     config = preset_path(name)
     return {
-        "CLAUDIO_SAMPLES_DIR": str(sample_output_dir(name)),
-        "CLAUDIO_PRESET_CONFIG": str(config) if config else "",
+        "ROOMTONE_SAMPLES_DIR": str(sample_output_dir(name)),
+        "ROOMTONE_PRESET_CONFIG": str(config) if config else "",
     }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Claudio Symphony — installer.
+Roomtone — installer.
 
 Run from a fresh clone:
 
@@ -100,18 +100,18 @@ else:
     print(f"  wrote {CONFIG.name} with preset={DEFAULT_CONFIG['preset']}, "
           f"chords=pop (A E F#m D)")
 
-claudio = HERE / "bin" / ("claudio.cmd" if sys.platform.startswith("win") else "claudio")
+roomtone = HERE / "bin" / ("roomtone.cmd" if sys.platform.startswith("win") else "roomtone")
 print()
 print("─" * 60)
 print(" Done. Next steps:")
 print("─" * 60)
 print()
 print("  Start the OTLP receiver and point your collector at it (README § OpenTelemetry input):")
-print(f"    {claudio} otel start        # macOS login service: {claudio} otel install")
+print(f"    {roomtone} otel start        # macOS login service: {roomtone} otel install")
 print()
 print(f"  Open the web console (tune everything, browse presets):")
-print(f"    {claudio} web")
+print(f"    {roomtone} web")
 print()
 print(f"  See all options:")
-print(f"    {claudio}")
+print(f"    {roomtone}")
 print()

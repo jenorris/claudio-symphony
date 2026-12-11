@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared transactional access to Claudio's global configuration."""
+"""Shared transactional access to Roomtone's global configuration."""
 from __future__ import annotations
 
 import copy

@@ -1,4 +1,4 @@
-import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
+import tests  # noqa: F401  (first: isolates ROOMTONE_HOME before any app import)
 import io
 import os
 import struct
@@ -12,7 +12,7 @@ import bed
 import soundfont
 
 A = (9, (1, 4, 9))
-REAL_BANK = Path.home() / "Library" / "Application Support" / "Claudio" / "data" / "soundfonts" / "GeneralUser-GS.sf2"
+REAL_BANK = Path.home() / "Library" / "Application Support" / "Roomtone" / "data" / "soundfonts" / "GeneralUser-GS.sf2"
 
 
 def parse(smf):

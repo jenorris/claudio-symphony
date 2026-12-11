@@ -1,8 +1,10 @@
-# Claudio Symphony
+# Roomtone
 
 Ambient music that follows your coding agents. Each tool call, sub-agent return and finished turn becomes a note in one shared, in-key room, and an optional backing track turns the working day into a slow, generative song. You learn to hear which session is busy, which has finished, and which is waiting on you, without looking.
 
-> **This is a fork.** Claudio Symphony was created by [rmtbb](https://github.com/rmtbb), and the original lives at [rmtbb/claudio-symphony](https://github.com/rmtbb/claudio-symphony). The 36 presets and their sound design are rmtbb's. This fork adds Ryan Decker's ([@allaspectsdev](https://github.com/allaspectsdev)) hardening work from [rmtbb/claudio-symphony#2](https://github.com/rmtbb/claudio-symphony/pull/2), an OpenTelemetry input, the conductor and orchestra, the backing track, paging, and the status page. See [Credits](#credits).
+The name comes from film sound: *room tone* is the quiet sound a place makes on its own, recorded so that every scene shot there belongs to the same room. Roomtone sits in the line of Erik Satie's *musique d'ameublement* (furniture music) and Brian Eno's ambient music: music that is part of the place, as ignorable as it is interesting.
+
+> **Origins.** Roomtone began as a fork of [Claudio Symphony](https://github.com/rmtbb/claudio-symphony) by [rmtbb](https://github.com/rmtbb). The 36 presets and their sound design are rmtbb's. Roomtone adds Ryan Decker's ([@allaspectsdev](https://github.com/allaspectsdev)) hardening work from [rmtbb/claudio-symphony#2](https://github.com/rmtbb/claudio-symphony/pull/2), an OpenTelemetry input, the conductor and orchestra, the backing track, paging, and the console with its live score and room views. See [Credits](#credits).
 
 Status: alpha, macOS only.
 
@@ -15,7 +17,7 @@ Status: alpha, macOS only.
 
 ## The backing track
 
-Off by default (`claudio bed on`). It plays a 16-bar song in AABA form (two four-bar A sections, a contrasting bridge, and A again), one chord per bar, with a composed melody that rests at the end of each eight-bar period and closes on the last A.
+Off by default (`roomtone bed on`). It plays a 16-bar song in AABA form (two four-bar A sections, a contrasting bridge, and A again), one chord per bar, with a composed melody that rests at the end of each eight-bar period and closes on the last A.
 
 | Style | Character | Tempo |
 |---|---|---|
@@ -37,43 +39,42 @@ The day parts follow your local sunrise and sunset. With weather on, rain and sn
 ```bash
 uv tool install git+https://github.com/jenorris/claudio-symphony.git   # installs numpy
 # or: pipx install git+https://github.com/jenorris/claudio-symphony.git
-claudio setup              # render the sample library once (a few minutes)
-claudio otel install       # run the receiver as a macOS login service
-claudio bed on             # optional: the backing track (needs SoX: brew install sox)
-claudio web                # the status page
+roomtone setup              # render the sample library once (a few minutes)
+roomtone otel install       # run the receiver as a macOS login service
+roomtone bed on             # optional: the backing track (needs SoX: brew install sox)
+roomtone web                # the console: status, score and room views
 ```
 
-Then point an OpenTelemetry collector at the receiver (see [OpenTelemetry input](#opentelemetry-input)) and start an agent session. `claudio doctor` checks Python, numpy, the audio player, the rendered samples and the receiver.
+Then point an OpenTelemetry collector at the receiver (see [OpenTelemetry input](#opentelemetry-input)) and start an agent session. `roomtone doctor` checks Python, numpy, the audio player, the rendered samples and the receiver.
 
 **Requirements:** macOS, Python 3.9+ with numpy, about 250 MB for rendered samples. Optional: SoX (`play`) for the backing track, FluidSynth for SoundFont instruments.
 
-## The status page
+## The console
 
-`claudio web` opens a local page on `127.0.0.1:8788` that answers "what is playing, and why?":
+The receiver serves a local console on `127.0.0.1:8788`; `roomtone web` opens it. It has three views:
 
-- the current chord, the key, and the bar within the AABA form, with the form's chords spelled in the sounding key
-- the backing track's style, day part and tempo, and the weather when it is on
-- **who is waiting on you**, for how long, and why (a permission prompt, a question, a plan to approve)
-- the active sessions and the part each plays
+- **Status** answers "what is playing, and why?": the chord, the key, the bar within the AABA form, the style, day part, tempo and weather, **who is waiting on you** (and for how long, and why), and the active sessions. Six controls: sound, volume, backing track, style, weather, and next room.
+- **Score** engraves the song on a grand staff (chord symbols, key signature, the melody, the bass) with a playhead on the bar you are hearing. Each agent's notes land on the staff at their pitch, at the moment they sound, coloured by the part they play.
+- **Room** is a calm visual to leave on a second screen. The current chord glows on the circle of fifths, each note blooms at its pitch when it is heard, a finished turn sends a slow ring outward, and a warm glow at the bottom edge means someone is waiting on you. Nothing moves unless something sounds.
 
-Six controls: sound on/off, volume, backing track on/off, style, weather on/off, and next room. Everything else is in the CLI. The page loads nothing from the internet, and every API call needs a per-start random cookie.
+The console loads nothing from the internet. Every API call needs a token that changes each time the receiver starts. Other clients can use the same API and its live event stream; see [docs/LIVE_API.md](docs/LIVE_API.md). To demo it without real agents, run `python3 tools/fake_agents.py`.
 
 ## Everyday commands
 
 ```bash
-claudio off | on                 # silence everything / restore
-claudio volume 0.4               # master level
-claudio bed style auto           # ambient | village | cafe | lofi | pulse | auto
-claudio bed status               # the chord, the day blend and each layer's level
-claudio chords                   # the chord cycle; `claudio chords list` for the presets
-claudio chords canon             # cycle Pachelbel's Canon; `claudio chords A E F#m D` for your own
-claudio scale use A_dorian       # play events in a mode instead (turns the chord cycle off)
-claudio preset use cathedral     # switch the room's instruments, live
-claudio audition                 # hear every preset, then pick one
-claudio sessions                 # active sessions and their parts
-claudio weather on               # weather textures (one Open-Meteo request every 30 min)
-claudio daylight                 # today's sunrise, sunset and day-part boundaries
-claudio help                     # everything else
+roomtone off | on                 # silence everything / restore
+roomtone volume 0.4               # master level
+roomtone bed style auto           # ambient | village | cafe | lofi | pulse | auto
+roomtone bed status               # the chord, the day blend and each layer's level
+roomtone chords                   # the chord cycle; `roomtone chords list` for the presets
+roomtone chords canon             # cycle Pachelbel's Canon; `roomtone chords A E F#m D` for your own
+roomtone scale use A_dorian       # play events in a mode instead (turns the chord cycle off)
+roomtone preset use cathedral     # switch the room's instruments, live
+roomtone audition                 # hear every preset, then pick one
+roomtone sessions                 # active sessions and their parts
+roomtone weather on               # weather textures (one Open-Meteo request every 30 min)
+roomtone daylight                 # today's sunrise, sunset and day-part boundaries
+roomtone help                     # everything else
 ```
 
 ## Presets
@@ -95,7 +96,7 @@ The pentatonic presets avoid half steps and tritones, so their notes sit togethe
 
 ## OpenTelemetry input
 
-Claudio listens for OTLP/HTTP JSON on `127.0.0.1:4319`. Agents instrumented with the [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai) need no configuration:
+Roomtone listens for OTLP/HTTP JSON on `127.0.0.1:4319`. Agents instrumented with the [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai) need no configuration:
 
 | Span | Plays as |
 |---|---|
@@ -111,14 +112,14 @@ Collector exporter:
 
 ```yaml
 exporters:
-  otlphttp/claudio:
+  otlphttp/roomtone:
     endpoint: http://127.0.0.1:4319     # http://host.docker.internal:4319 from a Docker collector
     encoding: json
     compression: gzip
 service:
   pipelines:
     traces:
-      exporters: [otlphttp/claudio]     # alongside your existing exporters
+      exporters: [otlphttp/roomtone]     # alongside your existing exporters
 ```
 
 The receiver binds to loopback only, accepts JSON (gzip allowed), rejects browser origins and non-loopback `Host` headers, caps request bodies, and rate-limits per service so a noisy source thins out without losing its errors or turn ends. Drop rules, sampling, `span_map` and `log_map` are configured under `"otel"` in `config.json`; see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
@@ -131,7 +132,7 @@ agent with OpenTelemetry instrumentation
    ▼
 OpenTelemetry collector ── otlphttp exporter, encoding: json
    ▼
-claudio otel   (one long-lived process on 127.0.0.1:4319)
+roomtone otel   (one long-lived process on 127.0.0.1:4319)
    ├─ filters: drop rules → sampling → per-service rate limit
    ├─ span → event (tool call, sub-agent return, turn end, failure)
    ├─ orchestra: which session plays which part (lead, counter, bass, bells)
@@ -147,14 +148,15 @@ Pitch selection, in order: a conductor motif or cadence when one is due, else a 
 
 ## Privacy and network
 
-- The receiver and the status page bind to `127.0.0.1` only.
-- Nothing about your sessions leaves the machine. Claudio stores session IDs, their room seats and, for hook input, the working directory. It does not store prompts, tool input or tool output.
-- Network calls are opt-in: weather (`claudio weather on`) sends one request to Open-Meteo every 30 minutes with your location rounded to about 10 km, and `claudio bed soundfont fetch` downloads the GeneralUser GS SoundFont from a pinned commit and checks its SHA-256.
+- The receiver and its console bind to `127.0.0.1` only.
+- Nothing about your sessions leaves the machine. Roomtone stores session IDs, their room seats and, for hook input, the working directory. It does not store prompts, tool input or tool output.
+- Network calls are opt-in: weather (`roomtone weather on`) sends one request to Open-Meteo every 30 minutes with your location rounded to about 10 km, and `roomtone bed soundfont fetch` downloads the GeneralUser GS SoundFont from a pinned commit and checks its SHA-256.
 
 ## Documentation
 
 | Document | What it covers |
 |---|---|
+| [LIVE_API.md](docs/LIVE_API.md) | The console's local API and live event stream |
 | [CONDUCTING.md](docs/CONDUCTING.md) | How the room is conducted today: the orchestra, the conductor, the backing track, paging, the gain chain |
 | [INTEGRATIONS.md](docs/INTEGRATIONS.md) | OTLP input in detail, and the hook-payload bridge |
 | [CREATING_PRESETS.md](docs/CREATING_PRESETS.md) | Building a preset: renderers, voices, event maps |
@@ -164,16 +166,16 @@ Pitch selection, in order: a conductor motif or cadence when one is due, else a 
 ## Development
 
 ```bash
-git clone https://github.com/jenorris/claudio-symphony.git && cd claudio-symphony
-python3 -m unittest discover -s tests      # about 370 tests, under a minute
-./bin/claudio help
+git clone https://github.com/jenorris/claudio-symphony.git roomtone && cd roomtone
+python3 -m unittest discover -s tests      # about 390 tests, under a minute
+./bin/roomtone help
 ```
 
 Pure Python and numpy. All DSP (additive synthesis, envelopes, FFT-convolved reverb) is in `synth.py` and each preset's `render.py`.
 
 ## Credits
 
-- **rmtbb** created Claudio Symphony: the concept, the 36 presets and their sound design, and the original engine.
+- **rmtbb** created Claudio Symphony, which Roomtone grew from: the concept, the 36 presets and their sound design, and the original engine.
 - **Ryan Decker** ([@allaspectsdev](https://github.com/allaspectsdev)) wrote the hardening in [rmtbb/claudio-symphony#2](https://github.com/rmtbb/claudio-symphony/pull/2): loopback-only web authentication, path-traversal guards, cross-process state locking, and preset import, export and undo.
 - The GeneralUser GS SoundFont is by S. Christian Collins, downloaded on request and never bundled.
 - Weather data, when enabled, comes from [Open-Meteo](https://open-meteo.com/).

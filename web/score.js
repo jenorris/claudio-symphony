@@ -1,4 +1,4 @@
-// Claudio score view: the backing track's 16-bar song as a grand staff, with
+// Roomtone score view: the backing track's 16-bar song as a grand staff, with
 // a playhead and the agents' event notes drawn live on top (docs/LIVE_API.md).
 // Plain SVG built with createElementNS; text goes in with textContent only.
 "use strict";
@@ -349,7 +349,7 @@
       state.note.hidden = true;
       state.empty.replaceChildren(
         document.createTextNode("The backing track is off. Turn it on from Status, or "),
-        Object.assign(document.createElement("code"), { textContent: "claudio bed on" }),
+        Object.assign(document.createElement("code"), { textContent: "roomtone bed on" }),
         document.createTextNode("."));
     }
   }

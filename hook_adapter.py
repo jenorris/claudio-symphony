@@ -43,11 +43,11 @@ def to_span(payload) -> spans.SpanEvent:
     if runtime_tool:
         attributes[spans.RUNTIME_TOOL_ATTR] = runtime_tool
     if raw_event != event:
-        attributes["claudio.runtime_event"] = raw_event
+        attributes["roomtone.runtime_event"] = raw_event
     if payload.get("cwd"):
         attributes[spans.CWD_ATTR] = payload["cwd"]
     resource = {"service.name": payload.get("session_id", "") or "",
-                "claudio.source": "hook"}
+                "roomtone.source": "hook"}
 
     if event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
         attributes[spans.GENAI_OP] = "execute_tool"

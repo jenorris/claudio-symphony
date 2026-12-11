@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Claudio Symphony — control CLI.
+Roomtone — control CLI.
 
-Ambient music driven by OpenTelemetry spans from your coding agents (OTLP receiver: `claudio otel`).
+Ambient music driven by OpenTelemetry spans from your coding agents (OTLP receiver: `roomtone otel`).
 Commands below tune what you hear and where it plays.
 
 Quick on/off
@@ -157,7 +157,8 @@ def load_preset(name):
     return preset_store.load(name, None)
 def save_preset(name, d): preset_store.save(name, d)
 
-LAUNCHD_LABEL = "com.claudio-symphony.otel"
+LAUNCHD_LABEL = "com.roomtone.receiver"
+OLD_LAUNCHD_LABEL = "com.claudio-symphony.otel"   # removed by `otel install`
 
 
 def launchd_plist_path():
@@ -178,7 +179,7 @@ def _stable_python():
 
 def launchd_plist(python, script, port, log_file):
     """LaunchAgent dict: start at login, restart only after a crash, so
-    `claudio otel stop` (clean exit) stays stopped until the next login."""
+    `roomtone otel stop` (clean exit) stays stopped until the next login."""
     return {
         "Label": LAUNCHD_LABEL,
         "ProgramArguments": [str(python), str(script), "--port", str(int(port))],
@@ -197,12 +198,17 @@ def _launchctl(*args):
 def otel_service(sub, port):
     import plistlib
     if not audio.IS_MAC:
-        print("Claudio supports macOS only for now; to try it elsewhere, run "
+        print("Roomtone supports macOS only for now; to try it elsewhere, run "
               f"`{_stable_python()} {OTLP_PATH} --port {port}`")
         return
     plist = launchd_plist_path()
     target = f"gui/{os.getuid()}"
     if sub == "install":
+        old = plist.parent / f"{OLD_LAUNCHD_LABEL}.plist"
+        if old.exists():                                   # the service from before the rename
+            _launchctl("bootout", f"{target}/{OLD_LAUNCHD_LABEL}")
+            old.unlink()
+            print(f"removed the old login service ({old})")
         pid = otel_pid()
         if pid and not plist.exists():
             audio.terminate_pid(pid); time.sleep(0.5)      # hand the port to launchd
@@ -239,7 +245,7 @@ def otel_pid():
         return None
 
 def cmd_otel(args):
-    """OTLP receiver (adapter 2): claudio otel [start|stop|status] [--port N]."""
+    """OTLP receiver (adapter 2): roomtone otel [start|stop|status] [--port N]."""
     import otlp_adapter
     sub = args[0] if args else "status"
     cfg = otlp_adapter.settings(load_config())
@@ -272,7 +278,7 @@ def cmd_otel(args):
         audio.terminate_pid(pid)
         svc = audio.IS_MAC and launchd_plist_path().exists()
         print(f"otel receiver stopped pid={pid}"
-              + (" (login service stays installed; starts again at login or `claudio otel start`)" if svc else ""))
+              + (" (login service stays installed; starts again at login or `roomtone otel start`)" if svc else ""))
         return
     _, status_file = otlp_adapter._paths()
     stats = load_json(status_file, {}) if pid else {}
@@ -299,7 +305,7 @@ def cmd_off():
     save_config(cfg)
     # kill any in-flight players so existing tails go silent now, not at end
     audio.stop_all()
-    print("🔇 OFF — run `claudio on` to restore")
+    print("🔇 OFF — run `roomtone on` to restore")
 
 def cmd_on():
     cfg = load_config()
@@ -317,7 +323,7 @@ def cmd_toggle():
 # ---------- status ----------
 
 def cmd_doctor(args):
-    """Preflight: verify everything Claudio needs is in place and say exactly
+    """Preflight: verify everything Roomtone needs is in place and say exactly
     how to fix whatever isn't. `--fix` renders the active preset if its samples
     are missing. Safe to run anytime."""
     fix = "--fix" in args or "-f" in args
@@ -327,7 +333,7 @@ def cmd_doctor(args):
         if not good: ok = False
         print(f"  {'✓' if good else '✗'} {label}{('  — ' + detail) if detail else ''}")
 
-    print("Claudio doctor\n")
+    print("Roomtone doctor\n")
     # 1. Python
     v = sys.version_info
     line(v >= (3, 9), f"Python {v.major}.{v.minor}", "" if v >= (3, 9) else "need 3.9+")
@@ -350,17 +356,17 @@ def cmd_doctor(args):
     name = active_preset_name()
     sdir = preset_store.sample_read_dir(name)
     wavs = list(sdir.rglob("*.wav")) if sdir.exists() else []
-    line(bool(wavs), f"sounds for '{name}'", "" if wavs else f"not rendered yet → claudio regen {name}")
+    line(bool(wavs), f"sounds for '{name}'", "" if wavs else f"not rendered yet → roomtone regen {name}")
     # 5. config writable
     try:
         cfg = load_config(); save_config(cfg); line(True, "config writable")
     except Exception as e:
         line(False, "config writable", str(e))
-    # 6. OTel receiver (the input: agents → collector → `claudio otel`)
+    # 6. OTel receiver (the input: agents → collector → `roomtone otel`)
     opid = otel_pid()
     svc = launchd_plist_path().exists() if audio.IS_MAC else False
     line(bool(opid), "otel receiver", (f"running pid={opid}" + (" (launchd)" if svc else ""))
-         if opid else "not running → claudio otel start  (macOS login service: claudio otel install)")
+         if opid else "not running → roomtone otel start  (macOS login service: roomtone otel install)")
 
     # 7. traffic: has an agent reached the receiver lately?
     st = load_json(paths.STATE_DIR / "otel.json", {}) or {}
@@ -387,7 +393,7 @@ def cmd_doctor(args):
             line(True, "bed instruments", "SoundFont (GeneralUser GS)")
         else:
             line(True, "bed instruments", "built-in; for real instruments: "
-                 + ("brew install fluidsynth, then " if not fs else "") + "claudio bed soundfont fetch")
+                 + ("brew install fluidsynth, then " if not fs else "") + "roomtone bed soundfont fetch")
 
     if fix and not wavs and have_np:
         render = preset_store.render_path(name)
@@ -397,19 +403,19 @@ def cmd_doctor(args):
             print("  done." if r else "  render failed — see output above.")
 
     print("\n" + ("✓ all set — point your OTLP exporter at the receiver and listen."
-                  if ok else "✗ fix the ✗ items above, then run `claudio doctor` again."))
+                  if ok else "✗ fix the ✗ items above, then run `roomtone doctor` again."))
     return 0 if ok else 1
 
 def cmd_migrate(args):
     result = paths.migrate_legacy(include_large=True)
-    print("Claudio user-data migration\n")
+    print("Roomtone user-data migration\n")
     for key, count in result.items():
         print(f"  {key:<18} {count} copied")
     print(f"\n  config      {paths.CONFIG_DIR}")
     print(f"  data        {paths.DATA_DIR}")
     print(f"  cache       {paths.CACHE_DIR}")
     print(f"  state       {paths.STATE_DIR}")
-    print("\nLegacy files were preserved; Claudio now reads and writes the locations above.")
+    print("\nLegacy files were preserved; Roomtone now reads and writes the locations above.")
 
 def cmd_setup(args):
     """Run the explicit, foreground setup flow; never installs dependencies."""
@@ -447,7 +453,7 @@ def cmd_cache(args):
         _print_cache_status(cache_manager.status(CONFIG)); return
     if sub == "limit":
         if len(args) < 2:
-            print("usage: claudio cache limit <MB|off>"); return 1
+            print("usage: roomtone cache limit <MB|off>"); return 1
         raw = 0 if args[1].lower() in ("off", "none", "unlimited", "0") else args[1]
         try:
             result = cache_manager.set_limit(raw, CONFIG, preserve=(active_preset_name(),))
@@ -462,7 +468,7 @@ def cmd_cache(args):
         _print_cache_status(result); return
     if sub == "clear":
         if len(args) < 2:
-            print("usage: claudio cache clear <rate|samples|all|preset NAME>"); return 1
+            print("usage: roomtone cache clear <rate|samples|all|preset NAME>"); return 1
         scope = args[1]
         preset = args[2] if scope == "preset" and len(args) > 2 else None
         try:
@@ -503,7 +509,7 @@ def cmd_status():
         print(f"  voices:        {', '.join(preset.get('voices', {}).keys())}")
     print(f"available:       {', '.join(list_preset_names()) or '(none)'}")
     opid = otel_pid()
-    print(f"otel receiver:   {'running pid=' + str(opid) if opid else 'off (claudio otel start)'}")
+    print(f"otel receiver:   {'running pid=' + str(opid) if opid else 'off (roomtone otel start)'}")
     print(f"master_gain:     {cfg.get('master_gain', preset.get('master_gain', 0.5) if preset else 0.5)}")
     rules = load_json(RULES_FILE, {"rules": []}).get("rules", [])
     if rules:
@@ -512,7 +518,7 @@ def cmd_status():
             print(f"  {r.get('pattern','?'):<60} → {r.get('preset','?')}")
     sessions = load_json(SESSIONS_FILE, {"active": {}}).get("active", {})
     fresh = {sid: s for sid, s in sessions.items() if s.get("last_seen", 0) > time.time() - 4*3600}
-    print(f"active sessions: {len(fresh)} (last 4h)  (run `claudio sessions` for details)")
+    print(f"active sessions: {len(fresh)} (last 4h)  (run `roomtone sessions` for details)")
     print(f"event log:       {LOGS / 'event.log'}")
 
 # ---------- presets ----------
@@ -574,7 +580,7 @@ def cmd_preset(args):
         return
     if args[0] == "export":
         if len(args) < 3:
-            print("usage: claudio preset export <name> <file>"); return 1
+            print("usage: roomtone preset export <name> <file>"); return 1
         try:
             destination = preset_store.export_to(args[1], args[2])
             print(f"exported '{args[1]}' → {destination}")
@@ -583,7 +589,7 @@ def cmd_preset(args):
         return
     if args[0] == "import":
         if len(args) < 2:
-            print("usage: claudio preset import <file> [name]"); return 1
+            print("usage: roomtone preset import <file> [name]"); return 1
         try:
             name = preset_store.import_from(args[1], args[2] if len(args) > 2 else None)
             print(f"imported preset '{name}'")
@@ -596,7 +602,7 @@ def cmd_preset(args):
     if args[0] == "reverb":
         return cmd_preset_reverb(args[1:])
     if args[0] in ("use", "set", "switch"):
-        if len(args) < 2: print("usage: claudio preset use <name>"); return
+        if len(args) < 2: print("usage: roomtone preset use <name>"); return
         name = args[1]
         if name == "default":
             name = DEFAULT_PRESET
@@ -633,7 +639,7 @@ def cmd_reset(args):
         print(f"  · clear session pins (sessions.json) and cwd rules (rules.json)")
         print(f"  · NOT touch rendered samples or logs")
         print()
-        print("Re-run with --yes to confirm: claudio reset --yes")
+        print("Re-run with --yes to confirm: roomtone reset --yes")
         return
     # restore presets
     for name in list_preset_names():
@@ -694,7 +700,7 @@ def cmd_session(args):
     if sub in ("list", "ls"):
         cmd_sessions(); return
     if sub == "pin":
-        if len(rest) < 2: print("usage: claudio session pin <id|index> <preset>"); return
+        if len(rest) < 2: print("usage: roomtone session pin <id|index> <preset>"); return
         sid = _resolve_session(rest[0])
         if not sid: print(f"no session matches '{rest[0]}'"); return
         preset = rest[1]
@@ -706,7 +712,7 @@ def cmd_session(args):
         return
     if sub == "scale":
         if len(rest) < 2:
-            print("usage: claudio session scale <id|index> <scale|off>"); return
+            print("usage: roomtone session scale <id|index> <scale|off>"); return
         sid = _resolve_session(rest[0])
         if not sid: print(f"no session matches '{rest[0]}'"); return
         target = rest[1]
@@ -723,7 +729,7 @@ def cmd_session(args):
         print(f"session {sid[:8]} scale → {target}")
         return
     if sub == "unpin":
-        if not rest: print("usage: claudio session unpin <id|index>"); return
+        if not rest: print("usage: roomtone session unpin <id|index>"); return
         sid = _resolve_session(rest[0])
         if not sid: print(f"no session matches '{rest[0]}'"); return
         def mutate(d):
@@ -734,11 +740,11 @@ def cmd_session(args):
     print(f"unknown session subcommand: {sub}")
 
 def cmd_here(args):
-    if not args: print("usage: claudio here <preset>"); return
+    if not args: print("usage: roomtone here <preset>"); return
     preset = args[0]
     if load_preset(preset) is None:
         print(f"unknown preset '{preset}'"); return
-    cwd = os.environ.get("CLAUDIO_CWD") or os.getcwd()
+    cwd = os.environ.get("ROOMTONE_CWD") or os.environ.get("CLAUDIO_CWD") or os.getcwd()
     cmd_rule(["add", cwd, preset])
 
 def _format_rule(r):
@@ -763,7 +769,7 @@ def cmd_rule(args):
     rest = list(args[1:])
     if sub == "add":
         # parse positional + flag args.
-        # syntax: claudio rule add <pattern> <preset> [--time HH:MM-HH:MM] [--idle-after N]
+        # syntax: roomtone rule add <pattern> <preset> [--time HH:MM-HH:MM] [--idle-after N]
         time_val = None
         idle_val = None
         attrs = {}
@@ -779,7 +785,7 @@ def cmd_rule(args):
                 k, v = rest[i + 1].split("=", 1); attrs[k] = v; i += 2; continue
             positional.append(a); i += 1
         if len(positional) < 2:
-            print("usage: claudio rule add <pattern> <preset> [--time HH:MM-HH:MM] [--idle-after N] [--attr key=value ...]")
+            print("usage: roomtone rule add <pattern> <preset> [--time HH:MM-HH:MM] [--idle-after N] [--attr key=value ...]")
             return
         pattern, preset = positional[0], positional[1]
         if load_preset(preset) is None:
@@ -814,7 +820,7 @@ def cmd_rule(args):
         print(_format_rule(new_rule))
         return
     if sub in ("rm", "remove"):
-        if not rest: print("usage: claudio rule rm <pattern>"); return
+        if not rest: print("usage: roomtone rule rm <pattern>"); return
         pattern = rest[0]
         removed = {"count": 0}
         def mutate(d):
@@ -846,7 +852,7 @@ def _regen_voice(pname, vname):
 
 def cmd_voice(args):
     if len(args) < 2:
-        print("usage: claudio voice <name> <gain|mioi|reverb|delay|fx|play> [value]"); return
+        print("usage: roomtone voice <name> <gain|mioi|reverb|delay|fx|play> [value]"); return
     name = args[0]; sub = args[1]; rest = args[2:]
     pname = active_preset_name()
     preset = load_preset(pname)
@@ -854,13 +860,13 @@ def cmd_voice(args):
     v = _require_voice(preset, name)
     if v is None: return
     if sub == "reverb":
-        # claudio voice <name> reverb <wet> [decay] [brightness] | off
+        # roomtone voice <name> reverb <wet> [decay] [brightness] | off
         # baked at render → regenerates just this voice's samples.
         rv = v.setdefault("reverb", {})
         if rest and rest[0] in ("off", "dry", "none", "0"):
             rv["wet"] = 0.0
         elif not rest:
-            print("usage: claudio voice <name> reverb <wet 0..1> [decay s] [brightness 0..1] | off"); return
+            print("usage: roomtone voice <name> reverb <wet 0..1> [decay s] [brightness 0..1] | off"); return
         else:
             rv["wet"] = round(max(0.0, min(1.0, float(rest[0]))), 3)
             if len(rest) > 1: rv["decay"] = round(max(0.1, min(8.0, float(rest[1]))), 2)
@@ -870,14 +876,14 @@ def cmd_voice(args):
         _regen_voice(pname, name)
         return
     if sub == "delay":
-        # claudio voice <name> delay <ms> [feedback] [count] | off
+        # roomtone voice <name> delay <ms> [feedback] [count] | off
         # live playback echo — no re-render needed.
         if rest and rest[0] in ("off", "none", "0"):
             v.pop("delay", None)
             save_preset(pname, preset)
             print(f"{name}.delay = off"); return
         if not rest:
-            print("usage: claudio voice <name> delay <ms> [feedback 0..0.85] [count 1..8] | off"); return
+            print("usage: roomtone voice <name> delay <ms> [feedback 0..0.85] [count 1..8] | off"); return
         d = v.setdefault("delay", {})
         d["ms"] = int(max(40, min(2000, float(rest[0]))))
         if len(rest) > 1: d["feedback"] = round(max(0.0, min(0.85, float(rest[1]))), 2)
@@ -895,13 +901,13 @@ def cmd_voice(args):
         print(f"{name}: reverb {rtxt}  |  delay {dtxt}")
         return
     if sub == "gain":
-        if not rest: print("usage: claudio voice <name> gain <0..1>"); return
+        if not rest: print("usage: roomtone voice <name> gain <0..1>"); return
         v["gain"] = round(max(0.0, min(1.0, float(rest[0]))), 3)
         save_preset(pname, preset)
         print(f"{name}.gain = {v['gain']}")
         return
     if sub == "mioi":
-        if not rest: print("usage: claudio voice <name> mioi <seconds>"); return
+        if not rest: print("usage: roomtone voice <name> mioi <seconds>"); return
         v["mioi"] = round(max(0.01, min(120.0, float(rest[0]))), 3)
         save_preset(pname, preset)
         print(f"{name}.mioi = {v['mioi']}s")
@@ -951,7 +957,7 @@ def _set_mapping(ev, key, voice_or_none):
     return True
 
 def cmd_map(args):
-    if len(args) < 2: print("usage: claudio map <event>[:<tool>] <voice|none>"); return
+    if len(args) < 2: print("usage: roomtone map <event>[:<tool>] <voice|none>"); return
     ev, key = _parse_event_key(args[0])
     voice = args[1]
     if voice in ("-", "none", "null", "silent"): voice = None
@@ -959,13 +965,13 @@ def cmd_map(args):
         print(f"map {ev}/{key} → {voice if voice is not None else '(silent)'}")
 
 def cmd_mute(args):
-    if not args: print("usage: claudio mute <event>[:<tool>]"); return
+    if not args: print("usage: roomtone mute <event>[:<tool>]"); return
     ev, key = _parse_event_key(args[0])
     if _set_mapping(ev, key, None):
         print(f"muted {ev}/{key}")
 
 def cmd_unmute(args):
-    if not args: print("usage: claudio unmute <event>[:<tool>] [voice]"); return
+    if not args: print("usage: roomtone unmute <event>[:<tool>] [voice]"); return
     ev, key = _parse_event_key(args[0])
     pname = active_preset_name()
     preset = load_preset(pname)
@@ -1069,7 +1075,7 @@ def cmd_bed(args):
         try:
             g = max(0.0, min(1.0, float(args[1])))
         except ValueError:
-            print("usage: claudio bed gain <0..1>"); return
+            print("usage: roomtone bed gain <0..1>"); return
         config_store.update(lambda c: c.setdefault("bed", {}).update(gain=g))
         print(f"bed gain {g}")
         return
@@ -1079,7 +1085,7 @@ def cmd_bed(args):
         if act in ("on", "off"):
             config_store.update(lambda c: c.setdefault("bed", {}).update(soundfont=act == "on"))
             print(f"bed soundfont {act}" + ("" if act == "off" or soundfont.available()
-                                            else "  (not installed yet: claudio bed soundfont fetch)"))
+                                            else "  (not installed yet: roomtone bed soundfont fetch)"))
             return
         if act == "fetch":
             if not soundfont.binary():
@@ -1099,12 +1105,12 @@ def cmd_bed(args):
         return
     if sub == "style" and len(args) > 1:
         if args[1] not in bed_mod.STYLES:
-            print("usage: claudio bed style ambient|lofi|village|pulse|cafe|auto"); return
+            print("usage: roomtone bed style ambient|lofi|village|pulse|cafe|auto"); return
         config_store.update(lambda c: c.setdefault("bed", {}).update(style=args[1]))
         print(f"bed style {args[1]}")
         return
     if sub != "status":
-        print("usage: claudio bed on|off|gain <0..1>|style <name>|soundfont [on|off|fetch]|status"); return
+        print("usage: roomtone bed on|off|gain <0..1>|style <name>|soundfont [on|off|fetch]|status"); return
     s = bed_mod.settings()
     st = bed_mod.status()
     print(f"bed:      {'on' if s['enabled'] else 'off'}  gain {s['gain']}  style {s['style']}"
@@ -1151,7 +1157,7 @@ def cmd_daylight(args):
         try:
             lat, lon = float(args[0]), float(args[1])
         except ValueError:
-            print("usage: claudio daylight [sun|clock|zone|<lat> <lon>]"); return
+            print("usage: roomtone daylight [sun|clock|zone|<lat> <lon>]"); return
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             print("latitude must be -90..90 and longitude -180..180"); return
         lat, lon = round(lat, 2), round(lon, 2)     # about 1 km: plenty for sunrise, less to store
@@ -1159,7 +1165,7 @@ def cmd_daylight(args):
         print(f"daylight location {lat:.2f}, {lon:.2f}")
         return
     if args:
-        print("usage: claudio daylight [sun|clock|zone|<lat> <lon>]"); return
+        print("usage: roomtone daylight [sun|clock|zone|<lat> <lon>]"); return
     st = daypart.daylight_settings(config_store.load())
     daypart._settings_cache[:] = [0.0, None]
     now = time.time()
@@ -1174,7 +1180,7 @@ def cmd_daylight(args):
         else:
             print("sun:      no sunrise or sunset today; using clock hours")
     else:
-        print("location: unknown (set one: claudio daylight <lat> <lon>); using clock hours")
+        print("location: unknown (set one: roomtone daylight <lat> <lon>); using clock hours")
     import bed as bed_mod
     style = bed_mod.settings()["style"]
     for name, start in daypart.boundaries(now)[1:]:
@@ -1192,13 +1198,13 @@ def cmd_weather(args):
         if sub == "on":
             loc = wx.location()
             print(f"  location sent: {loc[0]:.1f}, {loc[1]:.1f} (rounded) to api.open-meteo.com"
-                  if loc else "  no location: set one with claudio daylight <lat> <lon>")
+                  if loc else "  no location: set one with roomtone daylight <lat> <lon>")
         return
     cfg = config_store.load()
     loc = wx.location(cfg)
     if sub == "check":
         if not loc:
-            print("no location: set one with claudio daylight <lat> <lon>"); return
+            print("no location: set one with roomtone daylight <lat> <lon>"); return
         try:
             obs = wx.fetch(*loc)
         except Exception as e:
@@ -1209,7 +1215,7 @@ def cmd_weather(args):
     elif sub == "status":
         st = wx.cached()
     else:
-        print("usage: claudio weather [on|off|check]"); return
+        print("usage: roomtone weather [on|off|check]"); return
     print(f"weather:  {'on' if wx.settings(cfg)['enabled'] else 'off'}"
           f"  location {f'{loc[0]:.1f}, {loc[1]:.1f}' if loc else 'unknown'}")
     obs = st.get("obs")
@@ -1258,7 +1264,7 @@ def cmd_scale(args):
                 print(f"  session {sid[:8]}: {rec['scale_override']}")
         return
     if sub == "use" or sub in _scale_names():
-        # `claudio scale use <name>` or shorthand `claudio scale <name>`
+        # `roomtone scale use <name>` or shorthand `roomtone scale <name>`
         name = args[1] if sub == "use" and len(args) > 1 else sub
         if name not in _scale_names():
             print(f"unknown scale '{name}'. available: {', '.join(_scale_names())}")
@@ -1268,7 +1274,7 @@ def cmd_scale(args):
         was_on = bool(prog.get("enabled"))
         prog["enabled"] = False                 # a chord outranks the scale; without this you'd hear no change
         cfg["progression"] = prog; save_config(cfg)
-        print(f"global scale → {name}" + ("  (chords off so you hear it; `claudio chords pop` turns them back on)"
+        print(f"global scale → {name}" + ("  (chords off so you hear it; `roomtone chords pop` turns them back on)"
                                           if was_on else ""))
         return
     print(f"unknown scale subcommand: {sub}")
@@ -1288,7 +1294,7 @@ def _clamp_root(v):
 def cmd_root(args):
     """Set the global live transpose off A (the rendered root, A4 = 440 Hz). Re-keys
     every voice (and the idle nudge) instantly, no re-render.
-    Usage: claudio root <note|±semitones|off|show>."""
+    Usage: roomtone root <note|±semitones|off|show>."""
     if not args or args[0] in ("show", "status", "current"):
         off = _clamp_root(room_state.effective(load_config()).get("root_offset", 0))
         print(f"root: {_NOTES[(9 + off) % 12]}  ({'+' if off >= 0 else ''}{off} from A)")
@@ -1314,7 +1320,7 @@ def cmd_root(args):
 
 def cmd_chords(args):
     """Cycle the room through a chord progression (wall-clock, no daemon).
-    Usage: claudio chords [show|list|off|use <preset>|every <sec>|<chords…>]"""
+    Usage: roomtone chords [show|list|off|use <preset>|every <sec>|<chords…>]"""
     def _show():
         prog = room_state.effective(load_config())["progression"]
         if not prog.get("enabled") or not prog.get("steps"):
@@ -1337,14 +1343,14 @@ def cmd_chords(args):
         cfg["progression"] = prog; save_config(cfg); print("chords off"); return
     if sub == "every" and len(args) > 1:
         try: prog["step_s"] = max(2.0, min(60.0, float(args[1])))
-        except ValueError: print("usage: claudio chords every <seconds>"); return
+        except ValueError: print("usage: roomtone chords every <seconds>"); return
         cfg["progression"] = prog; save_config(cfg)
         print(f"chord length → {prog['step_s']:g}s"); _show(); return
     if sub == "use" and len(args) > 1: sub, args = args[1], args[1:]
     if sub in music.PROGRESSIONS:
         prog.update(preset=sub, steps=list(music.PROGRESSIONS[sub]), enabled=True)
         cfg["progression"] = prog; save_config(cfg); _show(); return
-    # custom: a list of chord names, e.g. `claudio chords A E F#m D`
+    # custom: a list of chord names, e.g. `roomtone chords A E F#m D`
     steps = [a for a in args if a in music.CHORDS]
     if len(steps) >= 2:
         prog.update(preset="custom", steps=steps, enabled=True)
@@ -1368,7 +1374,7 @@ def cmd_preset_reverb(args):
     try:
         scale = max(0.0, min(2.0, float(args[0])))
     except ValueError:
-        print("usage: claudio preset reverb <0..2>"); return
+        print("usage: roomtone preset reverb <0..2>"); return
     preset["reverb_scale"] = round(scale, 3)
     save_preset(pname, preset)
     print(f"{pname}.reverb_scale = {scale}  (regenerating samples...)")
@@ -1380,9 +1386,9 @@ def cmd_preset_reverb(args):
 def cmd_event(args):
     """Set per-event-mapping effects (currently only delay/echo).
     Examples:
-      claudio event delay Stop 320 0.30 3      # ms / feedback / count
-      claudio event delay PostToolUse off      # remove the echo
-      claudio event show                       # show current event effects
+      roomtone event delay Stop 320 0.30 3      # ms / feedback / count
+      roomtone event delay PostToolUse off      # remove the echo
+      roomtone event show                       # show current event effects
     """
     if not args or args[0] in ("show", "list", "ls"):
         pname = active_preset_name()
@@ -1405,7 +1411,7 @@ def cmd_event(args):
     rest = args[1:]
     if sub == "delay":
         if len(rest) < 2:
-            print("usage: claudio event delay <Event> <ms|off> [feedback] [count]")
+            print("usage: roomtone event delay <Event> <ms|off> [feedback] [count]")
             return
         ev = rest[0]
         pname = active_preset_name()
@@ -1429,7 +1435,7 @@ def cmd_event(args):
             fb = float(rest[2]) if len(rest) > 2 else 0.30
             count = int(rest[3]) if len(rest) > 3 else 3
         except ValueError:
-            print("usage: claudio event delay <Event> <ms> [feedback 0..0.85] [count 0..8]")
+            print("usage: roomtone event delay <Event> <ms> [feedback 0..0.85] [count 0..8]")
             return
         fb = max(0.0, min(0.85, fb))
         count = max(0, min(8, count))
@@ -1565,7 +1571,7 @@ def cmd_audition(args):
 
 def cmd_status_line(args):
     """Print ONE line summarizing live state. Suitable for tmux:
-    `set -g status-right \"#(claudio status-line)\"`
+    `set -g status-right \"#(roomtone status-line)\"`
     Reads existing state files; no per-event file write."""
     cfg = load_config()
     name = cfg.get("preset", DEFAULT_PRESET)

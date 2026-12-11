@@ -1,6 +1,6 @@
 # Conducting: how the room plays
 
-Claudio turns agent activity into music without anyone driving it. This guide covers the parts that make the decisions: the **room** (which instruments), the **orchestra** (who plays which part), the **conductor** (harmony, motifs, form) and the **day part** (how the hour colours all three). It also covers **the bed** (the backing track under it all), **paging** (how the room asks for you) and the **gain chain** that sets how loud a note is.
+Roomtone turns agent activity into music without anyone driving it. This guide covers the parts that make the decisions: the **room** (which instruments), the **orchestra** (who plays which part), the **conductor** (harmony, motifs, form) and the **day part** (how the hour colours all three). It also covers **the bed** (the backing track under it all), **paging** (how the room asks for you) and the **gain chain** that sets how loud a note is.
 
 Every decision lives in a small, pure, tested table in code. This page shows those tables, explains why they are tuned as they are, and gives the evidence behind the tuning.
 
@@ -59,7 +59,7 @@ A room is one **family** of similar presets. The day part chooses the family (se
 
 - **Anchor.** The day of the year picks the anchor (`day % len(family)`), so the same family leads with a different instrument on different days.
 - **When the family changes.** A new day part takes over only after `QUIET_SWITCH_S` (120 s) with no room events, so a change never lands mid-phrase. Back-to-back sessions keep the room as it is.
-- **Next room.** The status page's **Next room** button (`claudio web`) opens the next family in `order` and holds it until the day part turns.
+- **Next room.** The console's **Next room** button (`roomtone web`) opens the next family in `order` and holds it until the day part turns.
 - **Overrides.** `rooms.json` in the config directory can replace `order`, `families` or `dayparts`, for example `{"dayparts": {"night": ["keys"]}}`.
 
 > [!NOTE]
@@ -240,10 +240,10 @@ The computed times match published sunrise and sunset tables for New York within
 
 | Command | Effect |
 |---|---|
-| `claudio daylight` | today's sunrise, noon and sunset, when each part starts, and the bed style it plays |
-| `claudio daylight 51.5 -0.13` | use your own location (latitude, longitude) |
-| `claudio daylight zone` | forget it and use the time zone's city again |
-| `claudio daylight clock` / `sun` | fixed hours, or back to the sun |
+| `roomtone daylight` | today's sunrise, noon and sunset, when each part starts, and the bed style it plays |
+| `roomtone daylight 51.5 -0.13` | use your own location (latitude, longitude) |
+| `roomtone daylight zone` | forget it and use the time zone's city again |
+| `roomtone daylight clock` / `sun` | fixed hours, or back to the sun |
 
 The receiver re-reads these settings within a minute. The room's family, the conductor's material, register and chord length, and the bed's styles and tempos all follow the same parts.
 
@@ -252,7 +252,7 @@ The receiver re-reads these settings within a minute. The room's family, the con
 
 ## The bed
 
-The bed is an always-playing backing track: agent events are accents, and the bed is the room they happen in. It is generated, not sampled, and it follows the same harmony as the notes: the conductor's progression, its dominant hold and the room key. It is **off by default**: `claudio bed on` starts it, `claudio bed off` stops it, and the receiver picks either up within a second.
+The bed is an always-playing backing track: agent events are accents, and the bed is the room they happen in. It is generated, not sampled, and it follows the same harmony as the notes: the conductor's progression, its dominant hold and the room key. It is **off by default**: `roomtone bed on` starts it, `roomtone bed off` stops it, and the receiver picks either up within a second.
 
 ```mermaid
 flowchart LR
@@ -285,7 +285,7 @@ The bed plays a **16-bar song in AABA form**, and the loop is the whole song, so
 | village | pop, doo-wop, canon |
 | ambient, pulse | the day part's (`daypart.PROFILES`) |
 
-A progression you hold yourself (`claudio chords …`) becomes A, with its bridge. In a dark section every style plays the conductor's minor progression (the Andalusian) instead of its own. Everything sounds in the room key, so a key change re-renders the song a few steps up or down. While the conductor holds the dominant (or lands on the tonic), the bed crossfades to four bars of that chord and back; in a minor progression the tonic it lands on is Am, not A major.
+A progression you hold yourself (`roomtone chords …`) becomes A, with its bridge. In a dark section every style plays the conductor's minor progression (the Andalusian) instead of its own. Everything sounds in the room key, so a key change re-renders the song a few steps up or down. While the conductor holds the dominant (or lands on the tonic), the bed crossfades to four bars of that chord and back; in a minor progression the tonic it lands on is Am, not A major.
 
 **The notes follow the bed's bar lines.** While the bed plays, `room_state.chord` takes the chord from the bed's own clock (`Bed.label_at`), allowing for the 0.74 s the mixer runs ahead of the speakers. Every voice note, harmony and page lands in the bar it sounds in. When the bed is off or muted, the conductor's timed progression takes over as before.
 
@@ -420,7 +420,7 @@ In `auto`, a long busy stretch turns the bed into pulse wherever the day is, and
 | Pulse goes out | after 5 minutes under 0.25 |
 | The change | the same deck crossfade as a style switch (about 8 s) |
 
-`claudio bed status` shows how long the room has been busy and whether focus is on. Choosing a style by hand turns focus mode off.
+`roomtone bed status` shows how long the room has been busy and whether focus is on. Choosing a style by hand turns focus mode off.
 
 ### The attention track
 
@@ -449,7 +449,7 @@ Around each day-part boundary (sunrise, golden hour and the rest; see [Following
 
 ### Weather
 
-With weather on (`claudio weather on`; off by default) the bed takes on the conditions outside. Every 30 minutes the receiver asks [Open-Meteo](https://open-meteo.com) (free, no key, no account) for the current conditions at the daylight location, rounded to 0.1° (about 10 km), and nothing else. Claudio makes only two kinds of network request: this one, while weather is on, and the one-off SoundFont download when you run `claudio bed soundfont fetch` (see below). The status page (`claudio web`) is served from your machine and loads no external fonts or scripts.
+With weather on (`roomtone weather on`; off by default) the bed takes on the conditions outside. Every 30 minutes the receiver asks [Open-Meteo](https://open-meteo.com) (free, no key, no account) for the current conditions at the daylight location, rounded to 0.1° (about 10 km), and nothing else. Roomtone makes only two kinds of network request: this one, while weather is on, and the one-off SoundFont download when you run `roomtone bed soundfont fetch` (see below). The console (`roomtone web`) is served from your machine and loads no external fonts or scripts.
 
 `weather.mood` turns the answer into four numbers, and the bed eases toward them with a 150 s time constant, so a shower arrives over about ten minutes rather than at the half hour:
 
@@ -462,7 +462,7 @@ With weather on (`claudio weather on`; off by default) the bed takes on the cond
 
 Rain and snow sit over every style and both decks of a day blend (one of each, not one per deck), and they ebb with a long quiet like the vinyl dust (never below 0.6). Temperature changes slowly, so it works as a season more than an event: a December evening in New Hampshire plays brighter than a July one.
 
-Offline, with no location, or with an answer more than three hours old, the mood is neutral and the bed plays as it would without weather. `claudio weather` shows the conditions, the mood, and what the bed is hearing now; `claudio weather check` fetches at once.
+Offline, with no location, or with an answer more than three hours old, the mood is neutral and the bed plays as it would without weather. `roomtone weather` shows the conditions, the mood, and what the bed is hearing now; `roomtone weather check` fetches at once.
 
 ### Real instruments (SoundFont)
 
@@ -470,10 +470,10 @@ The bed decides every note itself; `soundfont.py` only changes how a note sounds
 
 ```bash
 brew install fluidsynth
-claudio bed soundfont fetch      # GeneralUser GS, 32 MB, to the Claudio data folder
+roomtone bed soundfont fetch      # GeneralUser GS, 32 MB, to the Roomtone data folder
 ```
 
-It is on whenever it is installed (`claudio bed soundfont off` returns to the built-in synth). If FluidSynth fails on a render, that layer plays on the built-in instruments, and `claudio bed soundfont` shows why.
+It is on whenever it is installed (`roomtone bed soundfont off` returns to the built-in synth). If FluidSynth fails on a render, that layer plays on the built-in instruments, and `roomtone bed soundfont` shows why.
 
 | Bed instrument | General MIDI | Bed instrument | General MIDI |
 |---|---|---|---|
@@ -499,12 +499,12 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 
 | Setting (`config.json` → `bed`) | Default | Effect |
 |---|---|---|
-| `enabled` | `false` | play the bed (`claudio bed on` / `off`) |
-| `gain` | 0.5 | bed level under the master volume (`claudio bed gain 0.6`) |
-| `style` | `ambient` | `ambient`, `lofi`, `village`, `pulse`, `cafe` or `auto` (`claudio bed style auto`) |
-| `weather.enabled` | `false` | rain, snow and temperature (`claudio weather on`; see [Weather](#weather)) |
+| `enabled` | `false` | play the bed (`roomtone bed on` / `off`) |
+| `gain` | 0.5 | bed level under the master volume (`roomtone bed gain 0.6`) |
+| `style` | `ambient` | `ambient`, `lofi`, `village`, `pulse`, `cafe` or `auto` (`roomtone bed style auto`) |
+| `weather.enabled` | `false` | rain, snow and temperature (`roomtone weather on`; see [Weather](#weather)) |
 
-`claudio bed status` shows the style, the chord, each deck's style, family, tempo and blend weight, and each layer's level.
+`roomtone bed status` shows the style, the chord, each deck's style, family, tempo and blend weight, and each layer's level.
 
 > [!NOTE]
 > The bed needs numpy and SoX (`brew install sox`); without them the receiver runs without it.
@@ -685,7 +685,7 @@ Net: about +6 dB on turns and alerts, and +8 to +10 dB on tool events.
 | `config.json` | `master_gain` | overall level (0–1) |
 | `config.json` | `event_gain` | per-event level, overrides the loudness table (0–4) |
 | `config.json` | `conductor` | `enabled`, section timings, tension constants (see `conductor.DEFAULTS`) |
-| `config.json` | `root_offset`, `scale_override`, `progression` | hold the key or harmony yourself; the conductor leaves a held key alone. A chord outranks a scale, so `claudio scale use` turns the chord cycle off |
+| `config.json` | `root_offset`, `scale_override`, `progression` | hold the key or harmony yourself; the conductor leaves a held key alone. A chord outranks a scale, so `roomtone scale use` turns the chord cycle off |
 | `rooms.json` | `order`, `families`, `dayparts` | which presets form each family and which families each part uses |
 | `orchestra.py` | `LEVELS`, `COUNTER_PRE_AT`, `BELLS_AT` | how loud added parts are, and when they join |
 | `orchestra.py` | `ATTACK_S`, `RELEASE_S`, `RATE_FULL` | how fast the band swells and settles |
@@ -699,4 +699,4 @@ Net: about +6 dB on turns and alerts, and +8 to +10 dB on tool events.
 | `bed.py`, `notemix.py`, `config.json` | `LIMIT_*`; `MAX_VOICES`, `CACHE_BYTES`; `audio.mixer` | the shared limiter, the note mixer's limits, and per-note players instead |
 
 > [!NOTE]
-> The receiver loads code at start. After you edit a module, restart it: `launchctl kickstart -k gui/$(id -u)/com.claudio-symphony.otel` (macOS login service) or `claudio otel start`.
+> The receiver loads code at start. After you edit a module, restart it: `launchctl kickstart -k gui/$(id -u)/com.roomtone.receiver` (macOS login service) or `roomtone otel start`.

@@ -1,4 +1,4 @@
-import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
+import tests  # noqa: F401  (first: isolates ROOMTONE_HOME before any app import)
 import http.client
 import json
 import threading

@@ -1,4 +1,4 @@
-import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
+import tests  # noqa: F401  (first: isolates ROOMTONE_HOME before any app import)
 import math
 import unittest
 from pathlib import Path

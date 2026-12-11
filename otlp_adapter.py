@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Adapter 2: OTLP/HTTP JSON traces → ``spans.SpanEvent``, plus the receiver.
 
-One long-lived process (``claudio otel start``) listens on 127.0.0.1 for
+One long-lived process (``roomtone otel start``) listens on 127.0.0.1 for
 ``POST /v1/traces`` with ``Content-Type: application/json`` (optionally
 gzip-encoded) and plays each finished span through ``event.handle_span``.
 
@@ -12,7 +12,7 @@ Mapping (span end only; OTLP exports spans when they finish):
     root span            → Stop
     error status or error.type → PostToolUse's on_failure voice
     other spans          → PostToolUse; tool slot = tool.name attr or span name
-    gen_ai.conversation.id > session.id > service.name → Claudio session
+    gen_ai.conversation.id > session.id > service.name → Roomtone session
 
 Volume guard: otel.drop matchers (otel.keep exempts), then sampling and a per-service token
 bucket. Failures and spans that play Stop always pass.
@@ -134,7 +134,7 @@ def spans_from_otlp(body, span_map=None) -> list:
         if not isinstance(rs, dict):
             continue
         resource = _attrs((rs.get("resource") or {}).get("attributes"))
-        resource.setdefault("claudio.source", "otlp")
+        resource.setdefault("roomtone.source", "otlp")
         for ss in (rs.get("scopeSpans") or rs.get("instrumentationLibrarySpans") or []):
             for sp in (ss or {}).get("spans") or []:
                 if not isinstance(sp, dict):
@@ -189,7 +189,7 @@ def logs_from_otlp(body, log_map=None) -> list:
         if not isinstance(rl, dict):
             continue
         resource = _attrs((rl.get("resource") or {}).get("attributes"))
-        resource.setdefault("claudio.source", "otlp-logs")
+        resource.setdefault("roomtone.source", "otlp-logs")
         for sl in rl.get("scopeLogs") or []:
             for rec in (sl or {}).get("logRecords") or []:
                 if not isinstance(rec, dict):
@@ -442,7 +442,7 @@ def make_handler(receiver):
     max_bytes = int(receiver.cfg["max_body_bytes"])
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = "claudio-otlp"
+        server_version = "roomtone-otlp"
 
         def log_message(self, *args):
             pass
@@ -645,7 +645,7 @@ def serve(port=None):
     def _stop(*_):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, _stop)
-    print(f"claudio otlp receiver on http://{BIND}:{receiver.port}/v1/traces", flush=True)
+    print(f"roomtone otlp receiver on http://{BIND}:{receiver.port}/v1/traces", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

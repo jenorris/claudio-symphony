@@ -1,4 +1,4 @@
-// Claudio status page. Reads /api/status every second; writes through a few
+// Roomtone status page. Reads /api/status every second; writes through a few
 // small POST routes. All text goes in with textContent (no HTML from state).
 "use strict";
 
@@ -41,7 +41,7 @@ function render(s) {
   $("dot").classList.toggle("on", r.running);
   $("receiver").textContent = r.running
     ? `listening on port ${r.port}` + (r.last_span_s != null ? ` · last span ${ago(r.last_span_s)} ago` : "")
-    : "receiver not running — start it with `claudio otel start`";
+    : "receiver not running — start it with `roomtone otel start`";
 
   const b = s.bed;
   $("chord").textContent = b.playing && b.chord ? b.chord : "—";
@@ -94,7 +94,7 @@ function render(s) {
     }
     sel.value = b.style;
   }
-  document.title = s.waiting ? `(${s.waiting}) Claudio` : "Claudio";
+  document.title = s.waiting ? `(${s.waiting}) Roomtone` : "Roomtone";
 }
 
 async function refresh() {
@@ -104,7 +104,7 @@ async function refresh() {
     render(await res.json());
     if ($("error").dataset.kind === "poll") { $("error").textContent = ""; $("error").dataset.kind = ""; }
   } catch (e) {
-    $("error").textContent = `Can't reach Claudio: ${e.message}`;
+    $("error").textContent = `Can't reach Roomtone: ${e.message}`;
     $("error").dataset.kind = "poll";
   }
 }

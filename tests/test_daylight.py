@@ -1,4 +1,4 @@
-import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
+import tests  # noqa: F401  (first: isolates ROOMTONE_HOME before any app import)
 import calendar
 import os
 import tempfile
@@ -64,7 +64,7 @@ class SettingsTests(unittest.TestCase):
     def setUp(self):
         daypart._settings_cache[:] = [0.0, None]
         self.addCleanup(daypart._settings_cache.__setitem__, slice(None), [0.0, None])
-        p = mock.patch.dict(os.environ, {"CLAUDIO_DAYLIGHT": ""})
+        p = mock.patch.dict(os.environ, {"ROOMTONE_DAYLIGHT": ""})
         p.start()
         self.addCleanup(p.stop)
 
@@ -81,7 +81,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(daypart.daylight_settings({"daylight": {"mode": "clock"}})["mode"], "clock")
 
     def test_the_env_forces_clock(self):
-        with mock.patch.dict(os.environ, {"CLAUDIO_DAYLIGHT": "clock"}):
+        with mock.patch.dict(os.environ, {"ROOMTONE_DAYLIGHT": "clock"}):
             self.assertEqual(daypart.daylight_settings({})["mode"], "clock")
 
 

@@ -633,7 +633,7 @@ class Conductor:
                     self.tick()
                 except Exception as e:
                     self.log(f"conductor tick failed: {e}")
-        t = threading.Thread(target=loop, name="claudio-conductor", daemon=True)
+        t = threading.Thread(target=loop, name="roomtone-conductor", daemon=True)
         t.start()
         return t
 

@@ -63,7 +63,7 @@ SoundFont are installed (soundfont.py), in which case the pitched layers
 and the drums play on real sampled instruments and kits.
 
 Off by default: config.json {"bed": {"enabled": true, "gain": 0.5, "style": "auto"}}, or
-`claudio bed on`. Mute, master volume and the room key apply. Needs numpy
+`roomtone bed on`. Mute, master volume and the room key apply. Needs numpy
 and SoX's `play` (Homebrew: `brew install sox`).
 """
 from __future__ import annotations
@@ -2239,11 +2239,11 @@ class Bed:
     def start(self):
         global current
         current = self
-        threading.Thread(target=self._render_loop, name="claudio-bed-render",
+        threading.Thread(target=self._render_loop, name="roomtone-bed-render",
                          daemon=True).start()
-        threading.Thread(target=self._watchdog_loop, name="claudio-bed-watchdog",
+        threading.Thread(target=self._watchdog_loop, name="roomtone-bed-watchdog",
                          daemon=True).start()
-        t = threading.Thread(target=self.run, name="claudio-bed", daemon=True)
+        t = threading.Thread(target=self.run, name="roomtone-bed", daemon=True)
         t.start()
         return t
 

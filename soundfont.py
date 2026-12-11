@@ -14,7 +14,7 @@ lands a few dozen frames differently; the loop head is crossfaded (50 ms)
 from the take that really follows the loop end.
 
 Optional: needs the `fluidsynth` binary (Homebrew: brew install fluidsynth)
-and the bank (`claudio bed soundfont fetch`: GeneralUser GS by S. Christian
+and the bank (`roomtone bed soundfont fetch`: GeneralUser GS by S. Christian
 Collins, free for any use). Without either, the bed plays its own additive
 instruments. config.json {"bed": {"soundfont": false}} turns it off.
 """
@@ -93,7 +93,7 @@ def fetch(url=BANK_URL, opener=urllib.request.urlopen, sha256=BANK_SHA256):
     `sha256` is None, to match the pinned checksum. Returns the path."""
     BANK.parent.mkdir(parents=True, exist_ok=True)
     tmp = BANK.with_suffix(".part")
-    req = urllib.request.Request(url, headers={"User-Agent": "claudio-symphony"})
+    req = urllib.request.Request(url, headers={"User-Agent": "roomtone"})
     with opener(req, timeout=120) as r, open(tmp, "wb") as f:
         shutil.copyfileobj(r, f)
     with open(tmp, "rb") as f:
@@ -171,7 +171,7 @@ def render(notes, n, bank=None, exe=None):
         return out
     exe = exe or binary()
     bank = str(bank or BANK)
-    with tempfile.TemporaryDirectory(prefix="claudio-sf-") as d:
+    with tempfile.TemporaryDirectory(prefix="roomtone-sf-") as d:
         mid, wav = os.path.join(d, "loop.mid"), os.path.join(d, "loop.wav")
         with open(mid, "wb") as f:
             f.write(midi_file(notes, n))

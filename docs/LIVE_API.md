@@ -5,7 +5,7 @@ The receiver serves a small local API and the console (status, score and room vi
 ## Authentication
 
 - **Browser:** `GET /` sets an `HttpOnly`, `SameSite=Strict` cookie with a random token that changes each time the receiver starts.
-- **Other clients:** send `Authorization: Bearer <token>`. The receiver writes the token to `<state dir>/console.token` with mode 600 (`~/Library/Application Support/Claudio/state/console.token` on macOS).
+- **Other clients:** send `Authorization: Bearer <token>`. The receiver writes the token to `<state dir>/console.token` with mode 600 (`~/Library/Application Support/Roomtone/state/console.token` on macOS).
 
 Every `/api/` route needs one of the two. The server binds to `127.0.0.1` only, rejects non-loopback `Host` headers, and rejects `POST`s from foreign origins. `/api/v1/…` and `/api/…` are the same routes; new clients should use `/api/v1/`.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Claudio Symphony — local status page (pure stdlib, no deps).
+Roomtone — local status page (pure stdlib, no deps).
 
 One page that answers "what is playing, and why?" at a glance, plus the few
 controls you need during a working day: sound on/off, volume, the backing bed
@@ -14,7 +14,7 @@ Security: binds 127.0.0.1 only, checks the Host header, rejects foreign
 Origins, and requires a per-start random cookie on every /api/ call.
 
 Run:  python3 webui.py [--port 8788] [--open]
-  or: claudio web
+  or: roomtone web
 """
 import os, sys, json, time, secrets, urllib.parse
 from pathlib import Path
@@ -36,7 +36,7 @@ STATE = paths.STATE_DIR
 CONFIG = paths.CONFIG_FILE
 SESSIONS_FILE = paths.SESSIONS_FILE
 WEB = paths.WEB_DIR
-AUTH_COOKIE = "claudio_session"
+AUTH_COOKIE = "roomtone_session"
 AUTH_TOKEN = secrets.token_urlsafe(32)
 MAX_JSON_BODY = 16 * 1024
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -221,7 +221,7 @@ def act(path, b):
         on = bool(b["on"])
         update_config(lambda c: c.update(muted=not on))
         if not on:
-            audio.stop_all()                 # silence tails already playing, as `claudio off` does
+            audio.stop_all()                 # silence tails already playing, as `roomtone off` does
         return {"ok": True}
     if path == "/api/volume":
         v = round(clamp(float(b["volume"]), 0.0, 1.0), 3)
@@ -265,7 +265,7 @@ class HTTPInputError(Exception):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Claudio/1"
+    server_version = "Roomtone/1"
     def log_message(self, *a): pass
 
     def _send(self, code, body, ctype="application/json", set_cookie=False):
@@ -369,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, song_now())
             if path == "/api/stream":
                 if not IN_RECEIVER:
-                    return self._send(503, {"error": "the live stream runs in the receiver: claudio otel start"})
+                    return self._send(503, {"error": "the live stream runs in the receiver: roomtone otel start"})
                 return self._stream()
         return self._send(404, {"error": "not found"})
 
@@ -480,7 +480,7 @@ def serve_in_receiver(port=8788, log=print):
                 continue
             log(f"console on http://127.0.0.1:{srv.server_port}/")
             srv.serve_forever()
-    t = threading.Thread(target=run, name="claudio-console", daemon=True)
+    t = threading.Thread(target=run, name="roomtone-console", daemon=True)
     t.start()
     return t
 
@@ -496,7 +496,7 @@ def main():
             do_open = True
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     url = f"http://127.0.0.1:{port}/"
-    print(f"Claudio status → {url}  (Ctrl-C to stop)")
+    print(f"Roomtone status → {url}  (Ctrl-C to stop)")
     if do_open:
         audio.open_url(url)
     try:

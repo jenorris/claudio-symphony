@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claudio Symphony — the note grid (quantize).
+"""Roomtone — the note grid (quantize).
 
 Triggers can snap to a beat grid so independent sessions land together.
 Settings live in config.json under "quant":

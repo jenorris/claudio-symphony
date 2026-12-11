@@ -1,4 +1,4 @@
-"""Shared lifecycle-event vocabulary for Claudio's agent integrations.
+"""Shared lifecycle-event vocabulary for Roomtone's agent integrations.
 
 Claude Code and Codex mostly use the same event names. Gemini CLI uses a few
 different names for equivalent moments; those are normalized before routing so
@@ -80,7 +80,7 @@ TOOL_ALIASES = {
 
 
 def canonical_event_name(name):
-    """Return Claudio's canonical name for a runtime event."""
+    """Return Roomtone's canonical name for a runtime event."""
     return RUNTIME_EVENT_ALIASES.get(name, name)
 
 

@@ -4,7 +4,7 @@
 > reference, kept for history. This fork installs no hooks. Its supported
 > input is OpenTelemetry (OTLP); see [Integrations](INTEGRATIONS.md). The
 > designs below (hook scripts, sockets, an audio daemon) describe the original
-> research, not how Claudio runs today.
+> research, not how Roomtone runs today.
 
 ## Vision
 

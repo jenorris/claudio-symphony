@@ -1,16 +1,16 @@
 # Integrations
 
-Claudio plays one normalized, OpenTelemetry-shaped event (`spans.SpanEvent`).
+Roomtone plays one normalized, OpenTelemetry-shaped event (`spans.SpanEvent`).
 Two adapters produce it:
 
 | Adapter | Entry point | Use it for |
 | --- | --- | --- |
-| OTLP receiver (`otlp_adapter.py`) | `claudio otel start` / `claudio otel install`, `POST http://127.0.0.1:4319/v1/traces` and `/v1/logs` (log events play only when listed in `otel.log_map`) | The supported input: an OpenTelemetry collector or any OTLP/HTTP JSON exporter |
+| OTLP receiver (`otlp_adapter.py`) | `roomtone otel start` / `roomtone otel install`, `POST http://127.0.0.1:4319/v1/traces` and `/v1/logs` (log events play only when listed in `otel.log_map`) | The supported input: an OpenTelemetry collector or any OTLP/HTTP JSON exporter |
 | Hook payload (`hook_adapter.py`) | `event.py` reading JSON on stdin | Bridges and one-off scripts that already have an agent hook payload |
 
-Claudio does not install hooks into agent settings. It does not ship a Claude
+Roomtone does not install hooks into agent settings. It does not ship a Claude
 Code or Codex plugin either. Wire your agents to OpenTelemetry, send their
-traces to a collector, and add Claudio as one exporter. Setup, mapping, volume
+traces to a collector, and add Roomtone as one exporter. Setup, mapping, volume
 guard and configuration are in the [README](../README.md).
 
 ## OTLP receiver
@@ -35,7 +35,7 @@ guard and configuration are in the [README](../README.md).
 
 - Session key: `gen_ai.conversation.id`, else `session.id`, else the
   resource's `service.name`. Preset rules can match span or resource
-  attributes (`claudio rule add '*' <preset> --attr key=value`).
+  attributes (`roomtone rule add '*' <preset> --attr key=value`).
 
 ## Hook payload bridge
 
@@ -46,7 +46,7 @@ printf '%s\n' '{
   "hook_event_name": "Stop",
   "session_id": "my-agent-session",
   "cwd": "/absolute/project/path"
-}' | /absolute/path/to/claudio-symphony/event.py
+}' | /absolute/path/to/roomtone/event.py
 ```
 
 For tool events, add `tool_name` and, after execution, `tool_response`.
@@ -63,7 +63,7 @@ continues an agent.
 
 Gemini CLI and common tool names are normalized first:
 
-| Gemini CLI | Claudio preset event |
+| Gemini CLI | Roomtone preset event |
 | --- | --- |
 | `BeforeAgent` | `UserPromptSubmit` |
 | `BeforeTool` | `PreToolUse` |
@@ -85,7 +85,7 @@ Notification, PreCompact, PostCompact
 ```
 
 Three fallbacks let older presets play newer events until you save an
-explicit mapping with `claudio map <event>[:<tool>] <voice>`:
+explicit mapping with `roomtone map <event>[:<tool>] <voice>`:
 
 - `PermissionRequest` uses `Notification`.
 - `SubagentStart` uses `SubagentStop`.

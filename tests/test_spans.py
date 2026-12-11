@@ -1,4 +1,4 @@
-import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
+import tests  # noqa: F401  (first: isolates ROOMTONE_HOME before any app import)
 import gzip
 import http.client
 import json
@@ -230,7 +230,7 @@ class LaunchdTests(unittest.TestCase):
         self.assertEqual(d["Label"], cli.LAUNCHD_LABEL)
         self.assertEqual(d["ProgramArguments"], ["/opt/homebrew/bin/python3", "/x/otlp_adapter.py", "--port", "4319"])
         self.assertIs(d["RunAtLoad"], True)
-        self.assertEqual(d["KeepAlive"], {"SuccessfulExit": False})   # `claudio otel stop` stays stopped
+        self.assertEqual(d["KeepAlive"], {"SuccessfulExit": False})   # `roomtone otel stop` stays stopped
         self.assertEqual(d["StandardErrorPath"], "/logs/otel.out")
         import plistlib
         self.assertEqual(plistlib.loads(plistlib.dumps(d)), d)

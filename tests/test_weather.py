@@ -1,4 +1,4 @@
-import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
+import tests  # noqa: F401  (first: isolates ROOMTONE_HOME before any app import)
 import io
 import json
 import tempfile
@@ -45,7 +45,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(weather.fetch(43.0, -71.6, opener=opener), RAIN)
         self.assertIn("latitude=43.0&longitude=-71.6", seen["url"])
         self.assertTrue(seen["url"].startswith("https://api.open-meteo.com/"))
-        self.assertEqual(seen["ua"], "claudio-symphony")
+        self.assertEqual(seen["ua"], "roomtone")
         self.assertEqual(weather.location(CFG), (43.0, -71.6))
 
 

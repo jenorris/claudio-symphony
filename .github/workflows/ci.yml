@@ -20,7 +20,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -v
         env:
-          CLAUDIO_HOME: ${{ runner.temp }}/claudio
+          ROOMTONE_HOME: ${{ runner.temp }}/roomtone
 
   cross-platform:
     name: ${{ matrix.os }} / Python 3.11
@@ -37,7 +37,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -v
         env:
-          CLAUDIO_HOME: ${{ runner.temp }}/claudio
+          ROOMTONE_HOME: ${{ runner.temp }}/roomtone
 
   quality-and-render:
     name: Schema, lint, browser, render smoke
@@ -52,21 +52,21 @@ jobs:
       - run: ruff check --select E9,F63,F7,F82 .
       - run: python cli.py preset validate --all
         env:
-          CLAUDIO_HOME: ${{ runner.temp }}/claudio
+          ROOMTONE_HOME: ${{ runner.temp }}/roomtone
       - name: Build and import the isolated tool package
         run: python -m pip install --no-deps --no-build-isolation --target "${{ runner.temp }}/package" .
       - name: Verify packaged runtime assets
-        run: python -c "from pathlib import Path; import claudio_symphony, claudio_symphony.cli as c; root=Path(claudio_symphony.__file__).parent; assert c.entrypoint; assert (root/'web/app.js').is_file(); assert len(list((root/'presets').glob('*/preset.json'))) == 36"
+        run: python -c "from pathlib import Path; import roomtone, roomtone.cli as c; root=Path(roomtone.__file__).parent; assert c.entrypoint; assert (root/'web/status.html').is_file() and (root/'web/score.js').is_file(); assert len(list((root/'presets').glob('*/preset.json'))) == 36"
         env:
           PYTHONPATH: ${{ runner.temp }}/package
-          CLAUDIO_HOME: ${{ runner.temp }}/package-home
+          ROOMTONE_HOME: ${{ runner.temp }}/package-home
       - run: node --check web/app.js
       - name: Render one complete preset outside the checkout
         run: python presets/meadow/render.py
         env:
-          CLAUDIO_HOME: ${{ runner.temp }}/claudio
-          CLAUDIO_SAMPLES_DIR: ${{ runner.temp }}/render-smoke
-          CLAUDIO_PRESET_CONFIG: presets/meadow/preset.json
+          ROOMTONE_HOME: ${{ runner.temp }}/roomtone
+          ROOMTONE_SAMPLES_DIR: ${{ runner.temp }}/render-smoke
+          ROOMTONE_PRESET_CONFIG: presets/meadow/preset.json
       - name: Confirm renderer produced WAV files
         shell: bash
         run: test "$(find '${{ runner.temp }}/render-smoke' -name '*.wav' | wc -l)" -gt 0

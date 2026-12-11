@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Claudio Symphony — cross-platform audio backend.
+Roomtone — cross-platform audio backend.
 
 The SINGLE place in the project that knows what OS it is on, which player to
 spawn, how to detach a process so it outlives a 1-second hook, how to defer a
@@ -12,7 +12,7 @@ Design goals, in priority order:
   1. ZERO regression on macOS. The afplay argv and the detached `sh -c
      "sleep N; exec ..."` delay trampoline are preserved byte-for-byte, so a
      mac user hears exactly what they heard before.
-  2. The event hook stays instant. Claudio installs its hook with
+  2. The event hook stays instant. Roomtone installs its hook with
      `"timeout": 1`, and the README promises hooks "never slow Claude down".
      So delayed/echoed plays are launched in DETACHED helper processes that
      outlive the hook (a `/bin/sh` sleep-trampoline on macOS+Linux, a detached
@@ -29,7 +29,7 @@ pre-render fallback (it is already a project dependency). Players (afplay,
 ffplay, mpv, sox, pw-play, paplay, aplay, PowerShell, winsound) are discovered
 at runtime via shutil.which — this module never pip/winget-installs anything.
 
-The chosen backend is detected once and cached. Override with CLAUDIO_PLAYER.
+The chosen backend is detected once and cached. Override with ROOMTONE_PLAYER.
 """
 import os
 import re
@@ -262,12 +262,12 @@ def _try_name(name) -> Optional[Backend]:
 
 
 def _detect() -> Backend:
-    forced = os.environ.get("CLAUDIO_PLAYER", "").strip().lower()
+    forced = (os.environ.get("ROOMTONE_PLAYER") or os.environ.get("CLAUDIO_PLAYER", "")).strip().lower()
     if forced:
         b = _try_name(forced)
         if b:
             return b
-        _log(f"CLAUDIO_PLAYER={forced!r} not available; auto-detecting")
+        _log(f"ROOMTONE_PLAYER={forced!r} not available; auto-detecting")
 
     if IS_MAC:
         order = ["afplay", "ffplay", "mpv", "play"]
@@ -372,7 +372,7 @@ def _write_players(data) -> None:
 
 
 def _persist_pid(pid: int, tag: str) -> None:
-    """Record a spawned player's PID so a DIFFERENT process (e.g. `claudio
+    """Record a spawned player's PID so a DIFFERENT process (e.g. `roomtone
     off`) can stop it — event-hook players are separate processes from the CLI."""
     try:
         rec = {"pid": pid, "tag": tag, "ts": time.time(),
@@ -411,7 +411,7 @@ def _track(p: subprocess.Popen, tag: str) -> None:
         if start:
             _REAPER.append(True)
     if start:
-        threading.Thread(target=_reap_loop, name="claudio-reaper", daemon=True).start()
+        threading.Thread(target=_reap_loop, name="roomtone-reaper", daemon=True).start()
     if p and p.pid:
         _persist_pid(p.pid, tag)
 
@@ -644,7 +644,7 @@ def _stop(tag: Optional[str]) -> None:
             except Exception:
                 pass
         _LIVE[:] = [q for q in _LIVE if q.poll() is None]
-    # 2) persisted PIDs (cross-process: `claudio off` vs hook-spawned players)
+    # 2) persisted PIDs (cross-process: `roomtone off` vs hook-spawned players)
     try:
         if PLAYERS_FILE.exists():
             def mutate(data):
@@ -678,13 +678,13 @@ def _stop(tag: Optional[str]) -> None:
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            check=False)
         elif shutil.which("pkill"):
-            # Match only players of Claudio's own files, so another app's
+            # Match only players of Roomtone's own files, so another app's
             # afplay/mpv/ffplay keeps playing.
             subprocess.run(["pkill", "-f", _sweep_pattern(be.image_name)], check=False)
 
 
 def _sweep_pattern(image_name: str) -> str:
-    """pkill -f regex: `image_name` with an argument under a Claudio root."""
+    """pkill -f regex: `image_name` with an argument under a Roomtone root."""
     roots = sorted({str(p) for p in (paths.APP_ROOT, paths.DATA_DIR,
                                      paths.CACHE_DIR, paths.STATE_DIR)})
     alts = "|".join(re.escape(r) for r in roots)

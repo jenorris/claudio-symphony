@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect and safely maintain Claudio's disposable generated-audio cache."""
+"""Inspect and safely maintain Roomtone's disposable generated-audio cache."""
 from __future__ import annotations
 
 import shutil

@@ -1,4 +1,4 @@
-# Goal: one source of truth for what Claudio plays
+# Goal: one source of truth for what Roomtone plays
 
 Status: groundwork done (2026-12-09) · see Result · long-term goal below
 
@@ -8,9 +8,9 @@ Replace the installed CLI-and-browser setup with a native-feeling macOS app.
 Mute is always one click away in the menu bar. The app has few settings, on
 purpose, so there is little to fiddle with. The conductor makes the musical
 choices: it is pleasant to listen to, follows explicit rules, and is abstract
-enough to drive other players, not only Claudio's sample engine.
+enough to drive other players, not only Roomtone's sample engine.
 
-This is a hard fork. Upstream (rmtbb/claudio-symphony) gets no PRs from it.
+This is a hard fork. Upstream (rmtbb/roomtone) gets no PRs from it.
 We keep the **preset library** (`presets/`, samples, render scripts) and the
 **musical procedures** (`music.py`, `conductor.py`, `tempo.py`, `rooms.py`,
 `synth.py`, the voice and rate-limit rules in `event.py`). Everything else is
@@ -31,7 +31,7 @@ A rewrite for brevity, with a portable engine and a thin native shell:
   rate, gain tweens, mixer tracks and beat clocks for quantization. This
   replaces `audio.py`'s one-player-process-per-note model, the cause of most
   of the pid, orphan and stop bugs.
-- **`claudiod`**: a headless daemon binary around the engine for Linux or
+- **`roomtoned`**: a headless daemon binary around the engine for Linux or
   servers. It uses `cpal` (CoreAudio, ALSA, PulseAudio), so there is no Mac
   lock-in.
 - **Menu bar app in Tauri v2**: tray icon plus a small popover (volume, mute,
@@ -127,7 +127,7 @@ first. Each step is one commit with its tests.
 
 ## Open questions (for the next goal)
 
-- Spike: does `kira` handle Claudio's densest preset (overlapping reverb tails,
+- Spike: does `kira` handle Roomtone's densest preset (overlapping reverb tails,
   live retune of the drone) without glitches, and does a Tauri tray popover
   feel native enough on macOS?
 - What does "other players" mean for the conductor: other sample engines,

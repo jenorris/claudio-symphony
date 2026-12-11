@@ -111,8 +111,8 @@ def zone_location(name=None, tab=ZONE_TAB):
 
 def daylight_settings(cfg=None):
     """{"mode": "sun"|"clock", "lat", "lon", "source"}. Config is re-read at
-    most once a minute; CLAUDIO_DAYLIGHT=clock forces clock mode (tests)."""
-    if os.environ.get("CLAUDIO_DAYLIGHT") == "clock":
+    most once a minute; ROOMTONE_DAYLIGHT=clock forces clock mode (tests)."""
+    if (os.environ.get("ROOMTONE_DAYLIGHT") or os.environ.get("CLAUDIO_DAYLIGHT")) == "clock":
         return {"mode": "clock", "lat": None, "lon": None, "source": "env"}
     now = time.monotonic()
     if cfg is None and _settings_cache[1] is not None and now - _settings_cache[0] < SETTINGS_TTL_S:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Concurrency-safe JSON persistence for Claudio's multi-process runtime.
+"""Concurrency-safe JSON persistence for Roomtone's multi-process runtime.
 
 Claude Code can fire overlapping asynchronous hooks.  The runtime therefore
 cannot use a fixed ``file.json.tmp`` or an unlocked read/modify/write cycle:

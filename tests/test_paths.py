@@ -1,4 +1,4 @@
-import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
+import tests  # noqa: F401  (first: isolates ROOMTONE_HOME before any app import)
 import json
 import os
 import subprocess
@@ -19,7 +19,7 @@ class PlatformPathTests(unittest.TestCase):
     def test_portable_home_keeps_every_mutable_path_outside_checkout(self):
         with tempfile.TemporaryDirectory() as home:
             env = os.environ.copy()
-            env["CLAUDIO_HOME"] = home
+            env["ROOMTONE_HOME"] = home
             code = (
                 "import json, paths; "
                 "print(json.dumps([str(paths.CONFIG_FILE), str(paths.STATE_DIR), "
@@ -45,8 +45,8 @@ class PlatformPathTests(unittest.TestCase):
 
     def test_renderer_environment_targets_cache_and_active_config(self):
         env = preset_store.renderer_env("meadow")
-        self.assertEqual(Path(env["CLAUDIO_SAMPLES_DIR"]), paths.SAMPLES_DIR / "meadow")
-        self.assertEqual(Path(env["CLAUDIO_PRESET_CONFIG"]), preset_store.preset_path("meadow"))
+        self.assertEqual(Path(env["ROOMTONE_SAMPLES_DIR"]), paths.SAMPLES_DIR / "meadow")
+        self.assertEqual(Path(env["ROOMTONE_PRESET_CONFIG"]), preset_store.preset_path("meadow"))
 
     def test_partial_cache_falls_back_per_voice(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -113,3 +113,31 @@ class ImportSideEffectTests(unittest.TestCase):
         body_after = tail.split("\n\n\n", 1)[1]                 # module code after startup()
         self.assertNotIn("migrate_legacy(", body_after)
         self.assertIn("ensure_dirs()", body_after)
+
+
+class OldNameMigrationTests(unittest.TestCase):
+    def test_old_directories_move_once(self):
+        import tempfile
+        from unittest import mock
+        root = Path(tempfile.mkdtemp())
+        old, new = root / "Claudio", root / "Roomtone"
+        (old / "config").mkdir(parents=True)
+        (old / "config" / "config.json").write_text("{}")
+        with mock.patch.object(paths, "_old_name_pairs", return_value=[(old, new)]):
+            self.assertEqual(paths.migrate_old_name(), [(str(old), str(new))])
+            self.assertTrue((new / "config" / "config.json").exists())
+            self.assertFalse(old.exists())
+            old.mkdir()                                   # an old process recreated it
+            self.assertEqual(paths.migrate_old_name(), [])   # the new one wins; nothing moves
+            self.assertTrue(old.exists())
+
+    def test_portable_home_never_migrates(self):
+        self.assertEqual(paths._old_name_pairs(), [])     # the test suite runs with ROOMTONE_HOME
+
+
+class LegacyAttributeTests(unittest.TestCase):
+    def test_old_claudio_keys_still_route(self):
+        import spans
+        self.assertEqual(spans.attr({"claudio.event": "Stop"}, spans.EVENT_ATTR), "Stop")
+        self.assertEqual(spans.attr({"roomtone.event": "Stop", "claudio.event": "x"}, spans.EVENT_ATTR), "Stop")
+        self.assertIsNone(spans.attr({}, spans.CWD_ATTR))

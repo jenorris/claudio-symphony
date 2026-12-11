@@ -1,4 +1,4 @@
-import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
+import tests  # noqa: F401  (first: isolates ROOMTONE_HOME before any app import)
 import re
 import unittest
 from pathlib import Path
@@ -26,7 +26,7 @@ class PackagingTests(unittest.TestCase):
 
     def test_console_entrypoint_and_runtime_assets_are_declared(self):
         pyproject = (ROOT / "pyproject.toml").read_text()
-        self.assertIn('claudio = "claudio_symphony.cli:entrypoint"', pyproject)
+        self.assertIn('roomtone = "roomtone.cli:entrypoint"', pyproject)
         self.assertIn('"presets/*/*.json"', pyproject)
         self.assertIn('"web/*.js"', pyproject)
         self.assertTrue(callable(cli.entrypoint))

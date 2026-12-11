@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Claudio Symphony — sample generator.
+Roomtone — sample generator.
 
 Implements the SONIC_FRAMEWORK voice palette as pre-rendered WAV files.
 Pure numpy (no scipy). Concert pitch (A4 = 440 Hz), A Lydian, just-intoned drone bed,
@@ -14,9 +14,9 @@ import numpy as np
 
 SR = 44100
 HERE = Path(__file__).resolve().parent
-# CLAUDIO_SAMPLES_DIR lets `presets/cathedral/render.py` redirect output
+# ROOMTONE_SAMPLES_DIR lets `presets/cathedral/render.py` redirect output
 # into its own samples/ folder. Falls back to the project-root samples/ dir.
-SAMPLES = Path(os.environ["CLAUDIO_SAMPLES_DIR"]) if os.environ.get("CLAUDIO_SAMPLES_DIR") else (HERE / "samples")
+SAMPLES = Path(os.environ["ROOMTONE_SAMPLES_DIR"]) if os.environ.get("ROOMTONE_SAMPLES_DIR") else (HERE / "samples")
 
 # Concert pitch, A4 = 440 Hz. Equal-tempered upper voices off this root.
 A4 = 440.0

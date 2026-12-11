@@ -325,6 +325,6 @@ class WorkTracker:
                     self.tick()
                 except Exception:
                     pass
-        t = threading.Thread(target=loop, name="claudio-working", daemon=True)
+        t = threading.Thread(target=loop, name="roomtone-working", daemon=True)
         t.start()
         return t

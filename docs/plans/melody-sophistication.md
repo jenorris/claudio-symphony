@@ -76,9 +76,9 @@ These re-strike the main pitch, so they cannot be overlays. `ornaments()` also r
 
 ## Listening and checks (every step)
 
-- Render a few seeds per style (cafe, lofi, village) and per progression (pop, doo_wop, lofi) to WAV before and after, into `~/Workbench/Outbox/claudio-melody/<step>/`, for A/B listening.
+- Render a few seeds per style (cafe, lofi, village) and per progression (pop, doo_wop, lofi) to WAV before and after, into `~/Workbench/Outbox/roomtone-melody/<step>/`, for A/B listening.
 - Full test run: `python3 -m unittest discover -s tests -t .` (367 tests pass today).
-- Restart the receiver to hear it live: `launchctl kickstart -k gui/$(id -u)/com.claudio-symphony.otel`.
+- Restart the receiver to hear it live: `launchctl kickstart -k gui/$(id -u)/com.roomtone.receiver`.
 
 ## Order
 

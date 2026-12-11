@@ -1,4 +1,4 @@
-import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
+import tests  # noqa: F401  (first: isolates ROOMTONE_HOME before any app import)
 import json
 import tempfile
 import unittest
@@ -113,7 +113,7 @@ class CacheManagerTests(unittest.TestCase):
     def test_render_worker_enforces_limit_after_successful_render(self):
         completed = mock.Mock(returncode=0)
         with mock.patch.object(render_worker.preset_store, "render_path", return_value=Path("render.py")), \
-             mock.patch.object(render_worker.preset_store, "renderer_env", return_value={"CLAUDIO_SAMPLES_DIR": "out"}), \
+             mock.patch.object(render_worker.preset_store, "renderer_env", return_value={"ROOMTONE_SAMPLES_DIR": "out"}), \
              mock.patch.object(render_worker.subprocess, "run", return_value=completed) as run, \
              mock.patch.object(render_worker.cache_manager, "trim") as trim:
             self.assertEqual(render_worker.render("meadow", ["mallet"]), 0)

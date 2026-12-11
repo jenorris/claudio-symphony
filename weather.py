@@ -2,11 +2,11 @@
 """Weather for the bed: current conditions become a slow mood.
 
 Off by default: config.json {"weather": {"enabled": true}} or
-`claudio weather on`. When on (and the bed is on), the receiver asks
+`roomtone weather on`. When on (and the bed is on), the receiver asks
 Open-Meteo (free, no key, no account) for the current conditions at the
 daylight location, rounded to 0.1 degree (about 10 km), every 30 minutes.
 The request carries no identifier beyond that rounded location. It is the
-only network call Claudio makes.
+only network call Roomtone makes.
 
 The answer becomes a mood the bed eases toward over minutes:
 
@@ -112,7 +112,7 @@ def fetch(lat, lon, opener=urllib.request.urlopen):
     """Current conditions (the `current` block) at (lat, lon)."""
     q = urllib.parse.urlencode({"latitude": f"{lat:.1f}", "longitude": f"{lon:.1f}",
                                 "current": FIELDS, "timezone": "auto"})
-    req = urllib.request.Request(f"{URL}?{q}", headers={"User-Agent": "claudio-symphony"})
+    req = urllib.request.Request(f"{URL}?{q}", headers={"User-Agent": "roomtone"})
     with opener(req, timeout=TIMEOUT_S) as r:
         data = json.loads(r.read().decode("utf-8"))
     cur = data.get("current")
@@ -180,7 +180,7 @@ class Weather:
                 self.busy = True
         if due:
             if self.background:
-                threading.Thread(target=self._refresh, args=(loc,), name="claudio-weather",
+                threading.Thread(target=self._refresh, args=(loc,), name="roomtone-weather",
                                  daemon=True).start()
             else:
                 self._refresh(loc)

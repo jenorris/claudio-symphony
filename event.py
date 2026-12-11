@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Claudio Symphony — preset-aware hook entry with per-session routing.
+Roomtone — preset-aware hook entry with per-session routing.
 
 Reads JSON from stdin, resolves the preset to use for this event using
 (in order):
@@ -763,7 +763,7 @@ def trigger(preset_name, preset, voice, quant_override=None,
     if sample is None: return
     gcfg = read_config()     # global config; `cfg` stays the voice's own settings
     master = room_state.master(preset, gcfg)
-    # Live root transpose (mic-jam, `claudio root`, conductor) folds into every
+    # Live root transpose (mic-jam, `roomtone root`, conductor) folds into every
     # note's shift so the whole room re-keys with no re-render.
     # Key and seat offsets stack; fold them to -6..+5 (same pitch class) so a
     # sample is never stretched by more than a tritone.
