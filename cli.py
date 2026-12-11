@@ -100,6 +100,12 @@ Backing bed — an always-playing track that follows the work (needs SoX `play`)
                                    ambient afternoons, lofi evenings and nights)
   bed status                       What it plays: chord, families and day blend, layer levels
 
+Daylight — the day parts follow the sun (computed locally; nothing leaves the machine)
+  daylight                         Today's sunrise, sunset and when each part starts
+  daylight sun|clock               Anchor parts to the sun (default) or to fixed hours
+  daylight <lat> <lon>             Set your location (default: your time zone's reference city)
+  daylight zone                    Forget a set location; use the time zone's city again
+
 Session replay — re-run a captured session as music
   replay list                      Captured sessions with event counts + density (alias: session-replay)
   replay <id|latest> [--preset X] [--tempo 1] [--loop] [--render]
@@ -1258,6 +1264,54 @@ def cmd_bed(args):
         print("attention: " + "  ".join(f"{k} {v:.2f}" for k, v in st["levels"].items()))
 
 
+def cmd_daylight(args):
+    """Show or set how day parts follow the sun (daypart.py)."""
+    import daypart
+    if args and args[0] in ("sun", "clock"):
+        config_store.update(lambda c: c.setdefault("daylight", {}).update(mode=args[0]))
+        print(f"daylight {args[0]}  (the receiver picks it up within a minute)")
+        return
+    if args and args[0] == "zone":
+        def forget(c):
+            d = c.setdefault("daylight", {})
+            d.pop("lat", None); d.pop("lon", None)
+        config_store.update(forget)
+        print("daylight location: time zone reference city")
+        return
+    if len(args) == 2:
+        try:
+            lat, lon = float(args[0]), float(args[1])
+        except ValueError:
+            print("usage: claudio daylight [sun|clock|zone|<lat> <lon>]"); return
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            print("latitude must be -90..90 and longitude -180..180"); return
+        config_store.update(lambda c: c.setdefault("daylight", {}).update(lat=lat, lon=lon))
+        print(f"daylight location {lat:.3f}, {lon:.3f}")
+        return
+    if args:
+        print("usage: claudio daylight [sun|clock|zone|<lat> <lon>]"); return
+    st = daypart.daylight_settings(config_store.load())
+    daypart._settings_cache[:] = [0.0, None]
+    now = time.time()
+    fmt = lambda e: time.strftime("%H:%M", time.localtime(e))
+    print(f"mode:     {st['mode']}")
+    if st["lat"] is not None:
+        print(f"location: {st['lat']:.3f}, {st['lon']:.3f}  ({st['source']})")
+        lt = time.localtime(now)
+        sun = daypart.sun_times(lt.tm_year, lt.tm_mon, lt.tm_mday, st["lat"], st["lon"])
+        if sun:
+            print(f"sun:      rise {fmt(sun['sunrise'])}  noon {fmt(sun['noon'])}  set {fmt(sun['sunset'])}")
+        else:
+            print("sun:      no sunrise or sunset today; using clock hours")
+    else:
+        print("location: unknown (set one: claudio daylight <lat> <lon>); using clock hours")
+    import bed as bed_mod
+    style = bed_mod.settings()["style"]
+    for name, start in daypart.boundaries(now)[1:]:
+        print(f"  {fmt(start)}  {name:<10} bed: {bed_mod.style_for(name, style)}")
+    print(f"now:      {daypart.part(now)}  blend {daypart.blend(now)}")
+
+
 def _print_quant():
     q = quant_mod.quant_settings()
     state = "ON" if q["enabled"] else "off"
@@ -1820,6 +1874,7 @@ def main(argv):
     elif cmd == "event":                cmd_event(args)
     elif cmd in ("replay", "session-replay"): cmd_replay(args)
     elif cmd == "bed":                  cmd_bed(args)
+    elif cmd == "daylight":             cmd_daylight(args)
     elif cmd == "quant":                cmd_quant(args)
     elif cmd == "tempo":                cmd_tempo(args)
     elif cmd == "grid":                 cmd_grid(args)

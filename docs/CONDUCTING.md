@@ -215,13 +215,36 @@ A new chord length starts only at a chord boundary, so no chord is cut short.
 
 The day follows an arousal arc. The basis is the music-psychology findings on emotion and musical structure (the Gabrielsson & Lindström review): brighter modes, a higher register and faster harmonic rhythm read as alert and positive, while Dorian, the minor pentatonic, a lower register and slower chords read as calm.
 
-| Part | Hours (local) | Families | Progressions | Scales | Register | Chord length |
+| Part | Starts (sun) | Families | Progressions | Scales | Register | Chord length |
 |---|---|---|---|---|---|---|
-| morning | 06–11 | bells, air | canon, pop | Lydian, major, pentatonic | +1 | ×1.0 |
-| midday | 11–14 | wood, strings | pop, doo-wop | pentatonic, major | 0 | ×0.85 |
-| afternoon | 14–18 | strings, keys | doo-wop, lofi | Dorian, pentatonic, yo | 0 | ×1.0 |
-| evening | 18–22 | keys, air | lofi, doo-wop | Dorian, yo, pentatonic | −1 | ×1.35 |
-| night | 22–06 | sparse, keys | lofi | minor pentatonic, yo, Dorian | −1 | ×1.6 |
+| morning | sunrise | bells, air | canon, pop | Lydian, major, pentatonic | +1 | ×1.0 |
+| midday | 1 h before solar noon | wood, strings | pop, doo-wop | pentatonic, major | 0 | ×0.85 |
+| afternoon | 2 h after solar noon | strings, keys | doo-wop, lofi | Dorian, pentatonic, yo | 0 | ×1.0 |
+| evening | 1 h before sunset (golden hour) | keys, air | lofi, doo-wop | Dorian, yo, pentatonic | −1 | ×1.35 |
+| night | 3 h after sunset, between 21:00 and 23:30 | sparse, keys | lofi | minor pentatonic, yo, Dorian | −1 | ×1.6 |
+
+### Following the sun
+
+The parts follow the sun, so the music turns with the light and with the seasons. Sunrise, solar noon and sunset are computed on the machine (the NOAA solar equations) for your location, and nothing is looked up online. The location is `daylight.lat` and `daylight.lon` in `config.json` if set, else the reference city of the system time zone, read from `/usr/share/zoneinfo/zone.tab` (for `America/New_York`, New York City).
+
+How the schedule shifts through the year (New York, local time):
+
+| Date | Sunrise | Sunset | Morning | Midday | Afternoon | Evening | Night |
+|---|---|---|---|---|---|---|---|
+| 10 Dec | 07:08 | 16:28 | 07:08 | 10:48 | 13:48 | 15:28 | 21:00 |
+| 20 Mar | 07:01 | 19:06 | 07:01 | 12:04 | 15:04 | 18:06 | 22:06 |
+| 21 Jun | 05:24 | 20:30 | 05:24 | 11:57 | 14:57 | 19:30 | 23:30 |
+
+The computed times match published sunrise and sunset tables for New York within 3 minutes (tested). If the sun gives no usable day (polar day or night), if no location is known, or with `daylight.mode` set to `clock`, the parts fall back to fixed hours: morning 06, midday 11, afternoon 14, evening 18, night 22.
+
+| Command | Effect |
+|---|---|
+| `claudio daylight` | today's sunrise, noon and sunset, when each part starts, and the bed style it plays |
+| `claudio daylight 51.5 -0.13` | use your own location (latitude, longitude) |
+| `claudio daylight zone` | forget it and use the time zone's city again |
+| `claudio daylight clock` / `sun` | fixed hours, or back to the sun |
+
+The receiver re-reads these settings within a minute. The room's family, the conductor's material, register and chord length, and the bed's styles and tempos all follow the same parts.
 
 > [!TIP]
 > Failures still darken the music at any hour: a dark mood replaces the day part's material with the dark lists until the work recovers.
@@ -273,7 +296,7 @@ Each family renders four seamless loops for the live chord. A loop is 4 bars (16
 | afternoon | ambient |
 | evening, night | lofi |
 
-The day blend crossfades one style into the next around 06:00, 14:00 and 18:00. Switching style by hand crossfades too: the old deck fades out over about 8 s while the new one fades in.
+The day blend crossfades one style into the next at sunrise, two hours after solar noon, and at golden hour, an hour before sunset: lofi arrives with the evening light, earlier in winter and later in summer. Switching style by hand crossfades too: the old deck fades out over about 8 s while the new one fades in.
 
 Lofi keeps the same harmony and attention track, with different layers:
 
@@ -326,7 +349,7 @@ In lofi and village the drums (village: the shaker and woodblock) follow the sam
 
 ### The day
 
-Around each day-part boundary the bed plays two decks at once and crossfades them over 30 minutes (linear weights, applied as equal power, so the level holds through the blend), centred on the boundary (`daypart.blend`). At 05:50 night is at 0.83 and morning at 0.17; at 06:00 it is 50/50; at 06:15 morning plays alone. Each deck plays its part's family (the day of the year picks among the candidates, as for the room) at its part's tempo:
+Around each day-part boundary (sunrise, golden hour and the rest; see [Following the sun](#following-the-sun)) the bed plays two decks at once and crossfades them over 30 minutes (linear weights, applied as equal power, so the level holds through the blend), centred on the boundary (`daypart.blend`). Ten minutes before sunrise night is at 0.83 and morning at 0.17; at sunrise it is 50/50; 15 minutes after, morning plays alone. Each deck plays its part's family (the day of the year picks among the candidates, as for the room) at its part's tempo:
 
 | Part | Bed tempo | Loop length |
 |---|---|---|
