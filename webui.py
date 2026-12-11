@@ -123,6 +123,15 @@ def label_in_key(label, offset, key_pc):
     return chord_name([(root + offset) % 12, [(p + offset) % 12 for p in pcs]], key_pc)
 
 
+def key_mode(prog, scale):
+    """What to call the key: the chord cycle's mode while chords play (they
+    outrank a scale override), else the scale's name."""
+    if prog.get("enabled") and prog.get("steps"):
+        steps = prog["steps"]
+        return "minor" if "Am" in steps and "A" not in steps else "major"
+    return SCALE_LABELS.get(scale, scale) if scale else None
+
+
 def _age(ts, now):
     try:
         return round(now - float(ts), 1)
@@ -187,7 +196,7 @@ def status():
         "receiver": {"running": running, "port": otel.get("port"),
                      "received": otel.get("received", 0), "played": otel.get("played", 0),
                      "last_span_s": _age(otel.get("last_received"), now)},
-        "key": {"tonic": note_name(key_pc, key_pc), "scale": SCALE_LABELS.get(scale, scale) if scale else None},
+        "key": {"tonic": note_name(key_pc, key_pc), "scale": key_mode(prog, scale)},
         "progression": ([label_in_key(x, offset, key_pc) for x in prog.get("steps") or []]
                         if prog.get("enabled") else []),
         "bed": {
