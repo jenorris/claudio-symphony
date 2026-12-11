@@ -159,7 +159,7 @@ class EngineRoomTests(unittest.TestCase):
         with mock.patch.object(event, "check_mioi", return_value=(True, 0.0)), \
              mock.patch.object(event, "melodic_pick", return_value=("/x/60_m69.wav", 0)), \
              mock.patch.object(event, "play") as play, \
-             mock.patch.object(event.song_mod, "quant_delay", return_value=0.0):
+             mock.patch.object(event.quant_mod, "quant_delay", return_value=0.0):
             played = event.trigger("p", preset, "v", transpose=7)
         self.assertEqual(play.call_args.kwargs["shift_semitones"], -5)   # +7 folds to -5
         self.assertEqual(played, 64)

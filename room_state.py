@@ -201,12 +201,12 @@ def drone_semis(cfg=None, now=None):
 
 def quant(preset=None):
     """Grid settings for a note: the preset's own quant block, else global
-    (song.quant_settings, which layers the conductor's grid)."""
+    (quant.quant_settings, which layers the conductor's grid)."""
     q = (preset or {}).get("quant")
     if q is not None:
         return q
-    import song
-    return song.quant_settings()
+    import quant
+    return quant.quant_settings()
 
 
 @dataclass(frozen=True)

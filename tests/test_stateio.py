@@ -8,7 +8,6 @@ from pathlib import Path
 from unittest import mock
 
 import event
-import song
 import stateio
 
 
@@ -67,20 +66,6 @@ class RuntimeTransactionTests(unittest.TestCase):
             active = json.loads(sessions.read_text())["active"]
             self.assertEqual(len(active), 100)
             self.assertEqual(active["session-42"]["cwd"], "/tmp/project-42")
-
-    def test_song_pointer_advances_once_per_parallel_event(self):
-        notes = [{"midi": 60 + i, "beat": i, "velocity": 100, "channel": 0}
-                 for i in range(60)]
-        fake_song = {"notes": notes, "bpm": 120, "ppq": 480}
-        with tempfile.TemporaryDirectory() as td:
-            state = Path(td) / "song.json"
-            stateio.save_json(state, {"channel": {"demo": "all"}})
-            with mock.patch.object(song, "STATE_FILE", state), \
-                 mock.patch.object(song, "load_song", return_value=fake_song):
-                with ThreadPoolExecutor(max_workers=20) as pool:
-                    played = list(pool.map(lambda _: song.next_note("demo"), range(50)))
-            self.assertEqual(sorted(played), list(range(60, 110)))
-            self.assertEqual(stateio.load_json(state, {})["positions"]["demo"], 50)
 
     def test_mioi_allows_only_one_parallel_trigger(self):
         with tempfile.TemporaryDirectory() as td, mock.patch.object(event, "STATE", Path(td)):

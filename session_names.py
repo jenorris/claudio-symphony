@@ -22,11 +22,6 @@ NOUNS = (
     "reed", "rook", "sitar", "stave", "tabla", "thrush", "viola", "wren",
 )
 
-# Jukebox song kits: drum-and-bass voicings meant for MIDI playback, not for
-# ambient session cues. Random mode skips them.
-SONG_KITS = frozenset({"studio", "dnb", "synthwave", "lofi"})
-
-
 def _digest(session_id: str) -> int:
     return int.from_bytes(hashlib.sha1(str(session_id).encode()).digest()[:8], "big")
 
@@ -41,7 +36,7 @@ def slug(session_id: str) -> str:
 
 def random_preset(session_id: str, names) -> str | None:
     """Preset this session gets in random mode, or None if no candidates."""
-    pool = sorted(n for n in names if n not in SONG_KITS) or sorted(names)
+    pool = sorted(names)
     if not session_id or not pool:
         return None
     return pool[(_digest(session_id) >> 32) % len(pool)]

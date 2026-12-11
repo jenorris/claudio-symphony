@@ -37,7 +37,7 @@ DEFAULT_PRESET = config_store.DEFAULT_PRESET
 DEFAULT_CONFIG = config_store.DEFAULT_CONFIG
 EVENT_PY = str(HERE / "event.py")
 RECORD_PY = str(HERE / "record.py")
-MIDIPLAY_PY = str(HERE / "midiplay.py")
+REPLAY_PY = str(HERE / "replay.py")
 RENDER_WORKER_PY = str(HERE / "render_worker.py")
 REC_DIR = STATE / "recording"
 REC_ACTIVE = REC_DIR / "active.json"
@@ -47,7 +47,7 @@ WEB = paths.WEB_DIR
 SR_HINT = 44100
 AUTH_COOKIE = "claudio_session"
 AUTH_TOKEN = secrets.token_urlsafe(32)
-MAX_JSON_BODY = 12 * 1024 * 1024      # enough for a ~9 MB MIDI upload, bounded against memory DoS
+MAX_JSON_BODY = 1024 * 1024           # settings and preset edits; bounded against memory DoS
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -65,14 +65,9 @@ SECURITY_HEADERS = {
 }
 
 try:
-    import song as song_mod
+    import replay as replay_mod
 except Exception:
-    song_mod = None
-
-try:
-    import midiplay as midiplay_mod
-except Exception:
-    midiplay_mod = None
+    replay_mod = None
 
 try:
     import timeline as timeline_mod
@@ -214,7 +209,6 @@ def sessions_list():
             "source": rec.get("preset_source", "?"),
             "pinned": rec.get("preset_pinned"),
             "scale": rec.get("scale_override"),
-            "song": rec.get("song_pinned"),
             "age": round(now - ls, 1), "ended": bool(rec.get("ended")),
             "first_seen": float(rec.get("first_seen", ls) or ls),
             "seat": rec.get("room_seat"),
@@ -251,21 +245,12 @@ def music_state():
     raw = load_config()
     cfg = room_state.effective(raw)
     q = cfg.get("quant") or {}
-    songs, gsong = [], None
-    if song_mod:
-        try:
-            songs = [s[0] if isinstance(s, (list, tuple)) else s for s in song_mod.list_songs()]
-        except Exception:
-            songs = []
-        try: gsong = song_mod.global_song()
-        except Exception: gsong = None
     off = root_offset_clamped(cfg.get("root_offset", 0))
     prog = cfg.get("progression") or {}
     return {
         "scales": SCALE_NAMES, "scale_global": cfg.get("scale_override"),
         "quant": {"enabled": bool(q.get("enabled")), "bpm": float(q.get("bpm", 120.0)), "grid": float(q.get("grid", 0.5)),
                   "follow": bool(q.get("follow")), "live": live_tempo()},
-        "songs": songs, "song_global": gsong,
         "root_offset": off, "root_note": root_note_name(off),
         "chords": {"library": CHORD_NAMES, "presets": PROGRESSION_PRESETS,
                    "prog": {"enabled": bool(prog.get("enabled")), "preset": prog.get("preset"),
@@ -587,12 +572,12 @@ def activity(name):
     voices = {vn: ts(sd / f"last-{vn}.txt") for vn in (p.get("voices", {}) or {})}
     events = {ev: ts(sd / f"evt-{ev}.txt") for ev in ALL_EVENTS}
     counts = {ev: csize(sd / f"cnt-{ev}.bin") for ev in ALL_EVENTS}
-    mp = midiplay_mod.status() if midiplay_mod else {"active": False}
+    rp = replay_mod.status() if replay_mod else {"active": False}
     return {"now": now, "muted": bool(load_config().get("muted")),
             "active": active_preset_name(),
             "heartbeat": ts(STATE / "heartbeat"),
             "voices": voices, "events": events, "counts": counts,
-            "sessions": sessions_list(), "midiplay": mp}
+            "sessions": sessions_list(), "replay": rp}
 
 # ---------- HTTP ----------
 
@@ -755,17 +740,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"palette": build_palette()})
         if path == "/api/record/status":
             return self._send(200, record_status())
-        if path == "/api/midiplay/status":
-            if not midiplay_mod:
+        if path == "/api/score/status":
+            if not replay_mod:
                 return self._send(200, {"active": False})
-            return self._send(200, midiplay_mod.status())
-        if path == "/api/midiplay/plan":
-            if not midiplay_mod:
-                return self._send(200, {"error": "no midiplay module"})
-            song = (q.get("song") or [""])[0]
-            preset = (q.get("preset") or [active_preset_name()])[0]
-            p = midiplay_mod.plan(song, preset)
-            return self._send(200, p) if p else self._send(404, {"error": "no plan"})
+            return self._send(200, replay_mod.status())
         if path == "/api/timelines":
             # heavy-traffic sparkline + counts for each active session (rail)
             if not timeline_mod:
@@ -910,8 +888,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._session_set(b, "preset_pinned", b.get("preset"))
             if path == "/api/session/scale":
                 return self._session_set(b, "scale_override", b.get("scale"))
-            if path == "/api/session/song":
-                return self._session_set(b, "song_pinned", b.get("song"))
             if path == "/api/rule/add":
                 return self._rule_add(b)
             if path == "/api/rule/rm":
@@ -977,12 +953,6 @@ class Handler(BaseHTTPRequestHandler):
                     if b.get("grid") is not None: q["grid"] = clamp(float(b["grid"]), 0.0625, 4.0)
                 cfg = update_config(mutate_quant); q = cfg.get("quant", {})
                 return self._send(200, {"ok": True, "quant": q})
-            if path == "/api/song":
-                if not song_mod: return self._send(200, {"ok": False, "msg": "no song module"})
-                name = b.get("name")
-                if name: song_mod.set_global(name)
-                else: song_mod.disable_global()
-                return self._send(200, {"ok": True, "song_global": song_mod.global_song()})
             if path == "/api/regen":
                 name = b.get("name", active_preset_name())
                 render = preset_path(name, "render.py")
@@ -1072,19 +1042,11 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
                 return self._send(200, {"ok": True})
-            if path == "/api/midiplay/start":
-                return self._midiplay_start(b)
-            if path == "/api/midiplay/stop":
-                if midiplay_mod:
-                    midiplay_mod.stop_running()
-                return self._send(200, {"ok": True})
-            if path == "/api/song/import":
-                return self._song_import(b)
             if path == "/api/score/replay":
                 return self._score_replay(b)
             if path == "/api/score/stop":
-                if midiplay_mod:
-                    midiplay_mod.stop_running()
+                if replay_mod:
+                    replay_mod.stop_running()
                 return self._send(200, {"ok": True})
             if path == "/api/score/export":
                 if not timeline_mod:
@@ -1202,8 +1164,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "unknown preset"})
         if key == "scale_override" and value not in (None, "", "__none__") and value not in SCALE_NAMES:
             return self._send(400, {"error": "unknown scale"})
-        if key == "song_pinned" and value not in (None, "", "__none__") and (not song_mod or not song_mod.has_song(value)):
-            return self._send(400, {"error": "unknown song"})
         found = {"value": False}
         def mutate(d):
             active = d.setdefault("active", {})
@@ -1263,42 +1223,16 @@ class Handler(BaseHTTPRequestHandler):
         ok = play_voice(preset, pick) if pick else False
         return self._send(200, {"ok": ok, "voice": pick})
 
-    # ---- jukebox: perform a MIDI file through the active preset ----
-
-    def _midiplay_start(self, b):
-        if not midiplay_mod:
-            return self._send(200, {"ok": False, "msg": "no midiplay module"})
-        song = str(b.get("song", "")).strip()
-        if not song or not song_mod or not song_mod.has_song(song):
-            return self._send(200, {"ok": False, "msg": "unknown song"})
-        midiplay_mod.stop_running()                       # only one at a time
-        preset = b.get("preset") or active_preset_name()
-        pargs = [song, "--preset", str(preset)]
-        if b.get("tempo") is not None:
-            pargs += ["--tempo", f"{clamp(float(b['tempo']), 0.25, 4.0):.3f}"]
-        if b.get("bpm") is not None:
-            pargs += ["--bpm", f"{clamp(float(b['bpm']), 20, 400):.2f}"]
-        if b.get("loop"):
-            pargs += ["--loop"]
-        # mapping: {channel: event} → "ch=Event,ch=Event"
-        mapping = b.get("mapping") or {}
-        if isinstance(mapping, dict) and mapping:
-            pairs = ",".join(f"{k}={v}" for k, v in mapping.items() if v)
-            if pairs:
-                pargs += ["--map", pairs]
-        audio.spawn_python(MIDIPLAY_PY, pargs, detached=True)
-        return self._send(200, {"ok": True, "song": song, "preset": preset})
-
     def _score_replay(self, b):
         """Replay a captured session through a preset. With render=true, opens an
         audio recording window first so the replay bounces to a shareable WAV."""
-        if not midiplay_mod or not timeline_mod:
+        if not replay_mod or not timeline_mod:
             return self._send(200, {"ok": False, "msg": "replay unavailable"})
         sid = str(b.get("id", "")).strip()
         score = timeline_mod.read_session(sid)
         if not score or not score.get("events"):
             return self._send(200, {"ok": False, "msg": "no timeline for that session"})
-        midiplay_mod.stop_running()                       # one performance at a time
+        replay_mod.stop_running()                         # one replay at a time
         preset = b.get("preset") or active_preset_name()
         tempo = clamp(float(b.get("tempo", 1.0)), 0.25, 4.0)
         max_gap = clamp(float(b.get("max_gap", 2.5)), 0.2, 30.0)
@@ -1320,43 +1254,12 @@ class Handler(BaseHTTPRequestHandler):
                     if REC_ACTIVE.exists():
                         break
                     time.sleep(0.05)
-        rargs = ["replay", sid, "--preset", str(preset),
+        rargs = [sid, "--preset", str(preset),
                  "--tempo", f"{tempo:.3f}", "--max-gap", f"{max_gap:.2f}"]
         if loop:
             rargs.append("--loop")
-        audio.spawn_python(MIDIPLAY_PY, rargs, detached=True)
+        audio.spawn_python(REPLAY_PY, rargs, detached=True)
         return self._send(200, {"ok": True, "session": sid, "preset": preset, "rendering": rendered})
-
-    def _song_import(self, b):
-        """Accept a base64-encoded .mid upload and add it to the song library —
-        so you can drop a MIDI straight into the jukebox from the browser."""
-        if not song_mod:
-            return self._send(200, {"ok": False, "msg": "no song module"})
-        import base64, tempfile
-        data_b64 = b.get("b64") or ""
-        if "," in data_b64 and data_b64[:5] == "data:":   # strip data: URL prefix
-            data_b64 = data_b64.split(",", 1)[1]
-        try:
-            raw = base64.b64decode(data_b64)
-        except Exception:
-            return self._send(200, {"ok": False, "msg": "bad upload data"})
-        if not raw or raw[:4] != b"MThd":
-            return self._send(200, {"ok": False, "msg": "not a Standard MIDI File"})
-        name = b.get("name") or "song"
-        fd, tmpname = tempfile.mkstemp(suffix=".mid")    # unique per request — no concurrent clobber
-        os.close(fd)
-        tmp = Path(tmpname)
-        try:
-            tmp.write_bytes(raw)
-            sname, parsed = song_mod.import_midi_file(tmp, name)
-        except Exception as e:
-            return self._send(200, {"ok": False, "msg": f"import failed: {e}"})
-        finally:
-            try: tmp.unlink()
-            except Exception: pass
-        return self._send(200, {"ok": True, "name": sname,
-                                "notes": len(parsed.get("notes") or []),
-                                "bpm": parsed.get("bpm")})
 
 
 def main():

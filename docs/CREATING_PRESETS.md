@@ -371,7 +371,7 @@ The TUI (`claudio tune`) is the right place to taste-tune. It saves a user overl
 
 - A 60-second `claudio demo` should feel **like a moment**, not a checklist.
 - Switch to your preset, then to one of the shipped presets — does the transition feel like changing rooms or like an abrupt cut? Same A-root → continuous; mixed roots → discontinuous (sometimes intentional).
-- Run `claudio test` with no song mode, no quant. The Markov picker should produce melodic motion, not random pitch leaps.
+- Run `claudio test` with quantize off. The Markov picker should produce melodic motion, not random pitch leaps.
 - After 5 minutes of normal coding-agent use, the preset should fade into the background — not because it's quiet, but because your nervous system stops tracking it as "music" and starts tracking it as "the room."
 
 If after 5 minutes you're still consciously hearing it as a notification, gain or MIOI is too high somewhere.

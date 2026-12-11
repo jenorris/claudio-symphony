@@ -76,7 +76,7 @@ function renderRail() {
   sess.forEach(s => {
     const recent = s.age < 90 && !s.ended;
     const focused = FOCUS.kind === 'session' && FOCUS.id === s.id;
-    const badges = [s.pinned && `<span class="ov pin">📌</span>`, s.scale && `<span class="ov">♪</span>`, s.song && `<span class="ov">🎹</span>`].filter(Boolean).join('');
+    const badges = [s.pinned && `<span class="ov pin">📌</span>`, s.scale && `<span class="ov">♪</span>`].filter(Boolean).join('');
     const el = document.createElement('div');
     el.className = 'srail-item' + (recent ? ' recent' : '') + (focused ? ' focused' : '');
     el.dataset.session = s.id;
@@ -201,7 +201,7 @@ function renderStage() {
 
 function renderSessionStrip() {
   const strip = $('#sessionStrip'); strip.innerHTML = '';
-  const m = STATE.music || { scales: [], songs: [] };
+  const m = STATE.music || { scales: [] };
   // preset chip → opens browser
   const chip = document.createElement('div'); chip.className = 'ss-field';
   chip.innerHTML = `<label>${FOCUS.kind === 'global' ? 'default preset' : 'session preset'}</label>
@@ -213,16 +213,10 @@ function renderSessionStrip() {
     const s = FOCUS.s;
     const scaleOpts = `<option value="__none__"${!s.scale ? ' selected' : ''}>default</option>` +
       (m.scales || []).map(x => `<option ${x === s.scale ? 'selected' : ''}>${esc(x)}</option>`).join('');
-    const songOpts = `<option value="__none__"${!s.song ? ' selected' : ''}>off</option>` +
-      (m.songs || []).map(x => `<option ${x === s.song ? 'selected' : ''}>${esc(x)}</option>`).join('');
     const sc = document.createElement('div'); sc.className = 'ss-field'; sc.hidden = conducting();
     sc.innerHTML = `<label>scale</label><select class="vsel ${s.scale ? '' : 'silent'}" id="ssScale">${scaleOpts}</select>`;
     sc.querySelector('#ssScale').onchange = e => { api.post('/api/session/scale', { id: s.id, scale: e.target.value === '__none__' ? null : e.target.value }); s.scale = e.target.value === '__none__' ? null : e.target.value; e.target.classList.toggle('silent', !s.scale); toast(`${esc(s.base)} scale → ${esc(s.scale || 'default')}`); renderRail(); };
     strip.appendChild(sc);
-    const sg = document.createElement('div'); sg.className = 'ss-field';
-    sg.innerHTML = `<label>song</label><select class="vsel ${s.song ? '' : 'silent'}" id="ssSong">${songOpts}</select>`;
-    sg.querySelector('#ssSong').onchange = e => { api.post('/api/session/song', { id: s.id, song: e.target.value === '__none__' ? null : e.target.value }); s.song = e.target.value === '__none__' ? null : e.target.value; e.target.classList.toggle('silent', !s.song); toast(`${esc(s.base)} song → ${esc(s.song || 'off')}`); renderRail(); };
-    strip.appendChild(sg);
     if (s.pinned) {
       const un = document.createElement('div'); un.className = 'ss-field';
       un.innerHTML = `<label>&nbsp;</label><button class="btn ghost sm" id="ssUnpin">📌 unpin</button>`;
@@ -291,7 +285,7 @@ async function renamePreset(name) {
 
 /* ---------------- sound picker (swap modal, generalized) ---------------- */
 // One palette overlay, two users: "swap this voice's sound" (console) and
-// "pick any sound for this track" (jukebox). PICKCB receives (preset, voice).
+// "pick any sound" mode. PICKCB receives (preset, voice).
 let SWAP = null, PICKCB = null;
 async function openSoundPicker(title, sub, cb) {
   PICKCB = cb;
@@ -497,7 +491,7 @@ function renderRecList(s) {
   list.innerHTML = html;
 }
 /* ---------------- help: what can I do here? ---------------- */
-const HELP_ICONS = ['🎛️', '🧭', '🎵', '🎬', '🎹', '🎙️', '🎧'];
+const HELP_ICONS = ['🎛️', '🧭', '🎵', '🎬', '🎙️', '🎧'];
 const WEB_HELP = [
   { heading: 'Presets & sound', items: [
     'Browse 40 presets, audition any, and set one as the global default.',
@@ -508,7 +502,7 @@ const WEB_HELP = [
     'Setup → Preset actions: import/export portable JSON, browse edit history, restore a snapshot, or undo the latest edit.'] },
   { heading: 'Routing — who plays where', items: [
     'Left rail lists live agent sessions; click one to focus and edit it.',
-    'Pin a preset or MIDI song to just one session (scale too, with Let it flow off); Unpin to release.',
+    'Pin a preset to just one session (scale too, with Let it flow off); Unpin to release.',
     'Setup tab: path-glob rules auto-select a preset when the cwd matches.',
     'Global-default pseudo-session plays when no pin or rule matches.'] },
   { heading: 'Events & music', items: [
@@ -516,20 +510,12 @@ const WEB_HELP = [
     'Sort events by fire frequency and reset counters.',
     'Music tab → Let it flow: the work conducts. Each tool gets its own motif, turns open on the root and come home to it, failures hold the dominant until they resolve, and each section moves the key, chords or scale, and room. Tempo and grid come from the gaps between events.',
     'Turn Let it flow off to set scale, root, chords, chord length and beat snap by hand.',
-    'A MIDI song (Music tab) drives melodies instead of the motifs and Markov walk.',
     '🎤 Listen (top bar): jam with the room — Claudio tunes its key to the loudest steady note your mic hears. Tap to keep it on, or press-and-hold to listen only while held; turning it off restores the previous key.'] },
   { heading: 'Session replay & mini-tracks', items: [
     'Each session shows a sparkline of its event-fire history (heavy-traffic spots).',
     "Play the mini-track to replay that session's timeline through any preset.",
     'Render the replay to a shareable .wav.',
     'Export the timeline as a tiny .score.json to replay elsewhere.'] },
-  { heading: 'Jukebox (secret instrument)', items: [
-    'Click the gold dot in the logo, or the Music-tab Jukebox button, to open it.',
-    'Every track shows its register, note range, count and a density bar; map it to an event (fire counts shown — see what your sessions use most), pick any voice directly, or ⊞ browse every preset\'s sounds.',
-    '▶ on a row previews that sound; ✨ smart arrange matches drums to percussive voices and melodies to voices in the right register. The `studio` preset is a drums/bass/synth kit made for this.',
-    '💾 save as preset copies every mapped sound into a new preset you can use anywhere.',
-    'Pitch comes from the MIDI: pitched voices land exactly on each note; percussive ones bend toward it.',
-    'Adjust tempo (0.5×–2×) and loop; rows pulse as they fire. Tip: start Rec first to capture the whole performance.'] },
   { heading: 'Record & tune', items: [
     'Rec: capture a 15s–5m clip (optional drone bed); clips download as .m4a + .wav.',
     'Setup tab: master/drone gain, preset actions, generated-audio cache size/limit/cleanup, and directory rules.',
@@ -554,7 +540,7 @@ function openHelp() {
 }
 function closeHelp() { $('#helpModal').hidden = true; }
 
-/* ---------------- jukebox: perform a MIDI through the preset (easter egg) ---------------- */
+/* ---------------- event labels ---------------- */
 // Plain-language for cross-agent hook events — newcomers shouldn't have to
 // know the API names. title = what shows; tech = the raw hook name (small);
 // desc = a one-liner so nobody has to guess what triggers it.
@@ -574,243 +560,7 @@ const EVENT_INFO = {
 };
 const evTitle = (e) => (EVENT_INFO[e] && EVENT_INFO[e].title) || e;
 const evDesc  = (e) => (EVENT_INFO[e] && EVENT_INFO[e].desc) || '';
-// kept for the jukebox's compact channel labels
-const EVENT_LABELS = {
-  PostToolUse: 'after a tool', Stop: 'turn ends', PreToolUse: 'before a tool',
-  UserPromptSubmit: 'you prompt', Notification: 'notification', PermissionRequest: 'permission',
-  SubagentStart: 'subagent starts', SubagentStop: 'subagent ends',
-  SessionStart: 'session start', SessionEnd: 'session end', PreCompact: 'pre-compact', PostCompact: 'post-compact',
-};
-const JCOLS = ['#e8b25c', '#8ab6d6', '#8fc0a6', '#e58c66', '#ffd98a', '#c98c34', '#9ec9b0', '#d9b07a', '#b39ddb'];
-// JUKE.preset = the "sound kit": the preset the performance plays through,
-// independent of the room's active preset (so you can demo a MIDI on the
-// studio drums/bass/synth kit while meadow keeps playing your hooks).
-let JUKE = { song: null, preset: null, plan: null, map: {}, tempo: 1, loop: false, evVoice: {}, poll: null, playing: false };
-
-let VIEW = 'console';
-function setView(view) {
-  VIEW = view;
-  const juke = view === 'jukebox';
-  $('#jukePage').hidden = !juke;
-  document.body.classList.toggle('jukebox-view', juke);
-  $$('.vsw').forEach(b => b.classList.toggle('on', b.dataset.view === view));
-  if (juke) enterJuke(); else exitJuke();
-}
-const openJuke = () => setView('jukebox');     // brand-dot easter egg + Music-tab button
-const closeJuke = () => setView('console');
-
-async function enterJuke() {
-  // sound-kit picker: any preset, defaults to the room's active one
-  if (!JUKE.preset || !(STATE.presets || []).some(p => p.name === JUKE.preset)) JUKE.preset = STATE.active;
-  const kit = $('#jukeKit');
-  kit.innerHTML = (STATE.presets || []).map(p =>
-    `<option value="${esc(p.name)}" ${p.name === JUKE.preset ? 'selected' : ''}>${esc(p.name)}${p.name === 'studio' ? ' · 🥁 drums/bass/synth' : ''}</option>`).join('');
-  kit.onchange = async () => { JUKE.preset = kit.value; await jukeKitChanged(); toast(`kit → <span class="g">${JUKE.preset}</span>`); };
-  await jukeKitChanged();
-  refreshJukeStatus();
-  if (!JUKE.poll) JUKE.poll = setInterval(refreshJukeStatus, 300);
-}
-
-/* (re)load everything that depends on the chosen kit preset */
-async function jukeKitChanged() {
-  try {
-    const d = await api.get('/api/preset?name=' + encodeURIComponent(JUKE.preset));
-    JUKE.evVoice = {}; (d.events || []).forEach(e => { JUKE.evVoice[e.event] = e.default; });
-  } catch { JUKE.evVoice = {}; }
-  const songs = (STATE.music && STATE.music.songs) || [];
-  const sel = $('#jukeSong');
-  if (!songs.length) {
-    sel.innerHTML = `<option>— no MIDI yet —</option>`;
-    $('#jukeMap').innerHTML = `<div class="juke-empty">No songs yet. Drop a <code>.mid</code> with <b>＋ import</b> above, or run <code>claudio song import &lt;file.mid&gt;</code>.</div>`;
-  } else {
-    sel.innerHTML = songs.map(s => `<option ${s === JUKE.song ? 'selected' : ''}>${esc(s)}</option>`).join('');
-    JUKE.song = JUKE.song && songs.includes(JUKE.song) ? JUKE.song : songs[0];
-    sel.value = JUKE.song;
-    await loadJukePlan();
-  }
-}
-function exitJuke() { if (JUKE.poll) { clearInterval(JUKE.poll); JUKE.poll = null; } }
-
-async function loadJukePlan() {
-  if (!JUKE.song) return;
-  let p; try { p = await api.get(`/api/midiplay/plan?song=${encodeURIComponent(JUKE.song)}&preset=${encodeURIComponent(JUKE.preset)}`); } catch { return; }
-  if (!p || p.error) { $('#jukeMap').innerHTML = `<div class="juke-empty">Couldn't read that song.</div>`; return; }
-  JUKE.plan = p; JUKE.map = {}; JUKE.auto = {};
-  p.channels.forEach(c => { JUKE.map[c.channel] = c.token; JUKE.auto[c.channel] = c.token; });
-  // fire counts: badge the event options so you can see what your sessions use most
-  try { const a = await api.get('/api/activity?name=' + encodeURIComponent(JUKE.preset)); JUKE.counts = a.counts || {}; }
-  catch { JUKE.counts = {}; }
-  renderJukeMap();
-}
-
 const NOTE_N = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
-const noteName = (m) => m == null ? '' : NOTE_N[m % 12] + (Math.floor(m / 12) - 1);
-
-/* what does this token sound like? → {preset, voice} it resolves to.
-   Tokens: event name | 'voice:<name>' | 'voice:<preset>/<voice>' (any sound). */
-function tokenParts(token) {
-  if (!token || token === '__none__') return null;
-  if (token.startsWith('voice:')) {
-    const v = token.slice(6);
-    if (v.includes('/')) { const [p, name] = v.split('/'); return { preset: p, voice: name }; }
-    return { preset: JUKE.preset, voice: v };
-  }
-  const v = JUKE.evVoice[token];
-  return v ? { preset: JUKE.preset, voice: v } : null;
-}
-
-function renderJukeMap() {
-  const p = JUKE.plan; if (!p) return;
-  const vmeta = {}; (p.voices || []).forEach(v => vmeta[v.name] = v);
-  const vTag = (v) => { const f = vmeta[v]; if (!f) return '';
-    return f.pitched ? `${f.register} · melodic` : `${f.register || '—'} · percussive`; };
-  const cnt = (e) => JUKE.counts && JUKE.counts[e] ? ` ×${JUKE.counts[e]}` : '';
-  const opts = (token) => {
-    const cross = token && token.startsWith('voice:') && token.includes('/');
-    return `${cross ? `<option value="${token}" selected>⊞ ${token.slice(6)}</option>` : ''}
-    <optgroup label="events — the room blooms with the song">
-      ${p.events.map(e => `<option value="${e}" ${e === token ? 'selected' : ''}>${e} → ${JUKE.evVoice[e] || '?'}${cnt(e)}</option>`).join('')}
-    </optgroup>
-    <optgroup label="voices — pick the sound directly">
-      ${(p.voices || []).map(v => `<option value="voice:${v.name}" ${('voice:' + v.name) === token ? 'selected' : ''}>${v.name} · ${vTag(v.name)}</option>`).join('')}
-    </optgroup>
-    <option value="__pick__">⊞ any sound — browse all presets…</option>
-    <option value="__none__" ${!token ? 'selected' : ''}>— silent —</option>`;
-  };
-  const maxN = Math.max(1, ...p.channels.map(c => c.notes));
-  $('#jukeMap').innerHTML =
-    `<div class="juke-map-h">${p.total_notes} notes · ${Math.round(p.duration)}s · bpm ${Math.round(p.bpm * JUKE.tempo)}
-       <span class="juke-arr-btns"><button class="btn sm" id="jukeSmart" title="match percussive tracks to percussive sounds, melodies to melodic voices by register">✨ smart arrange</button>
-       <button class="btn sm ghost" id="jukeAuto" title="back to the default event order">↺ auto</button>
-       <button class="btn sm ghost" id="jukeSave" title="copy every mapped sound into a new preset you can use anywhere">💾 save as preset</button></span></div>` +
-    p.channels.map((c, i) => {
-      const token = JUKE.map[c.channel];
-      const parts = tokenParts(token);
-      const voice = parts ? parts.voice : null;
-      const col = JCOLS[i % JCOLS.length];
-      const range = c.lo != null ? `${noteName(c.lo)}–${noteName(c.hi)}` : '';
-      const tags = `${c.is_lead ? '<em>◆lead</em>' : ''}${c.is_drum ? '<em class="drum">🥁drums</em>' : ''}`;
-      return `<div class="juke-row" data-ch="${c.channel}" data-voice="${voice || ''}">
-        <span class="juke-ch-dot" style="--jc:${col}"></span>
-        <div class="juke-trk">
-          <span class="juke-ch">ch${c.channel} ${tags}</span>
-          <span class="juke-reg">${c.register} ${range} · ${c.notes}n · ${c.density}/s</span>
-          <span class="juke-dens"><i style="width:${Math.round(100 * c.notes / maxN)}%;background:${col}"></i></span>
-        </div>
-        <span class="juke-arrow">→</span>
-        <select class="vsel juke-ev" data-ch="${c.channel}">${opts(token)}</select>
-        <button class="juke-prev" data-ch="${c.channel}" title="hear this sound">▶</button>
-      </div>`;
-    }).join('');
-  $$('.juke-ev', $('#jukeMap')).forEach(s => s.onchange = e => {
-    const ch = +e.target.dataset.ch, val = e.target.value;
-    if (val === '__pick__') {     // browse every preset's sounds for this track
-      openSoundPicker(`Pick a sound for ch${ch}`, 'Any sound from any preset — ▶ to hear, use to take it.',
-        (sp, sv) => { JUKE.map[ch] = `voice:${sp}/${sv}`; closeSwap(); renderJukeMap(); toast(`ch${ch} → <span class="g">${sp}/${sv}</span>`); });
-      renderJukeMap();            // snap the select back until they pick
-      return;
-    }
-    JUKE.map[ch] = val === '__none__' ? null : val;
-    renderJukeMap();
-  });
-  $$('.juke-prev', $('#jukeMap')).forEach(b => b.onclick = () => {
-    const parts = tokenParts(JUKE.map[+b.dataset.ch]);
-    if (!parts) { toast('this track is silent'); return; }
-    api.post('/api/voice/play', { preset: parts.preset, voice: parts.voice });
-    toast(`♪ <span class="g">${parts.voice}</span>${parts.preset !== JUKE.preset ? ' · ' + parts.preset : ''}`);
-  });
-  $('#jukeSmart').onclick = () => {
-    Object.entries(p.smart || {}).forEach(([ch, tok]) => { JUKE.map[+ch] = tok; });
-    renderJukeMap();
-    toast('✨ arranged — drums → percussive, melodies → matching registers');
-  };
-  $('#jukeAuto').onclick = () => { JUKE.map = { ...JUKE.auto }; renderJukeMap(); toast('back to auto order'); };
-  $('#jukeSave').onclick = jukeSaveKit;
-}
-
-/* save the current jukebox mix as a real preset: every mapped sound (from any
-   preset) gets copied into a new self-contained preset via the same endpoint
-   the builder uses. Use it later like any preset — or jukebox it again. */
-async function jukeSaveKit() {
-  const picks = [], seen = new Set();
-  Object.values(JUKE.map).forEach(tok => {
-    const p = tokenParts(tok); if (!p) return;
-    const key = p.preset + '/' + p.voice;
-    if (!seen.has(key)) { seen.add(key); picks.push({ src_preset: p.preset, src_voice: p.voice }); }
-  });
-  if (!picks.length) { toast('map some sounds first'); return; }
-  const name = prompt(`Save these ${picks.length} sounds as a preset — name it:`);
-  if (!name || !name.trim()) return;
-  const r = await api.post('/api/preset/create', { name: name.trim(), set_active: false, voices: picks });
-  if (!r || !r.ok) { toast(esc((r && r.msg) || 'could not create')); return; }
-  try { const s = await api.get('/api/state'); STATE.presets = s.presets; } catch { }
-  toast(`💾 saved <span class="g">${r.name}</span> · ${(r.voices || picks).length} sounds — in Browse presets`);
-}
-function jukeMapPayload() {
-  // send EVERY channel — silent ones as "__none__" so they override the auto-map
-  const out = {}; Object.entries(JUKE.map).forEach(([ch, ev]) => { out[ch] = ev || '__none__'; });
-  return out;
-}
-async function jukePlay() {
-  if (!JUKE.song) { toast('import a MIDI first'); return; }
-  const r = await api.post('/api/midiplay/start', { song: JUKE.song, preset: JUKE.preset, tempo: JUKE.tempo, loop: JUKE.loop, mapping: jukeMapPayload() });
-  if (r && r.ok) { toast(`🎹 performing <span class="g">${JUKE.song}</span>`); setTimeout(refreshJukeStatus, 250); }
-  else toast(esc((r && r.msg) || 'could not start'));
-}
-async function jukeStop() { await api.post('/api/midiplay/stop', {}); setTimeout(refreshJukeStatus, 200); }
-
-async function refreshJukeStatus() {
-  let s; try { s = await api.get('/api/midiplay/status'); } catch { return; }
-  const playing = !!s.active;
-  JUKE.playing = playing;
-  const btn = $('#jukePlay');
-  btn.classList.toggle('on', playing);
-  btn.textContent = playing ? '■ Stop' : '▶ Play';
-  btn.onclick = playing ? jukeStop : jukePlay;
-  // playhead
-  const prog = s.progress || {};
-  const total = s.total_notes || (JUKE.plan && JUKE.plan.total_notes) || 1;
-  const pct = playing && prog.total ? Math.max(0, Math.min(100, 100 * (prog.idx || 0) / prog.total)) : 0;
-  $('#jukeBarFill').style.width = pct + '%';
-  $('#jukeBarHead').style.left = pct + '%';
-  $('#jukeBarHead').style.opacity = playing ? 1 : 0;
-  const dur = s.duration || (JUKE.plan && JUKE.plan.duration) || 0;
-  const el = playing ? (prog.elapsed || 0) : 0;
-  $('#jukeTime').textContent = `${mmss(el)} / ${mmss(dur)}`;
-  // pulse the row whose event most recently fired (read the same markers the sky uses)
-  if (playing && JUKE.plan) {
-    try {
-      const a = await api.get('/api/activity?name=' + encodeURIComponent(JUKE.preset));
-      $$('.juke-row').forEach(row => {
-        const v = row.dataset.voice; const ts = v && a.voices ? a.voices[v] : 0;
-        const age = ts ? a.now - ts : 1e9;
-        row.classList.toggle('lit', age < 0.5);
-        row.style.setProperty('--lit', age < 1.2 ? (1 - age / 1.2).toFixed(2) : 0);
-      });
-    } catch { }
-  } else {
-    $$('.juke-row').forEach(row => { row.classList.remove('lit'); row.style.setProperty('--lit', 0); });
-  }
-}
-function mmss(s) { s = Math.max(0, Math.round(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
-
-function jukeImportFile(file) {
-  if (!file) return;
-  const rd = new FileReader();
-  rd.onload = async () => {
-    const name = file.name.replace(/\.(mid|midi)$/i, '');
-    const r = await api.post('/api/song/import', { name, b64: rd.result });
-    if (r && r.ok) {
-      toast(`imported <span class="g">${r.name}</span> · ${r.notes} notes`);
-      const s = await api.get('/api/state'); STATE.music = s.music;     // refresh song list
-      JUKE.song = r.name;
-      const sel = $('#jukeSong');
-      sel.innerHTML = (STATE.music.songs || []).map(x => `<option ${x === r.name ? 'selected' : ''}>${esc(x)}</option>`).join('');
-      await loadJukePlan();
-    } else toast(esc((r && r.msg) || 'import failed'));
-  };
-  rd.readAsDataURL(file);
-}
 
 function renderTip() {
   const grid = $('#tipGrid'); grid.innerHTML = '';
@@ -1129,8 +879,8 @@ function renderMusic() {
   const cd = m.conductor || { enabled: false }, cs = cd.status;
   $('#musicLeftTitle').textContent = cd.enabled ? 'Conductor' : 'Scale';
   $('#musicScaleHint').textContent = cd.enabled ? 'the work sets the music' : 'global default key';
-  $('#musicRightTitle').textContent = cd.enabled ? 'Pulse & song' : 'Rhythm & song';
-  $('#musicRightHint').textContent = cd.enabled ? 'tempo from the work · MIDI' : 'quantize · MIDI';
+  $('#musicRightTitle').textContent = cd.enabled ? 'Pulse' : 'Rhythm';
+  $('#musicRightHint').textContent = cd.enabled ? 'tempo from the work' : 'quantize';
   const cf = document.createElement('div'); cf.className = 'field';
   cf.innerHTML = `<div class="flab">Let it flow<small>the work conducts: key, chords, scale, chord length, beat and room follow your sessions${cd.enabled ? ` — ${cs ? `section ${cs.section} · ${cs.mood} · tension ${(+cs.tension).toFixed(2)}` : 'waiting for the receiver'}` : ''}</small></div><div class="fctl">
     <div class="toggle${cd.enabled?' on':''}" id="condToggle"><span class="tk"></span></div></div>`;
@@ -1142,7 +892,7 @@ function renderMusic() {
   };
   sw.appendChild(cf);
   const rw = $('#musicRhythm'); rw.innerHTML = '';
-  if (cd.enabled) { renderConducted(sw, rw); renderSongFields(rw, m); return; }
+  if (cd.enabled) { renderConducted(sw, rw); return; }
   const f = document.createElement('div'); f.className = 'field';
   f.innerHTML = `<div class="flab">Scale<small>the set of notes everything is allowed to play — the room's mood</small></div>
     <div class="fctl"><select class="vsel" id="scaleSel"><option value="__none__"${!m.scale_global?' selected':''}>preset default</option>
@@ -1185,26 +935,6 @@ function renderMusic() {
   qf.querySelector('#qgrid').onchange = e => api.post('/api/quant', { grid: +e.target.value });
   rw.appendChild(qf);
   rw.appendChild(ff);
-  renderSongFields(rw, m);
-}
-
-/* MIDI song + Jukebox: the conductor leaves these to you */
-function renderSongFields(rw, m) {
-  const sf = document.createElement('div'); sf.className = 'field';
-  if ((m.songs || []).length) {
-    sf.innerHTML = `<div class="flab">Global MIDI song<small>drive melodies from a MIDI file</small></div><div class="fctl">
-      <select class="vsel" id="songSel" style="min-width:150px"><option value="__none__"${!m.song_global?' selected':''}>— off (markov) —</option>
-      ${m.songs.map(s => `<option ${s===m.song_global?'selected':''}>${s}</option>`).join('')}</select></div>`;
-    sf.querySelector('#songSel').onchange = e => api.post('/api/song', { name: e.target.value === '__none__' ? null : e.target.value });
-  } else sf.innerHTML = `<div class="flab">MIDI song<small>no songs imported — <code>claudio song import</code></small></div>`;
-  rw.appendChild(sf);
-
-  // Jukebox launcher — perform a whole MIDI through the preset (the fun one)
-  const jf = document.createElement('div'); jf.className = 'field';
-  jf.innerHTML = `<div class="flab">🎹 Jukebox<small>perform a MIDI live — each track plays an event's voice</small></div>
-    <div class="fctl"><button class="btn juke-open" id="jukeOpen">Open Jukebox →</button></div>`;
-  jf.querySelector('#jukeOpen').onclick = openJuke;
-  rw.appendChild(jf);
 }
 
 /* ---------------- chord progressions ---------------- */
@@ -1496,14 +1226,6 @@ function wireGlobal() {
   ofBtn.onclick = (e) => { e.stopPropagation(); ofMenu.hidden = !ofMenu.hidden; };
   $$('#ofMenu button').forEach(b => b.addEventListener('click', closeOf));
   document.addEventListener('click', (e) => { if (!$('#overflow').contains(e.target)) closeOf(); });
-  // view switch: Console ⇄ Jukebox (top bar). The brand dot is a fun shortcut to Jukebox.
-  $$('.vsw').forEach(b => b.onclick = () => setView(b.dataset.view));
-  $('.brand .dot').onclick = openJuke;
-  $('#jukeClose').onclick = closeJuke;
-  $('#jukeSong').onchange = e => { JUKE.song = e.target.value; loadJukePlan(); };
-  $('#jukeTempo').oninput = e => { JUKE.tempo = +e.target.value; $('#jukeTempoVal').textContent = (+e.target.value).toFixed(2) + '×'; if (JUKE.plan) renderJukeMap(); };
-  $('#jukeLoop').onclick = e => { JUKE.loop = !JUKE.loop; e.currentTarget.classList.toggle('on', JUKE.loop); };
-  $('#jukeImport').onchange = e => { jukeImportFile(e.target.files[0]); e.target.value = ''; };
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     if (!$('#ofMenu').hidden) $('#ofMenu').hidden = true;
@@ -1516,7 +1238,6 @@ function wireGlobal() {
     else if (!$('#tipModal').hidden) closeTip();
     else if (!$('#recModal').hidden) closeRec();
     else if (!$('#helpModal').hidden) closeHelp();
-    else if (VIEW === 'jukebox') closeJuke();
   });
   const m = $('#master');
   m.oninput = () => { $('#masterVal').textContent = fmt(m.value,2); setFill(m); };
@@ -1598,8 +1319,8 @@ async function poll() {
   // live replay state (button + playhead on the rail sparklines). The playhead
   // itself is animated client-side in animReplay — here we just feed it fresh
   // truth (elapsed/duration when available, event idx/total as fallback).
-  if (a.midiplay) {
-    const mp = a.midiplay;
+  if (a.replay) {
+    const mp = a.replay;
     const active = !!mp.active && mp.kind === 'replay';
     const pr = mp.progress || {};
     if (active && !REPLAY.active) REPLAY.shown = 0;
@@ -1613,7 +1334,7 @@ async function poll() {
   if (a.sessions) {
     STATE.sessions = a.sessions;
     if (a.active && a.active !== STATE.active) { STATE.active = a.active; $('#npName').textContent = a.active; }
-    const sig = JSON.stringify(a.sessions.map(s => [s.id, s.preset, s.pinned, s.scale, s.song, s.ended, Math.floor(s.age / 30)])) + '|' + STATE.active + '|' + FOCUS.kind + (FOCUS.id || '');
+    const sig = JSON.stringify(a.sessions.map(s => [s.id, s.preset, s.pinned, s.scale, s.ended, Math.floor(s.age / 30)])) + '|' + STATE.active + '|' + FOCUS.kind + (FOCUS.id || '');
     const editing = document.activeElement && document.activeElement.closest && document.activeElement.closest('.session-strip,.browser');
     if (sig !== STATE._sig && !editing) { STATE._sig = sig; renderRail(); }
   }
@@ -1782,10 +1503,10 @@ function setViz(v) {
 }
 function startSky() { resizeSky(); setViz(OPTS.viz); requestAnimationFrame(drawSky); }
 function drawSky(t) {
-  // don't simulate/draw when the constellation can't be seen — the Jukebox
-  // view hides it, and a backgrounded tab doesn't need the n-body sim. Keep
+  // don't simulate/draw when the constellation can't be seen — a
+  // backgrounded tab doesn't need the n-body sim. Keep
   // the rAF loop alive so it resumes instantly when shown again.
-  if (document.hidden || document.body.classList.contains('jukebox-view')) {
+  if (document.hidden) {
     requestAnimationFrame(drawSky); return;
   }
   ctx.clearRect(0, 0, sky.width, sky.height);

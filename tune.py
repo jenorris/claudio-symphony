@@ -9,7 +9,7 @@ Four panes (TAB to cycle):
   Events    — event → voice mapping (incl. by-tool overrides + on_failure).
               SPACE plays the mapped voice; m mutes/unmutes; d cycles delay.
   Settings  — master/drone gain, reverb scale (per-preset), scale override,
-              quant on/bpm/grid, active song. ←/→ adjusts.
+              quant on/bpm/grid. ←/→ adjusts.
   Sessions  — active sessions (last 4h). ←/→ cycles a per-session preset pin.
 
 Globals:
@@ -161,7 +161,7 @@ class TuneUI:
 
     def settings_rows(self):
         """Live list of (label, kind, value_str, slider_or_marker).
-        kind ∈ {"float01", "float_reverb", "scale", "songq", "songpick", "bool", "bpm", "grid"}.
+        kind ∈ {"float01", "float_reverb", "scale", "bool", "bpm", "grid"}.
         Used for both rendering and ←/→ dispatch.
         """
         cfg = self.config
@@ -197,17 +197,7 @@ class TuneUI:
         glabel = next((lbl for v, lbl in self.GRID_PRESETS if abs(v - grid) < 1e-3), f"{grid}")
         rows.append(("quant grid", "quant_grid", grid, glabel))
 
-        # song state — read from state/song.json
-        song_state = load_json(paths.SONG_STATE_FILE, {})
-        active_song = song_state.get("global")
-        rows.append(("active song", "song", active_song, active_song or "(off — Markov picker)"))
-
         return rows
-
-    def _list_song_names(self):
-        d = paths.SONGS_DIR
-        if not d.exists(): return []
-        return sorted(p.stem for p in d.iterdir() if p.suffix == ".json")
 
     def _event_delay(self, ev):
         spec = hook_events.event_spec(self.preset.get("events", {}), ev) or {}
@@ -533,21 +523,6 @@ class TuneUI:
             except ValueError: idx = vals.index(0.5)
             q["grid"] = vals[(idx + delta) % len(vals)]
             self.config_dirty = True
-        elif kind == "song":
-            choices = [None] + self._list_song_names()
-            sf = paths.SONG_STATE_FILE
-            song_state = load_json(sf, {})
-            cur = song_state.get("global")
-            try: idx = choices.index(cur)
-            except ValueError: idx = 0
-            new = choices[(idx + delta) % len(choices)]
-            if new is None:
-                song_state.pop("global", None)
-            else:
-                song_state["global"] = new
-                song_state.setdefault("positions", {}).setdefault(new, 0)
-            save_json(sf, song_state)
-            self.status(f"song → {new or '(off)'}")
 
     def cycle_event_delay(self, row, delta=1):
         """'d' key cycles through DELAY_PRESETS for the selected event row.

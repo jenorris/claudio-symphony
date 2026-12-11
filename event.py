@@ -21,7 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import song as song_mod  # noqa: E402  (sibling module, must come after sys.path)
+import quant as quant_mod  # noqa: E402  (sibling module, must come after sys.path)
 import audio  # noqa: E402  (cross-platform playback backend; same path insert)
 import timeline as timeline_mod  # noqa: E402  (owns the timeline dir + safe_sid; reader must match this writer)
 import hook_events  # noqa: E402  (normalizes Claude/Codex/Gemini lifecycle names)
@@ -508,17 +508,15 @@ def _steered_state(state, target, roots):
             "phrase_count": 0 if landed else state.get("phrase_count", 0) + 1}
 
 
-def melodic_pick(preset_name, voice, voice_dir, song_name=None,
+def melodic_pick(preset_name, voice, voice_dir,
                   interval_weights=None, phrase_roots=None,
                   scale_pitches=None, tonal_anchor=None, tonal_range=12,
                   scale_override_pcs=None, scale_override_roots=None, steer=None):
     """Pick the next sample for this voice. Returns (sample_path, shift_semitones).
-    shift_semitones is non-zero only in song mode for chromatic transposition.
+    shift_semitones is non-zero when a steered or tonal-overlay pitch falls
+    between samples (the residual is a playback-rate shift).
 
-    Three modes:
-      - **song mode** (`song_name` is set): pulls the next note from that
-        song's pointer; nearest sample is chosen and the residual is corrected
-        via afplay -r so playback lands on the requested pitch.
+    Two modes:
       - **Markov mode** (default): stepwise motion, occasional leaps, phrase
         landings, no immediate repeats.
       - **bag mode**: voices whose samples don't carry midi in filenames just
@@ -559,13 +557,6 @@ def melodic_pick(preset_name, voice, voice_dir, song_name=None,
         in_scale = [(m, p) for m, p in pitched if m % 12 in scale_override_pcs]
         if in_scale:
             pitched = in_scale
-
-    # Song-mode override: a MIDI file is driving the melody. Each voice trigger
-    # advances that song's pointer by one note. Voices share the song.
-    if pitched and song_name and song_mod.has_song(song_name):
-        target = song_mod.next_note(song_name)
-        if target is not None:
-            return _nearest_pitched(pitched, int(target))
 
     state_file = _melody_state_file(preset_name, voice)
     # The selection and state advance are one transaction.  Without holding
@@ -717,7 +708,7 @@ def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
           rate_jitter=False, echo=None):
     """Launch a detached play via the cross-platform backend (audio.play).
     `shift_semitones` triggers a playback-rate shift (afplay's -r on macOS,
-    the equivalent on other players) so song-mode notes land on the requested
+    the equivalent on other players) so steered notes land on the requested
     pitch even when the nearest sampled pitch is off. `delay_s` (used by
     quantization) defers playback via a detached sleep-trampoline so the hook
     returns immediately and the play lands on the next grid boundary.
@@ -742,7 +733,7 @@ def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
     audio.play(sample_path, gain_linear, shift_semitones=shift_semitones,
                delay_s=delay_s, rate_jitter=rate_jitter, echo=echo)
 
-def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
+def trigger(preset_name, preset, voice, quant_override=None,
              scale_override_pcs=None, scale_override_roots=None,
              event_effect=None, gain_scale=1.0, extra_delay_s=0.0, answer_to=None,
              transpose=0, steer=None):
@@ -768,7 +759,6 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
     trange = cfg.get("tonal_range", 12)
     sample, shift = melodic_pick(
         preset_name, voice, cfg.get("dir", voice),
-        song_name=song_name,
         interval_weights=iw,
         phrase_roots=pr,
         scale_pitches=scale,
@@ -791,7 +781,7 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
     base_lin = (float(cfg.get("gain", 0.5)) * master * float(gain_scale)
                 * room_state.NOTE_MAKEUP)
     pressure_lin = 10 ** (pressure_db / 20.0)
-    delay = song_mod.quant_delay_for(quant_override if quant_override is not None
+    delay = quant_mod.quant_delay_for(quant_override if quant_override is not None
                                      else room_state.quant(preset))
     rate_jitter = bool(cfg.get("rate_jitter", False))
     # Per-event-mapping echo (delay): events block in preset.json may carry
@@ -915,15 +905,8 @@ def handle_span(span, extra_delay_s=0.0, answer_to=None):
         log(f"[{preset_name}] no samples yet — started a background render; silent this round")
         return
 
-    # Resolve song: session pin > preset's "song" > global.
-    sess_rec = load_sessions().get("active", {}).get(session, {})
-    song_name = (sess_rec.get("song_pinned")
-                 or preset.get("song")
-                 or song_mod.global_song())
-    if song_name and not song_mod.has_song(song_name):
-        song_name = None
-
-    log(f"[{preset_name}/{source}] event={event} tool={tool} session={session[:8]} song={song_name or '-'}"
+    log(f"[{preset_name}/{source}] event={event} tool={tool} session={session[:8]}"
+        + (f" role={role}" if role else "")
         + (f" gap=+{extra_delay_s:.2f}s" if extra_delay_s else "")
         + (f" answers={answer_to}" if answer_to is not None else ""))
     try:
@@ -976,10 +959,10 @@ def handle_span(span, extra_delay_s=0.0, answer_to=None):
         return None                     # this role rests on this event
     if part is not orchestra.KIT:
         preset_name, preset, voice, steer = part
-        event_effect, answer_to, song_name = None, None, None
+        event_effect, answer_to = None, None
     if role:
         gain *= orchestra.level(role, orch.intensity()) * orchestra.phrase_gain(steer)
-    played = trigger(preset_name, preset, voice, song_name=song_name,
+    played = trigger(preset_name, preset, voice,
             scale_override_pcs=override_pcs,
             scale_override_roots=override_roots,
             event_effect=event_effect,

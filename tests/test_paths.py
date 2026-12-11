@@ -73,9 +73,6 @@ class MigrationTests(unittest.TestCase):
             legacy = Path(legacy)
             config = legacy / "config.json"
             config.write_text('{"preset":"meadow"}\n')
-            songs = legacy / "songs"
-            songs.mkdir()
-            (songs / "one.mid").write_bytes(b"midi")
             recordings = legacy / "recordings"
             recordings.mkdir()
             (recordings / "one.wav").write_bytes(b"wav")
@@ -92,7 +89,6 @@ class MigrationTests(unittest.TestCase):
                 LEGACY_CONFIG_FILE=config,
                 LEGACY_STATE_DIR=legacy / "state",
                 LEGACY_LOG_DIR=legacy / "logs",
-                LEGACY_SONGS_DIR=songs,
                 LEGACY_RECORDINGS_DIR=recordings,
                 BUILTIN_PRESETS_DIR=builtins,
             ):
@@ -100,10 +96,8 @@ class MigrationTests(unittest.TestCase):
 
             self.assertIn(result["config"], (0, 1))
             self.assertTrue(config.exists())
-            self.assertTrue((paths.SONGS_DIR / "one.mid").exists())
             self.assertTrue((paths.RECORDINGS_DIR / "one.wav").exists())
             self.assertTrue((paths.SAMPLES_DIR / "meadow" / "voice" / "one.wav").exists())
-            self.assertTrue((songs / "one.mid").exists())
             self.assertTrue((recordings / "one.wav").exists())
 
 

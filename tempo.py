@@ -3,7 +3,7 @@
 
 Agent work has a pulse: a burst of tool calls every couple of seconds, a long
 think, another burst. This module turns the gaps between events into a tempo so
-the note grid (song.quant_delay) breathes with the session instead of a fixed
+the note grid (quant.quant_delay) breathes with the session instead of a fixed
 BPM.
 
 Each gap between onsets is folded by octaves into one BPM band (60-120 by
@@ -14,7 +14,7 @@ agrees, near 0 when the work is ragged. Both are smoothed so one odd gap does
 not lurch the grid.
 
 The receiver feeds onsets (event timestamps, so batched exports still measure
-the real cadence) and writes state/tempo.json; song.quant_settings reads it
+the real cadence) and writes state/tempo.json; quant.quant_settings reads it
 when config quant.follow is on, in any process.
 """
 from __future__ import annotations

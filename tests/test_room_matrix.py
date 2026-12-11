@@ -9,7 +9,6 @@ below the mute gate, so a test sees exactly what would reach a player.
     echo      silent   scales   shifts       follows   follows
     drone     exits    scales   shifts       -         -
     nudge     silent   scales   shifts       -         -
-    jukebox   silent   scales   - (MIDI)     - (MIDI)  - (own clock)
     replay    silent   scales   shifts       follows   - (own clock)
     preview   PLAYS    -        -            -         -
 
@@ -27,7 +26,7 @@ import config_store
 import conductor
 import drone
 import event
-import midiplay
+import replay
 import music
 import paths
 import room_state
@@ -77,7 +76,7 @@ class Matrix(unittest.TestCase):
             mock.patch.object(event, "session_transpose", return_value=0),
             mock.patch.object(event, "list_samples", return_value=[Path(SAMPLE)]),
             mock.patch.object(event, "preset_state_dir", return_value=state),
-            mock.patch.object(event.song_mod, "quant_delay_for",
+            mock.patch.object(event.quant_mod, "quant_delay_for",
                               side_effect=lambda q: 0.42 if (q or {}).get("enabled") else 0.0),
             mock.patch.object(drone, "load_preset", return_value=PRESET),
             mock.patch.object(drone, "active_preset_name", return_value="p"),
@@ -102,16 +101,13 @@ class Matrix(unittest.TestCase):
     def nudge(self):
         drone.play_nudge(gain=0.2, seconds=1.0)
 
-    def jukebox(self):
-        midiplay._fire("p", PRESET, "PreToolUse", "v", 69, 127)
-
     def replay(self):
-        midiplay._replay_fire("p", PRESET, {}, "PreToolUse", "Read", False)
+        replay._replay_fire("p", PRESET, {}, "PreToolUse", "Read", False)
 
     def preview(self):
         audio.play_simple(SAMPLE, 0.3)
 
-    PLAYING = ("live", "echo", "nudge", "jukebox", "replay")
+    PLAYING = ("live", "echo", "nudge", "replay")
 
     def run_path(self, name, **cfg):
         self.config(**cfg)
@@ -158,12 +154,11 @@ class Matrix(unittest.TestCase):
         self.assertEqual(room_state.master(PRESET, {"master_gain": 3}), 1.0)
 
     # ---- root offset ----
-    def test_root_offset_shifts_room_paths_not_the_jukebox(self):
+    def test_root_offset_shifts_every_room_path(self):
         for name in ("live", "echo", "nudge", "replay"):
             with self.subTest(path=name):
                 rate = self.run_path(name, root_offset=SHIFT)[0]["rate"]
                 self.assertAlmostEqual(rate, 2 ** (SHIFT / 12.0), places=5)
-        self.assertIsNone(self.run_path("jukebox", root_offset=SHIFT)[0]["rate"])
 
     def test_root_offset_shifts_the_drone(self):
         self.assertEqual(room_state.drone_semis(self.config(root_offset=SHIFT)), SHIFT)
@@ -194,7 +189,7 @@ class Matrix(unittest.TestCase):
         for name in ("live", "echo"):
             with self.subTest(path=name):
                 self.assertAlmostEqual(self.run_path(name, quant=q)[0]["delay"], 0.42)
-        for name in ("jukebox", "replay"):
+        for name in ("replay",):
             with self.subTest(path=name):
                 self.assertEqual(self.run_path(name, quant=q)[0]["delay"], 0.0)
 

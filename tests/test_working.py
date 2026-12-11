@@ -277,7 +277,7 @@ class VoiceSettingsTests(unittest.TestCase):
         with mock.patch.object(event, "check_mioi", return_value=(True, 0.0)), \
              mock.patch.object(event, "melodic_pick", return_value=("x_m60.wav", 0)), \
              mock.patch.object(event, "read_config", return_value={"gain": 0.9}), \
-             mock.patch.object(event.song_mod, "quant_delay", return_value=0.0), \
+             mock.patch.object(event.quant_mod, "quant_delay", return_value=0.0), \
              mock.patch.object(event, "play", side_effect=lambda s, g, **k: played.append(g)):
             event.trigger("p", preset, "v")
         self.assertAlmostEqual(played[0], 0.2 * 0.5 * event.room_state.NOTE_MAKEUP)

@@ -15,7 +15,7 @@ PRESETS = Path(__file__).resolve().parents[1] / "presets"
 class BundledPresetTests(unittest.TestCase):
     def test_every_bundled_preset_and_default_is_valid(self):
         files = sorted(PRESETS.glob("*/preset*.json"))
-        self.assertEqual(len(files), 80)
+        self.assertEqual(len(files), 72)
         failures = {}
         for path in files:
             errors = preset_schema.validate(json.loads(path.read_text()))

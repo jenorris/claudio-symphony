@@ -22,10 +22,6 @@
         <span class="mark">Claudio<span class="dot">.</span></span>
         <span class="tag">A=432 · ambient console</span>
       </div>
-      <div class="viewswitch" id="viewSwitch">
-        <button class="vsw on" data-view="console" title="Tune your live sessions">🎚 Console</button>
-        <button class="vsw" data-view="jukebox" title="Perform a MIDI through the active preset">🎹 Jukebox</button>
-      </div>
       <div class="nowplaying" id="nowPlaying" title="The sound “room” playing by default. Change it with Browse presets.">
 
         <span class="np-dot"></span><span class="np-lbl">default</span><span class="np-name" id="npName">—</span>
@@ -121,7 +117,7 @@
             <section class="tabpanel" data-panel="music" hidden>
               <div class="rcols">
                 <div class="panel"><h3><span id="musicLeftTitle">Scale</span> <span class="hint" id="musicScaleHint"></span></h3><div id="musicScale"></div></div>
-                <div class="panel"><h3><span id="musicRightTitle">Rhythm &amp; song</span> <span class="hint" id="musicRightHint">quantize · MIDI</span></h3><div id="musicRhythm"></div></div>
+                <div class="panel"><h3><span id="musicRightTitle">Rhythm</span> <span class="hint" id="musicRightHint">quantize</span></h3><div id="musicRhythm"></div></div>
               </div>
             </section>
             <section class="tabpanel" data-panel="setup" hidden>
@@ -147,47 +143,6 @@
       </section>
     </div>
 
-    <!-- jukebox view: perform a MIDI through the active preset -->
-    <section class="jukepage" id="jukePage" hidden>
-      <div class="juke-hero">
-        <div class="juke-hero-txt">
-          <div class="juke-title">🎹 Jukebox</div>
-          <div class="juke-sub">Perform a MIDI file through <select id="jukeKit" class="vsel juke-kit" title="the sound kit — any preset, independent of your room"></select> — try <b>studio</b> for drums · bass · synth. Tracks can map to events (the room blooms) or any sound; if you're recording, the whole performance lands in your clip.</div>
-        </div>
-        <button class="juke-exit" id="jukeClose" title="Back to the console">← Console</button>
-      </div>
-      <div class="juke-stage">
-        <div class="juke-left">
-          <div class="juke-field">
-            <label class="juke-lbl">Song</label>
-            <div class="juke-pick">
-              <select class="vsel" id="jukeSong"></select>
-              <label class="juke-import" id="jukeImportLbl" title="Drop in any Standard MIDI File">＋ import .mid
-                <input type="file" id="jukeImport" accept=".mid,.midi" hidden>
-              </label>
-            </div>
-          </div>
-          <div class="juke-transport">
-            <button class="juke-play" id="jukePlay">▶ Play</button>
-            <button class="juke-loop" id="jukeLoop" title="Loop the song">⟳ loop</button>
-          </div>
-          <div class="juke-bar" id="jukeBar"><span id="jukeBarFill"></span><i id="jukeBarHead"></i></div>
-          <div class="juke-time" id="jukeTime">0:00</div>
-          <div class="juke-field">
-            <label class="juke-lbl">Tempo</label>
-            <div class="juke-tempo">
-              <input type="range" class="r" id="jukeTempo" min="0.5" max="2" step="0.05" value="1">
-              <span class="juke-tempo-val" id="jukeTempoVal">1.00×</span>
-            </div>
-          </div>
-          <div class="juke-tip">🎙️ Recording? Hit <b>Rec</b> first, then Play — the whole performance is captured to a clip.</div>
-        </div>
-        <div class="juke-right">
-          <div class="juke-right-h">Track → event → voice <span>each MIDI channel performs one event's sound</span></div>
-          <div class="juke-map" id="jukeMap"></div>
-        </div>
-      </div>
-    </section>
   </div>
 
   <input type="file" id="presetImport" accept=".json,application/json" hidden>

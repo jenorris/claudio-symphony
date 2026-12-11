@@ -12,7 +12,7 @@ Quick on/off
 
 Setup
   setup                            Verify dependencies, migrate data, and render all presets
-  status                           Show receiver + drone + preset state, sessions, songs, quant
+  status                           Show receiver + drone + preset state, sessions, quant
   doctor [--fix]                   Preflight check (python/numpy/player/samples/receiver); --fix renders if needed
   migrate                          Copy legacy checkout data into platform user directories
   cache status                     Show generated-audio cache size and configured limit
@@ -27,7 +27,7 @@ Setup
   drone [on|off|status]            Drone bed — always follows the live root note (~½s retune)
   drone follow on|off              Drone also walks the chord progression's roots (off = A pedal)
   regen [preset]                   Re-render samples for a preset (active if unspecified)
-  reset [--yes|-y]                 Full reset to shipped defaults; clears songs/quant/pins/rules/sessions
+  reset [--yes|-y]                 Full reset to shipped defaults; clears quant/pins/rules/sessions
 
 Presets
   preset list                      Available presets (* marks active)
@@ -47,7 +47,6 @@ Per-session routing
   session list                     Same as `sessions`
   session pin <id|idx> <preset>    Pin one session to a specific preset
   session unpin <id|idx>           Remove a session's preset pin
-  session song <id|idx> <name|off> Pin a song to one session (overrides preset)
   session scale <id|idx> <name|off> Pin a scale to one session
   here <preset>                    Add a cwd rule for the current directory → preset
 
@@ -88,30 +87,11 @@ Key, scales & chords
   chords [pop|list|off|A E F#m D]  Cycle the room through a chord progression (`chords every 8` sets pace)
   preset reverb <0..2>             Set active preset reverb_scale multiplier and regenerate
 
-MIDI songs (melody source for events)
-  song list                        List imported songs (* = global default)
-  song import <file.mid> [name]    Import a MIDI file (auto-detects lead channel)
-  song import-dir <folder>         Import every *.mid in a folder
-  song use <name>                  Set as global default (events cycle through notes)
-  song off                         Clear global default → Markov picker (off/stop/disable)
-  song current                     Show position + channel + preset/session pins (current/status/show)
-  song reset [name]                Restart a song's pointer (default: global song)
-  song channel <name> <lead|all|N> Pick which MIDI channel drives melody (lead = auto-detect)
-  song info <name>                 Show channel summary + detected lead
-  preset song <preset> <name|off>  Per-preset default song (overrides global)
-
 Quantization
   quant on|off|toggle              Enable/disable master quantization
   quant status                     Show current quant state (status/show)
   tempo <bpm>                      Set master quantization tempo
   grid <subdivision>               Beats per cell (0.25=16th, 0.5=8th, 1=quarter, half=2.0)
-
-Jukebox — perform a MIDI file through the active preset (easter egg)
-  play list                        Songs you can perform (alias: jukebox)
-  play <name> [--preset X] [--tempo 1.0] [--loop] [--map ch=Event,...]
-                                   Perform a MIDI now; each channel → event type → its voice
-  play stop                        Stop the current performance (stop/halt)
-  play status                      Show JSON status of current playback
 
 Session replay — re-run a captured session as music
   replay list                      Captured sessions with event counts + density (alias: session-replay)
@@ -140,9 +120,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import song as song_mod  # noqa: E402
+import quant as quant_mod  # noqa: E402
 import audio  # noqa: E402  (cross-platform playback + process helpers)
-import midiplay as midiplay_mod  # noqa: E402
+import replay as replay_mod  # noqa: E402
 import timeline as timeline_mod  # noqa: E402
 import hook_events  # noqa: E402
 
@@ -590,16 +570,7 @@ def cmd_status():
     sessions = load_json(SESSIONS_FILE, {"active": {}}).get("active", {})
     fresh = {sid: s for sid, s in sessions.items() if s.get("last_seen", 0) > time.time() - 4*3600}
     print(f"active sessions: {len(fresh)} (last 4h)  (run `claudio sessions` for details)")
-    g = song_mod.global_song()
-    if g:
-        n_total = len(song_mod.notes_for(g))
-        s = song_mod.load_song(g) or {}
-        print(f"song (global):   {g} ({song_mod.position(g)}/{n_total} notes, bpm={s.get('bpm')})")
-    else:
-        print(f"song (global):   (off — Markov picker)")
-    if preset and preset.get("song"):
-        print(f"  preset song:   {preset['song']} (overrides global for {name})")
-    q = song_mod.quant_settings()
+    q = quant_mod.quant_settings()
     print(f"quant:           {'ON' if q['enabled'] else 'off'}  tempo={q['bpm']} bpm  grid={q['grid']} beats")
     print(f"event log:       {LOGS / 'event.log'}")
 
@@ -678,25 +649,6 @@ def cmd_preset(args):
         except (ValueError, OSError, json.JSONDecodeError) as error:
             print(f"import failed: {error}"); return 1
         return
-    if args[0] == "song":
-        if len(args) < 3:
-            print("usage: claudio preset song <preset> <song-name|off>"); return
-        pname, song_name = args[1], args[2]
-        preset = load_preset(pname)
-        if preset is None:
-            print(f"unknown preset '{pname}'"); return
-        if song_name in ("off", "none", "-"):
-            preset.pop("song", None)
-            save_preset(pname, preset)
-            print(f"preset '{pname}' song cleared")
-            return
-        if not song_mod.has_song(song_name):
-            print(f"unknown song '{song_name}'. available: {', '.join(song_mod.list_songs()) or '(none)'}")
-            return
-        preset["song"] = song_name
-        save_preset(pname, preset)
-        print(f"preset '{pname}' song → {song_name}")
-        return
     if args[0] == "reset":
         target = args[1] if len(args) > 1 else active_preset_name()
         return cmd_preset_reset(target)
@@ -743,9 +695,8 @@ def cmd_reset(args):
         print(f"  · rewrite config.json to shipped defaults "
               f"(preset={DEFAULT_PRESET}, drone_gain=0.0, chords=pop on, "
               f"volume follows the preset)")
-        print(f"  · clear song positions, channel overrides, global song")
         print(f"  · clear session pins (sessions.json) and cwd rules (rules.json)")
-        print(f"  · NOT touch installed hooks, samples, imported songs, or logs")
+        print(f"  · NOT touch installed hooks, samples, recordings, or logs")
         print()
         print("Re-run with --yes to confirm: claudio reset --yes")
         return
@@ -755,10 +706,6 @@ def cmd_reset(args):
     # config
     save_config(dict(DEFAULT_CONFIG))
     print(f"config.json → shipped defaults")
-    # song state
-    song_state = paths.SONG_STATE_FILE
-    if song_state.exists(): song_state.unlink()
-    print(f"song state cleared")
     # session pins
     if SESSIONS_FILE.exists(): SESSIONS_FILE.unlink()
     if RULES_FILE.exists(): RULES_FILE.unlink()
@@ -845,23 +792,6 @@ def cmd_session(args):
         def mutate(d): d.setdefault("active", {}).setdefault(sid, {})["scale_override"] = target
         stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
         print(f"session {sid[:8]} scale → {target}")
-        return
-    if sub == "song":
-        if len(rest) < 2:
-            print("usage: claudio session song <id|index> <song-name|off>"); return
-        sid = _resolve_session(rest[0])
-        if not sid: print(f"no session matches '{rest[0]}'"); return
-        target = rest[1]
-        if target in ("off", "none", "-"):
-            def mutate(d): d.setdefault("active", {}).setdefault(sid, {}).pop("song_pinned", None)
-            stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
-            print(f"session {sid[:8]} song cleared")
-            return
-        if not song_mod.has_song(target):
-            print(f"unknown song '{target}'"); return
-        def mutate(d): d.setdefault("active", {}).setdefault(sid, {})["song_pinned"] = target
-        stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
-        print(f"session {sid[:8]} song → {target}")
         return
     if sub == "unpin":
         if not rest: print("usage: claudio session unpin <id|index>"); return
@@ -1201,17 +1131,7 @@ def cmd_test(voice=None):
         time.sleep(2.5)
     print("done.")
 
-# ---------- song / quant ----------
-
-def _channel_label(song, name):
-    ch = song_mod.get_channel(name)
-    if ch is None:
-        lead = song_mod.lead_channel(song)
-        return f"lead (auto={lead})"
-    if ch == "all":
-        return "all"
-    return f"ch{ch}"
-
+# ---------- replay / quant ----------
 
 def _timeline_ids():
     d = timeline_mod.TIMELINE
@@ -1233,7 +1153,7 @@ def cmd_replay(args):
     """Replay a captured session ('mini-track') through a preset — re-runs your
     actual workflow as music. Always-on capture means any recent session works."""
     if args and args[0] in ("stop", "halt"):
-        midiplay_mod.stop_running(); print("replay stopped"); return
+        replay_mod.stop_running(); print("replay stopped"); return
     if args and args[0] == "export":
         if len(args) < 2:
             print("usage: claudio replay export <session_id|latest> [label]"); return
@@ -1285,189 +1205,12 @@ def cmd_replay(args):
         print(f"  ● rendering to a WAV in recordings/ ({secs}s)")
         time.sleep(0.3)
     print("  (Ctrl-C to stop)\n")
-    midiplay_mod.run_score(sid, preset, tempo=tempo, loop=loop, max_gap=max_gap)
+    replay_mod.run_score(sid, preset, tempo=tempo, loop=loop, max_gap=max_gap)
     print("done.")
-
-
-def cmd_play(args):
-    """Jukebox: perform a whole MIDI file through the active preset, mapping
-    each MIDI channel to an event type → its voice. The easter egg."""
-    if args and args[0] in ("stop", "halt"):
-        midiplay_mod.stop_running()
-        print("jukebox stopped")
-        return
-    if args and args[0] in ("status",):
-        print(json.dumps(midiplay_mod.status(), indent=2))
-        return
-    if not args or args[0] in ("list", "ls"):
-        names = song_mod.list_songs()
-        if not names:
-            print("(no songs imported — `claudio song import <file.mid>`)")
-        else:
-            print("songs you can perform:")
-            for n in names:
-                s = song_mod.load_song(n) or {}
-                print(f"  {n:<24} {len(s.get('notes') or []):>5} notes  bpm={s.get('bpm')}")
-            print("\nplay one:  claudio play <name> [--preset X] [--tempo 1.0] [--loop]")
-        return
-
-    song_name = args[0]
-    rest = args[1:]
-    preset = bpm = mapping = None
-    tempo = 1.0
-    loop = False
-    i = 0
-    while i < len(rest):
-        a = rest[i]
-        if a == "--preset" and i + 1 < len(rest): preset = rest[i + 1]; i += 2
-        elif a == "--tempo" and i + 1 < len(rest): tempo = float(rest[i + 1]); i += 2
-        elif a == "--bpm" and i + 1 < len(rest): bpm = float(rest[i + 1]); i += 2
-        elif a == "--map" and i + 1 < len(rest): mapping = midiplay_mod._parse_map_arg(rest[i + 1]); i += 2
-        elif a == "--loop": loop = True; i += 1
-        else: i += 1
-
-    if not song_mod.has_song(song_name):
-        print(f"unknown song '{song_name}'. available: {', '.join(song_mod.list_songs()) or '(none)'}")
-        return
-    preset = preset or active_preset_name()
-    p = midiplay_mod.plan(song_name, preset, mapping)
-    if not p or not p.get("channels"):
-        print("nothing to play (no mappable channels / voices in this preset)")
-        return
-    print(f"♪ performing '{song_name}' through '{preset}'  "
-          f"({p['total_notes']} notes · {p['duration']:.0f}s · bpm {p['bpm']*tempo:.0f})")
-    print("  track → event → voice:")
-    for r in p["channels"]:
-        lead = " ◆lead" if r["is_lead"] else ""
-        print(f"    ch{r['channel']:<2} {r['register']:>4} {r['notes']:>4}n{lead:<6}"
-              f"  →  {r['event'] or '—':<16} → {r['voice'] or '(silent)'}")
-    print("  ▶ playing… (Ctrl-C to stop)\n")
-    midiplay_mod.run(song_name, preset, bpm=bpm, tempo=tempo, loop=loop, mapping=mapping)
-    print("done.")
-
-
-def cmd_song(args):
-    if not args or args[0] in ("list", "ls"):
-        names = song_mod.list_songs()
-        global_name = song_mod.global_song()
-        if not names:
-            print("(no songs imported — `claudio song import <file.mid>`)")
-            return
-        print(f"{'':2} {'name':<24} {'notes':>6}  {'bpm':>6}  channel")
-        for n in names:
-            tag = " *" if n == global_name else "  "
-            s = song_mod.load_song(n) or {}
-            print(f"{tag} {n:<24} {len(s.get('notes') or []):>6}  {s.get('bpm', 0):>6}  {_channel_label(s, n)}")
-        return
-    sub = args[0]; rest = args[1:]
-    if sub == "import":
-        if not rest:
-            print("usage: claudio song import <file.mid> [name]"); return
-        try:
-            name, parsed = song_mod.import_midi_file(rest[0], rest[1] if len(rest) > 1 else None)
-        except Exception as e:
-            print(f"import failed: {e}"); return
-        lead = song_mod.lead_channel(parsed)
-        print(f"imported '{name}': {len(parsed['notes'])} notes  bpm={parsed['bpm']}  lead=ch{lead}")
-        return
-    if sub in ("import-dir", "importdir"):
-        if not rest:
-            print("usage: claudio song import-dir <folder>"); return
-        folder = Path(rest[0]).expanduser()
-        if not folder.is_dir():
-            print(f"not a folder: {folder}"); return
-        files = sorted(p for p in folder.iterdir() if p.suffix.lower() == ".mid")
-        if not files:
-            print(f"no .mid files in {folder}"); return
-        for f in files:
-            try:
-                name, parsed = song_mod.import_midi_file(f)
-                lead = song_mod.lead_channel(parsed)
-                print(f"  ✓ {name:<24} {len(parsed['notes'])} notes  bpm={parsed['bpm']}  lead=ch{lead}")
-            except Exception as e:
-                print(f"  ✗ {f.name}: {e}")
-        return
-    if sub == "use":
-        if not rest:
-            print("usage: claudio song use <name>"); return
-        if not song_mod.set_global(rest[0]):
-            print(f"unknown song '{rest[0]}'. available: {', '.join(song_mod.list_songs()) or '(none)'}")
-            return
-        print(f"global song → {rest[0]} (events cycle through its notes)")
-        return
-    if sub in ("off", "stop", "disable"):
-        song_mod.disable_global()
-        print("global song off — back to Markov picker (preset/session pins still apply)")
-        return
-    if sub in ("current", "status", "show"):
-        g = song_mod.global_song()
-        print(f"global default: {g or '(none)'}")
-        if g:
-            s = song_mod.load_song(g) or {}
-            n = len(song_mod.notes_for(g))
-            print(f"  position:     {song_mod.position(g)} / {n}")
-            print(f"  channel:      {_channel_label(s, g)}")
-            print(f"  bpm (file):   {s.get('bpm')}")
-        # preset overrides
-        from importlib import import_module
-        for name in list_preset_names():
-            preset = load_preset(name)
-            ps = (preset or {}).get("song")
-            if ps:
-                print(f"  preset {name}: {ps}")
-        # session pins
-        sessions = load_json(SESSIONS_FILE, {"active": {}}).get("active", {})
-        for sid, rec in sessions.items():
-            sp = rec.get("song_pinned")
-            if sp:
-                print(f"  session {sid[:8]}: {sp}")
-        return
-    if sub == "reset":
-        target = rest[0] if rest else song_mod.global_song()
-        if not target:
-            print("usage: claudio song reset <name> (no global song set)"); return
-        song_mod.reset_position(target)
-        print(f"song '{target}' position → 0")
-        return
-    if sub == "channel":
-        if len(rest) < 2:
-            print("usage: claudio song channel <name> <lead|all|N>"); return
-        name, ch_str = rest[0], rest[1]
-        if not song_mod.has_song(name):
-            print(f"unknown song '{name}'"); return
-        if ch_str in ("lead", "auto"):
-            song_mod.set_channel(name, "lead")
-        elif ch_str == "all":
-            song_mod.set_channel(name, "all")
-        else:
-            try:
-                song_mod.set_channel(name, int(ch_str))
-            except ValueError:
-                print("channel must be 'lead', 'all', or an integer 0-15"); return
-        s = song_mod.load_song(name)
-        print(f"{name}.channel = {_channel_label(s, name)}  ({len(song_mod.notes_for(name))} notes after filter)")
-        return
-    if sub == "info":
-        if not rest:
-            print("usage: claudio song info <name>"); return
-        name = rest[0]
-        s = song_mod.load_song(name)
-        if not s:
-            print(f"unknown song '{name}'"); return
-        lead = song_mod.lead_channel(s)
-        print(f"{name}: {len(s.get('notes') or [])} notes  bpm={s.get('bpm')}  ppq={s.get('ppq')}")
-        print(f"  selected channel: {_channel_label(s, name)}")
-        print(f"  detected lead:    ch{lead}")
-        print(f"  channel breakdown:")
-        for ch, ct, med in song_mod.channel_summary(s):
-            marker = " ← lead" if ch == lead else ""
-            print(f"    ch{ch:>2}  {ct:>5} notes  median midi={med}{marker}")
-        return
-    print(f"unknown song subcommand: {sub}")
 
 
 def _print_quant():
-    q = song_mod.quant_settings()
+    q = quant_mod.quant_settings()
     state = "ON" if q["enabled"] else "off"
     print(f"quant: {state}  tempo={q['bpm']} bpm  grid={q['grid']} beats")
 
@@ -1477,12 +1220,12 @@ def cmd_quant(args):
         _print_quant(); return
     sub = args[0]
     if sub == "on":
-        song_mod.set_quant(enabled=True);  _print_quant(); return
+        quant_mod.set_quant(enabled=True);  _print_quant(); return
     if sub == "off":
-        song_mod.set_quant(enabled=False); _print_quant(); return
+        quant_mod.set_quant(enabled=False); _print_quant(); return
     if sub == "toggle":
-        cur = song_mod.quant_settings()["enabled"]
-        song_mod.set_quant(enabled=not cur); _print_quant(); return
+        cur = quant_mod.quant_settings()["enabled"]
+        quant_mod.set_quant(enabled=not cur); _print_quant(); return
     print(f"unknown quant subcommand: {sub}")
 
 
@@ -1493,7 +1236,7 @@ def cmd_tempo(args):
         bpm = float(args[0])
     except ValueError:
         print("usage: claudio tempo <bpm>"); return
-    song_mod.set_quant(bpm=bpm)
+    quant_mod.set_quant(bpm=bpm)
     _print_quant()
 
 
@@ -1515,7 +1258,7 @@ def cmd_grid(args):
         except ValueError:
             print("usage: claudio grid <0.25|0.5|1.0|16th|8th|quarter|...>")
             return
-    song_mod.set_quant(grid=grid)
+    quant_mod.set_quant(grid=grid)
     _print_quant()
 
 
@@ -1871,11 +1614,8 @@ def cmd_status_line(args):
     age = int(time.time() - last_ts) if last_ts else None
     voice_field = f"{last_voice}{f' {age}s' if age is not None else ''}" if last_voice else "—"
     state = "🔇" if muted else "🔊"
-    sym = song_mod.global_song()
     pieces = [f"{state} {name}", f"voice:{voice_field}"]
-    if sym:
-        pieces.append(f"♪{sym}")
-    q = song_mod.quant_settings()
+    q = quant_mod.quant_settings()
     if q.get("enabled"):
         pieces.append(f"⏱ {int(q.get('bpm', 120))}bpm")
     print(" │ ".join(pieces))
@@ -2029,8 +1769,6 @@ def main(argv):
     elif cmd in ("root", "key"):        cmd_root(args)
     elif cmd in ("chords", "progression", "prog"): cmd_chords(args)
     elif cmd == "event":                cmd_event(args)
-    elif cmd in ("song", "songs"):      cmd_song(args)
-    elif cmd in ("play", "jukebox"):    cmd_play(args)
     elif cmd in ("replay", "session-replay"): cmd_replay(args)
     elif cmd == "quant":                cmd_quant(args)
     elif cmd == "tempo":                cmd_tempo(args)

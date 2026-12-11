@@ -87,14 +87,14 @@ behaviour spec in the form of tests, plus a conductor ready to port.
 - A shared control module, drone ownership, the web rule bug and config-write
   races (review #2, #3, #4, #6). The rewrite replaces this code. Fix one only
   if it causes real trouble before then
-- Pid identity and locks (#7, #15), echo/jukebox rate-limit state (#9),
+- Pid identity and locks (#7, #15), echo rate-limit state (#9),
   session TTL vs pins (#10), receiver reload and robustness (#11, #12),
   docs and fork leftovers (#16)
 - Upstream PRs
 
 ## Done when
 
-- The matrix test plays every path (live event, echo, drone, nudge, jukebox,
+- The matrix test plays every path (live event, echo, drone, nudge,
   replay, preview) against every global setting and asserts the result:
   muted means silent, except previews.
 - `rg` finds each global setting resolved in one place only.

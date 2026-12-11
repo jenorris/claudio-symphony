@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 import otlp_adapter
-import song
+import quant
 import spans
 import tempo
 
@@ -94,13 +94,13 @@ class GridTests(unittest.TestCase):
             f.write_text(json.dumps({"bpm": 80.0, "groove": 0.9, "anchor": 100.0,
                                      "updated": 10_000.0}))
             cfg = {"quant": {"enabled": True, "bpm": 120, "grid": 1.0, "follow": True}}
-            with mock.patch.object(song, "TEMPO_FILE", f), \
-                 mock.patch.object(song.config_store, "load", return_value=cfg), \
+            with mock.patch.object(quant, "TEMPO_FILE", f), \
+                 mock.patch.object(quant.config_store, "load", return_value=cfg), \
                  mock.patch("tempo.time.time", return_value=10_000.0):
-                q = song.quant_settings()
+                q = quant.quant_settings()
             self.assertEqual((q["bpm"], q["anchor"]), (80.0, 100.0))
-            with mock.patch("song.time.time", return_value=100.0 + 0.75 * 3 + 0.5):
-                self.assertAlmostEqual(song.quant_delay_for(q), 0.25)   # 0.75 s cells
+            with mock.patch("quant.time.time", return_value=100.0 + 0.75 * 3 + 0.5):
+                self.assertAlmostEqual(quant.quant_delay_for(q), 0.25)   # 0.75 s cells
 
     def test_follow_off_or_stale_keeps_fixed_bpm(self):
         with tempfile.TemporaryDirectory() as d:
@@ -108,9 +108,9 @@ class GridTests(unittest.TestCase):
             f.write_text(json.dumps({"bpm": 80.0, "anchor": 1.0, "updated": 0.0}))
             for follow in (False, True):
                 cfg = {"quant": {"enabled": True, "bpm": 120, "follow": follow}}
-                with mock.patch.object(song, "TEMPO_FILE", f), \
-                     mock.patch.object(song.config_store, "load", return_value=cfg):
-                    q = song.quant_settings()
+                with mock.patch.object(quant, "TEMPO_FILE", f), \
+                     mock.patch.object(quant.config_store, "load", return_value=cfg):
+                    q = quant.quant_settings()
                 self.assertEqual(q["bpm"], 120.0)
                 self.assertNotIn("anchor", q)
 

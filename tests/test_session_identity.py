@@ -20,10 +20,10 @@ class SessionNameTests(unittest.TestCase):
         self.assertIn(noun, session_names.NOUNS)
         self.assertEqual(session_names.slug(""), "—")
 
-    def test_random_preset_skips_song_kits_and_is_stable(self):
-        names = ["whittle", "meadow", "dnb", "lofi", "studio", "synthwave"]
+    def test_random_preset_covers_the_library_and_is_stable(self):
+        names = ["whittle", "meadow", "lounge"]
         picks = {session_names.random_preset(f"s{i}", names) for i in range(200)}
-        self.assertEqual(picks, {"whittle", "meadow"})
+        self.assertEqual(picks, set(names))
         self.assertEqual(session_names.random_preset("x", names),
                          session_names.random_preset("x", names))
 

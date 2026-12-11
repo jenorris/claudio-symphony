@@ -841,5 +841,5 @@ def install_check():
     if be.kind == "winsound":
         note = " (no volume/pitch/overlap — basic blips; install ffmpeg for full quality)"
     elif not be.can_pitch:
-        note = " (pitch via numpy pre-render; song-mode micro-tuning works)"
+        note = " (pitch via numpy pre-render)"
     return (True, False, f"{be.name} ✓ [{caps}]{note}")
