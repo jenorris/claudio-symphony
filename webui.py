@@ -1261,6 +1261,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    import paths as _paths
+    _paths.startup()
     port = 8788
     do_open = False
     args = sys.argv[1:]

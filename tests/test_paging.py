@@ -262,3 +262,35 @@ class NoteHeadroomTests(unittest.TestCase):
         import room_state
         self.assertAlmostEqual(room_state.note_gain("/nonexistent.wav", 1.0),
                                room_state.NOTE_PEAK_CEILING / 0.8)
+
+
+class WaitingListTests(unittest.TestCase):
+    def test_the_waiting_list_is_published_when_it_changes(self):
+        import json
+        import tempfile
+        clock = Clock()
+        out = Path(tempfile.mkdtemp()) / "paging.json"
+        t = working.WorkTracker({}, lambda s, g: None, clock=clock, state_file=out)
+        t.tick()
+        self.assertEqual(json.loads(out.read_text())["waiting"], [])
+        t.observe(span("PermissionRequest", session="a"))
+        clock.t += 5
+        t.observe(span("PreToolUse", session="b", tool="AskUserQuestion"))
+        t.tick()
+        doc = json.loads(out.read_text())
+        self.assertEqual(doc["version"], 1)
+        self.assertEqual([(w["session"], w["reason"]) for w in doc["waiting"]],
+                         [("a", "PermissionRequest"), ("b", "AskUserQuestion")])   # oldest first
+        stamp = out.stat().st_mtime_ns
+        clock.t += 1
+        t.tick()
+        self.assertEqual(out.stat().st_mtime_ns, stamp)                        # unchanged: not rewritten
+        t.pulse(span("PostToolUse", session="a"))                              # a is working again
+        t.tick()
+        self.assertEqual([w["session"] for w in json.loads(out.read_text())["waiting"]], ["b"])
+
+    def test_no_state_file_no_writes(self):
+        t = working.WorkTracker({}, lambda s, g: None, clock=Clock())
+        t.observe(span("Notification"))
+        t.tick()                                                               # must not raise
+        self.assertEqual(len(t.waiting_now()), 1)

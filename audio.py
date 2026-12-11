@@ -391,10 +391,31 @@ def _persist_pid(pid: int, tag: str) -> None:
         pass
 
 
+_REAPER = []
+
+
+def _reap_loop():
+    """Collect finished players every second until none are left, so a quiet
+    stretch leaves no <defunct> children behind (the next note used to reap
+    them). Exits when the list is empty; _track starts it again."""
+    while True:
+        time.sleep(1.0)
+        with _LIVE_LOCK:
+            _LIVE[:] = [q for q in _LIVE if q.poll() is None]
+            if not _LIVE:
+                _REAPER.clear()
+                return
+
+
 def _track(p: subprocess.Popen, tag: str) -> None:
     with _LIVE_LOCK:
         _LIVE[:] = [q for q in _LIVE if q.poll() is None]
         _LIVE.append(p)
+        start = not _REAPER
+        if start:
+            _REAPER.append(True)
+    if start:
+        threading.Thread(target=_reap_loop, name="claudio-reaper", daemon=True).start()
     if p and p.pid:
         _persist_pid(p.pid, tag)
 

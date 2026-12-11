@@ -160,6 +160,8 @@ def should_exit():
     return False
 
 def main():
+    import paths as _paths
+    _paths.startup()
     name = active_preset_name()
     preset = load_preset(name)
     if preset is None:

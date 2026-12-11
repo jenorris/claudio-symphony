@@ -102,6 +102,7 @@ def _write_unlocked(path: Path, data, *, indent=2, newline=True):
         raise
 
 
+STATE_VERSION = 1              # every status file the receiver writes carries this
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_KEEP = 3
 

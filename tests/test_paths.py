@@ -103,3 +103,13 @@ class MigrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ImportSideEffectTests(unittest.TestCase):
+    def test_importing_paths_never_migrates_data(self):
+        import inspect
+        import paths
+        tail = inspect.getsource(paths).split("def startup():")[1]
+        body_after = tail.split("\n\n\n", 1)[1]                 # module code after startup()
+        self.assertNotIn("migrate_legacy(", body_after)
+        self.assertIn("ensure_dirs()", body_after)

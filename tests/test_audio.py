@@ -331,3 +331,14 @@ class PreRenderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class ReaperTests(unittest.TestCase):
+    def test_finished_players_are_collected_without_a_new_note(self):
+        import subprocess, time as _t
+        p = subprocess.Popen([sys.executable, "-c", "pass"])
+        audio._track(p, "test")
+        deadline = _t.time() + 5
+        while _t.time() < deadline and p.returncode is None:
+            _t.sleep(0.2)
+        self.assertIsNotNone(p.returncode)          # reaped by the background loop, not by us

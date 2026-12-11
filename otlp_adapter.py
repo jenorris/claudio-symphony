@@ -37,6 +37,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import spans  # noqa: E402
+import stateio  # noqa: E402
 
 DEFAULTS = {
     "working": {},          # ongoing-effort sound; see working.py
@@ -506,6 +507,7 @@ def write_status(receiver):
     try:
         _, status_file = _paths()
         status_file.write_text(json.dumps({
+            "version": stateio.STATE_VERSION,
             "pid": os.getpid(), "port": receiver.port, "updated": time.time(),
             **receiver.stats}))
     except Exception:
@@ -603,9 +605,11 @@ def serve(port=None):
     if port:
         cfg["port"] = int(port)
     import working
+    import paths as _paths_mod
     tracker = working.WorkTracker(cfg, event.play_echo, _drone_on, _drone_off,
                                   play_nudge=_nudge, drone_alive=_drone_alive,
-                                  play_page=event.play_page)
+                                  play_page=event.play_page,
+                                  state_file=_paths_mod.STATE_DIR / "paging.json")
     tracker.start()
     import paths, tempo
     cond = make_conductor()
@@ -639,6 +643,8 @@ def serve(port=None):
 
 
 def main(argv=None):
+    import paths as _paths
+    _paths.startup()
     argv = list(sys.argv[1:] if argv is None else argv)
     port = None
     if "--port" in argv:

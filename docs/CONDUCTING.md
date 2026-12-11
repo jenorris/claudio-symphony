@@ -542,6 +542,8 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 
 A session that is waiting on you pages the room, so you keep up the work tempo without watching every window. Paging runs in the receiver's work tracker (`working.py`) and plays through the normal play path, so mute, master volume and the live key apply.
 
+Who is waiting, oldest first, with the reason (the event, or the tool that asked) and how many pages it has had, is published to `state/paging.json` whenever it changes, for status surfaces. Like `bed.json`, `otel.json` and `weather.json`, the file carries `"version": 1`.
+
 | A session waits on you when | It stops waiting when |
 |---|---|
 | `PermissionRequest` | any other event from that session: a tool starts or ends, you send a prompt, the turn ends, the session ends |

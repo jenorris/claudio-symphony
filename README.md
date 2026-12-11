@@ -194,25 +194,24 @@ python3 install.py         # check deps + render samples + write starter config
   - `claudio otel stop` stops it until the next login or `claudio otel start`.
   - `claudio otel uninstall` removes the service.
   - The log is at `~/Library/Logs/Claudio/otel.out`.
-- **Linux / Windows:** run `claudio otel start` from your session startup, or wrap `python3 otlp_adapter.py --port 4319` in a systemd user unit or a scheduled task.
+- **Linux:** run `claudio otel start` from your session startup, or wrap `python3 otlp_adapter.py --port 4319` in a systemd user unit.
 
 Other sources can still drive the engine directly. Pipe an agent-hook JSON payload into `event.py` on stdin (`hook_adapter.py` normalizes Claude Code, Codex and Gemini CLI names), or POST OTLP JSON. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
 > **👉 There's a full UI.** Run **`claudio web`** to open the lite page (sessions, default preset, random-per-session toggle, volume, mute). The full control panel is at **`/full`**: a live constellation of your voices where you can tune everything, browse and switch all 36 presets, build your own, and record clips. No build step, runs locally on `127.0.0.1`. See [The web control panel](#️-the-web-control-panel).
 
 **Requirements**
-- 🖥️ **macOS, Linux, or Windows.** Claudio auto-detects the best audio player on your system (override with `CLAUDIO_PLAYER`):
+- 🖥️ **macOS or Linux.** Claudio auto-detects the best audio player on your system (override with `CLAUDIO_PLAYER`):
   - 🍎 **macOS** — built-in `afplay`. Nothing to install; full quality.
   - 🐧 **Linux** — `ffplay` (from `ffmpeg`) for full quality; falls back to `mpv` / `sox` / `pw-play` / `paplay` / `aplay`. `sudo apt install ffmpeg` (or your distro's equivalent) recommended.
-  - 🪟 **Windows** — `ffplay` (`winget install -e --id Gyan.FFmpeg`) for full quality; falls back to PowerShell MediaPlayer (volume only) then `winsound` (basic blips).
 - 🐍 Python 3.9+ with **numpy** — still the only Python dependency. (Players are auto-detected, never auto-installed.)
 - 💾 ~250 MB free for generated samples (one-time render, then static)
 
-Pitch micro-tuning is native on afplay/ffplay/mpv/sox; on volume-only backends (`pw-play`/`paplay`/Windows MediaPlayer) it's reproduced by an offline numpy pre-render in Claudio's platform cache, so it still works everywhere. The requirements file installs `windows-curses` only on Windows; `claudio web` remains available everywhere.
+Pitch micro-tuning is native on afplay/ffplay/mpv/sox; on volume-only backends (`pw-play`/`paplay`) it's reproduced by an offline numpy pre-render in Claudio's platform cache, so it still works everywhere.
 
 All mutable data lives outside the checkout in the platform-standard config, data, state, cache, and log directories. Set `CLAUDIO_HOME=/path` for a portable installation, or run `claudio migrate` to copy data from an older checkout-local installation without deleting the originals.
 
-For a manual clone, add `alias claudio='~/path/to/claudio-symphony/bin/claudio'` to your shell profile (macOS/Linux). On Windows, run via `bin\claudio.cmd`. The `uv`/`pipx` installation needs no alias.
+For a manual clone, add `alias claudio='~/path/to/claudio-symphony/bin/claudio'` to your shell profile. The `uv`/`pipx` installation needs no alias.
 
 ---
 

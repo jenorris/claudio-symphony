@@ -146,7 +146,8 @@ class Weather:
     def _refresh(self, loc):
         try:
             obs = self.fetcher(*loc)
-            st = {"fetched": self.clock(), "loc": list(loc), "obs": obs, "error": None}
+            st = {"version": stateio.STATE_VERSION, "fetched": self.clock(), "loc": list(loc),
+                  "obs": obs, "error": None}
             with self.lock:
                 self.state = st
                 self.next_try = self.clock() + POLL_S

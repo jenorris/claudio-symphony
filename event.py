@@ -1124,6 +1124,8 @@ def play_page(span, gain_scale, waiting=1):
 
 
 def main():
+    import paths as _paths
+    _paths.startup()
     raw = sys.stdin.read()
     try:
         payload = json.loads(raw) if raw.strip() else {}

@@ -1667,6 +1667,7 @@ class Bed:
     def write_status(self):
         try:
             stateio.save_json(STATUS_FILE, {
+                "version": stateio.STATE_VERSION,
                 "updated": self.clock(), "playing": self.proc is not None,
                 "master": round(self.master, 3), "chord": self._chord_now(),
                 "song": self._song_status(),

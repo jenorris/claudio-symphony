@@ -126,7 +126,7 @@ class WorkTracker:
     """Thread-safe. observe() from the receiver, tick() from a timer thread."""
 
     def __init__(self, cfg, play_echo, drone_on=None, drone_off=None, clock=time.time,
-                 play_nudge=None, drone_alive=None, play_page=None):
+                 play_nudge=None, drone_alive=None, play_page=None, state_file=None):
         self.s = settings(cfg)
         self.play_echo = play_echo          # (span, gain) -> None
         self.drone_on = drone_on or (lambda: None)
@@ -143,6 +143,8 @@ class WorkTracker:
         self.busy: dict[str, _Busy] = {}
         self.play_page = play_page or (lambda span, gain, waiting: None)
         self.waiting: dict[str, _Wait] = {}
+        self.state_file = state_file        # where waiting() is published (None: not at all)
+        self._published = None
         self.last_page = 0.0
         self.pages = 0
         self.lock = threading.Lock()
@@ -237,8 +239,36 @@ class WorkTracker:
             self.last_page = now
             return page
 
+    def waiting_now(self):
+        """Who waits on you, oldest first: [{session, reason, since, pages}].
+        `reason` is the event (PermissionRequest, Notification) or the tool
+        that asked (AskUserQuestion, ExitPlanMode)."""
+        with self.lock:
+            out = []
+            for sid, w in sorted(self.waiting.items(), key=lambda kv: kv[1].since):
+                label = spans.label(w.span)
+                out.append({"session": sid, "reason": w.span.tool if label == "PreToolUse" else label,
+                            "since": round(w.since, 1), "pages": w.pages})
+            return out
+
+    def publish(self):
+        """Write the waiting list to state_file when it changed."""
+        if self.state_file is None:
+            return
+        now_list = self.waiting_now()
+        if now_list == self._published:
+            return
+        try:
+            import stateio
+            stateio.save_json(self.state_file, {"version": stateio.STATE_VERSION, "updated": self.clock(),
+                                                "waiting": now_list}, indent=None, newline=False)
+            self._published = now_list
+        except Exception:
+            pass
+
     def tick(self):
         now = self.clock()
+        self.publish()
         page = self._due_page(now)
         if page:
             try:

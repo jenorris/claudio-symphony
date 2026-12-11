@@ -1358,8 +1358,9 @@ def cmd_daylight(args):
             print("usage: claudio daylight [sun|clock|zone|<lat> <lon>]"); return
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             print("latitude must be -90..90 and longitude -180..180"); return
+        lat, lon = round(lat, 2), round(lon, 2)     # about 1 km: plenty for sunrise, less to store
         config_store.update(lambda c: c.setdefault("daylight", {}).update(lat=lat, lon=lon))
-        print(f"daylight location {lat:.3f}, {lon:.3f}")
+        print(f"daylight location {lat:.2f}, {lon:.2f}")
         return
     if args:
         print("usage: claudio daylight [sun|clock|zone|<lat> <lon>]"); return
@@ -1933,6 +1934,8 @@ def cmd_record(args):
 # ---------- main ----------
 
 def main(argv):
+    import paths as _paths
+    _paths.startup()
     if not argv: argv = ["status"]
     cmd = argv[0]; args = argv[1:]
     if   cmd == "setup":                sys.exit(cmd_setup(args))

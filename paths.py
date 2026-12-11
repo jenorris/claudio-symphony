@@ -188,10 +188,15 @@ def migrate_legacy(*, include_large=False):
     return result
 
 
-# Keep imports safe for hooks: only small files are copied automatically.
+def startup():
+    """Run once by each entry point (CLI, receiver, hook, drone, web): copy
+    small legacy files into the current layout if that has not happened yet.
+    Importing this module only creates the directories; it never moves data."""
+    if not migration_status()["small_complete"]:
+        try:
+            migrate_legacy(include_large=False)
+        except Exception:
+            pass
+
+
 ensure_dirs()
-if not migration_status()["small_complete"]:
-    try:
-        migrate_legacy(include_large=False)
-    except Exception:
-        pass
