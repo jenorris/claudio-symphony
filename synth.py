@@ -338,8 +338,8 @@ def gen_all():
         write_wav(SAMPLES / "sparkle" / f"{i:02d}.wav", st, target_peak=0.72)
 
     # Pad voicings — Stop/SessionEnd/PreCompact rotate through these.
-    # First three are A-rooted variants (root, sus2-flavored, A maj triad with
-    # added 6 and 9). Fourth is a first-inversion arrangement so closing pads
+    # First three are A-rooted (open fifths A–E–B, the plain triad, and a
+    # Lydian colour with the raised 4th). Fourth is a first-inversion add9 so closing pads
     # occasionally land on a less-final voicing — feels like the work isn't
     # over so much as resting.
     chords = [

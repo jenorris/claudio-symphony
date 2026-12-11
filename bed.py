@@ -519,8 +519,8 @@ def _melody_pool(kind, chord, key_pc, scale=None):
     root, pcs = chord
     if scale is None:
         scale = {(key_pc + i) % 12 for i in (0, 2, 4, 5, 7, 9, 11)}
-    if kind == "village":                       # the key's major pentatonic
-        want = {(key_pc + i) % 12 for i in (0, 2, 4, 7, 9)}
+    if kind == "village":                       # the key's pentatonic, in the song's mode
+        want = pentatonic(key_pc, scale)
     elif kind == "cafe":                        # the chord's colour tones
         want = {m % 12 for m in lofi_chord(chord, key_pc, scale)}
     else:                                       # chord tones and the 9th, when the key has it
@@ -1447,11 +1447,19 @@ def pulse_pitches(chord, key_pc):
     return pool[::step][:5] if len(pool) >= 5 else (pool * 5)[:5]
 
 
-def twin_pitches(key_pc):
-    """The drifting twin's five pitches: the key's major pentatonic, which
-    sits over every chord of the key. The twin plays k 16ths ahead, across
-    the bar line, so it cannot follow the chords itself."""
-    return [m for m in range(64, 80) if (m - key_pc) % 12 in (0, 2, 4, 7, 9)][:5]
+def pentatonic(key_pc, scale=None):
+    """Pitch classes of the key's pentatonic in the song's mode: major
+    (1 2 3 5 6) unless the song lacks the major 3rd, then minor (1 ♭3 4 5 ♭7)."""
+    minor = scale is not None and (key_pc + 4) % 12 not in scale
+    return {(key_pc + i) % 12 for i in ((0, 3, 5, 7, 10) if minor else (0, 2, 4, 7, 9))}
+
+
+def twin_pitches(key_pc, scale=None):
+    """The drifting twin's five pitches: the key's pentatonic, which sits
+    over most chords of the key. The twin plays k 16ths ahead, across the
+    bar line, so it cannot follow the chords itself."""
+    pcs = pentatonic(key_pc, scale)
+    return [m for m in range(64, 80) if m % 12 in pcs][:5]
 
 
 def phase_at(loops):
@@ -1478,7 +1486,7 @@ def _render_pulse(family, layer, song, bpm, key_pc):
         shift = 0 if layer == "motion" else 12 if voice in ("marimba", "sine", "flute") else 0
         for bar in range(bars):
             pitches = (pulse_pitches(chord_at(song, bar), key_pc) if layer == "motion"
-                       else twin_pitches(key_pc))
+                       else twin_pitches(key_pc, song_scale(song)))
             for j, slot in enumerate(onsets):
                 m = pitches[order[j]] + shift
                 vel = 1.0 if slot % 4 == 0 else 0.78

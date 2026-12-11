@@ -197,7 +197,7 @@ def _launchctl(*args):
 def otel_service(sub, port):
     import plistlib
     if not audio.IS_MAC:
-        print("login service is macOS-only; use systemd/Task Scheduler to run "
+        print("Claudio supports macOS only for now; to try it elsewhere, run "
               f"`{_stable_python()} {OTLP_PATH} --port {port}`")
         return
     plist = launchd_plist_path()
@@ -1287,8 +1287,8 @@ def _clamp_root(v):
 
 def cmd_root(args):
     """Set the global live transpose off A (the rendered root, A4 = 440 Hz). Re-keys
-    every voice (and the idle nudge) instantly, no re-render. The web 🎤 Listen mode
-    drives this from your mic. Usage: claudio root <note|±semitones|off|show>."""
+    every voice (and the idle nudge) instantly, no re-render.
+    Usage: claudio root <note|±semitones|off|show>."""
     if not args or args[0] in ("show", "status", "current"):
         off = _clamp_root(room_state.effective(load_config()).get("root_offset", 0))
         print(f"root: {_NOTES[(9 + off) % 12]}  ({'+' if off >= 0 else ''}{off} from A)")

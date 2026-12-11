@@ -17,7 +17,7 @@ Slow layer, per section (written to the overlay, room_state.OVERLAY_FILE):
 a section starts when work returns after a quiet spell, at a calm turn end
 after a long active stretch, or at a calm turn end once the day part turns,
 so sections are tens of minutes long. Each one picks a mood, moves the key
-around a home orbit (I, V, I, IV; the relative minor when dark), and picks a
+around a home orbit (I, V, I, IV; A minor when dark), and picks a
 progression or, every `modal_every` sections, a scale, from the day part's
 material (daypart.py) unless the mood is dark. The day part also leans the
 motifs' register and stretches or tightens chord length. Sections never reseat sessions, and an empty room keeps its family
