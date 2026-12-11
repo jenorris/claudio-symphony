@@ -1,7 +1,6 @@
 import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
 import json
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -132,7 +131,6 @@ class EngineRoomTests(unittest.TestCase):
         DayClock(self)
         for p in (
             mock.patch.object(event, "SESSIONS_FILE", self.sessions),
-            mock.patch.object(event, "TIMELINE", root / "timeline"),
             mock.patch.object(event, "read_config", return_value={"new_session_preset": "room"}),
             mock.patch.object(event, "load_rules", return_value={"rules": []}),
             mock.patch.object(event.rooms_mod, "load",

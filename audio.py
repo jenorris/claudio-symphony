@@ -35,7 +35,6 @@ import os
 import re
 import sys
 import math
-import json
 import time
 import shlex
 import shutil
@@ -54,8 +53,6 @@ LOGS = paths.LOG_DIR
 CACHE_DIR = paths.RATE_CACHE_DIR
 PLAYERS_FILE = STATE / "players.json"     # persisted PIDs for cross-process stop_all
 AUDIO_LOG = LOGS / "audio.log"
-REC_ACTIVE = STATE / "recording" / "active.json"   # presence = a `claudio record` window is open
-REC_EVENTS = STATE / "recording" / "events.jsonl"  # one line per captured sound (record.py mixes these)
 try:
     STATE.mkdir(exist_ok=True)
     LOGS.mkdir(exist_ok=True)
@@ -75,8 +72,7 @@ else:
     winsound = None
 
 # How long a persisted PID is considered "could still be playing" and thus a
-# valid kill target. Sample plays are short; the drone refreshes its record
-# every loop. Anything older is assumed dead — this bounds the (already small)
+# valid kill target. Sample plays are short. Anything older is assumed dead — this bounds the (already small)
 # risk of terminating an unrelated process that reused a recycled PID.
 _STOP_FRESHNESS_S = 120.0
 
@@ -489,40 +485,11 @@ def _resolve_src(path, gain, rate):
     return src, eff_gain, eff_rate
 
 
-def _rec_capture(path, gain, rate, delay_s, tag):
-    """If a `claudio record` window is open, append this play to the recording
-    timeline (record.py mixes the actual sample WAVs back onto a timeline — no
-    system-audio capture needed). Only musical `tag="note"` plays are captured
-    (hook events, jukebox, session replay) — previews/drone are excluded, exactly
-    as when event.play() owned the spawn. One cheap stat in the common case."""
-    if tag != "note":
-        return
-    try:
-        if not REC_ACTIVE.exists():
-            return
-        m = json.loads(REC_ACTIVE.read_text())
-        start, duration = float(m["start"]), float(m["duration"])
-    except Exception:
-        return
-    t_play = (time.time() - start) + delay_s
-    if not (0.0 <= t_play <= duration):
-        return
-    try:
-        line = json.dumps({"t": round(t_play, 4), "wav": str(path),
-                           "v": round(float(gain), 4), "r": round(float(rate or 1.0), 5)})
-        with REC_EVENTS.open("a") as f:        # O_APPEND of a sub-PIPE_BUF line is atomic
-            f.write(line + "\n")
-    except Exception:
-        pass
-
-
 def _spawn_one(path, gain, rate, delay_s, tag, block=False):
     """Launch ONE play (dry hit or a single echo tap). Returns the player's
     Popen for the subprocess-based backends (or None for null/winsound/launch
-    failure). `block=True` is used ONLY by the drone loop: it makes winsound
-    play synchronously (SND_SYNC) so the loop doesn't re-fire over itself. The
+    failure). `block=True` makes winsound play synchronously (SND_SYNC). The
     note/echo/preview paths always pass block=False to stay instant."""
-    _rec_capture(path, gain, rate, delay_s, tag)   # mix into an open recording, if any
     be = get_backend()
     if be.kind == "null":
         _log_once("null", "no audio backend found; playback is silent")
@@ -614,10 +581,8 @@ def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
         except Exception:
             ok = False
         if ok:
-            _rec_capture(sample_path, v, rate, delay_s, tag)
             for eg, extra in _echo_taps(v, echo):
                 sink.play_note(sample_path, eg, rate, delay_s + extra)
-                _rec_capture(sample_path, eg, rate, delay_s + extra, tag)
             return
 
     _spawn_one(sample_path, v, rate, delay_s, tag)
@@ -662,42 +627,6 @@ def play_simple(sample_path, gain_linear, tag="preview"):
     _spawn_one(sample_path, max(0.0, min(1.0, gain_linear)), None, 0.0, tag)
 
 
-def drone_play_start(sample_path, gain_linear, rate=None):
-    """Non-blocking drone spawn: start one tagged drone player and return its
-    Popen (None on winsound/null backends — callers fall back to the blocking
-    drone_play_once there). Lets drone.py watch for live root/chord changes
-    mid-clip and retune by overlapping a new player and retiring this one."""
-    be = get_backend()
-    if be.kind in ("null", "winsound"):
-        return None
-    return _spawn_one(sample_path, max(0.0, min(1.0, gain_linear)), rate, 0.0,
-                      "drone", block=True)
-
-
-def drone_play_once(sample_path, gain_linear, rate=None) -> int:
-    """Blocking single play for drone.py's loop. Spawns the player tracked
-    (tag='drone') so stop_drone() can target exactly this player across
-    processes, then waits for it. `rate` (playback multiplier) lets the drone
-    follow a live root transpose so it stays consonant with the re-keyed
-    voices. Returns 0 normally, 127 if no backend."""
-    be = get_backend()
-    if be.kind == "null":
-        return 127
-    # block=True: winsound plays synchronously; the others return a Popen we
-    # wait on. Either way the call blocks for the clip's duration, so the
-    # drone loop spaces its iterations correctly on every OS.
-    p = _spawn_one(sample_path, max(0.0, min(1.0, gain_linear)), rate, 0.0,
-                   "drone", block=True)
-    if p is not None:
-        try:
-            p.wait()
-        except Exception:
-            pass
-    elif be.kind != "winsound":
-        return 127   # argv/powershell launch failed (winsound returns None ok)
-    return 0
-
-
 def _fresh(rec) -> bool:
     try:
         return (time.time() - float(rec.get("ts", 0))) <= _STOP_FRESHNESS_S
@@ -730,10 +659,9 @@ def _stop(tag: Optional[str]) -> None:
     except Exception:
         pass
     # 3) image-name sweep for OUR dedicated player binary (belt & suspenders).
-    #    ONLY on stop_all (tag is None). A tagged stop (e.g. stop_drone) already
-    #    killed its tracked PIDs in step 2; a broad image/winsound sweep here would
-    #    also cut unrelated in-flight plays (notes still ringing) — the old
-    #    `pkill -f 'afplay .*drone.wav'` was drone-specific, so this preserves that.
+    #    ONLY on stop_all (tag is None). A tagged stop already killed its
+    #    tracked PIDs in step 2; a broad image/winsound sweep here would also
+    #    cut unrelated in-flight plays (notes still ringing).
     #    Never image-kill shared/generic names (sox `play`, `powershell`).
     if tag is not None:
         return
@@ -766,11 +694,6 @@ def _sweep_pattern(image_name: str) -> str:
 def stop_all() -> None:
     """Replaces `pkill -f afplay`: stop every player this family spawned."""
     _stop(tag=None)
-
-
-def stop_drone() -> None:
-    """Replaces `pkill -f 'afplay .*drone.wav'`: stop only drone players."""
-    _stop(tag="drone")
 
 
 # ----------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Claudio Symphony — the room's global playback settings, resolved in one place.
 
-Every play path (live event, echo, drone, nudge, jukebox, replay, preview) asks
+Every play path (live event, echo, nudge, preview) asks
 here for mute, volume, key, scale, chord and quantize instead of reading
 config.json itself. The rules are pinned by tests/test_room_matrix.py, which is
 also the behaviour spec for a port.
@@ -11,7 +11,7 @@ Settings:
 - master       voice gain multiplier: config master_gain, else the preset's,
                else 0.5; clamped 0..1
 - volume_scale master relative to the preset's own level (1.0 = untouched),
-               for sounds without a per-voice gain: the drone and the nudge
+               for sounds without a per-voice gain: the nudge
 - root_offset  live transpose off A in semitones, clamped to a tritone
 - harmony      pitch classes + phrase roots: the live chord when a progression
                (or the conductor) sets one, else a scale override, else None
@@ -54,7 +54,6 @@ NOTE_PEAK_CEILING = 0.6         # -4.4 dBFS per note: room for the bed and anoth
 SAMPLE_STATS_FILE = paths.CACHE_DIR / "sample-stats.json"
 _sample_stats = {}
 _stats_loaded = []
-DEFAULT_DRONE_GAIN = 0.45
 DEFAULT_PROGRESSION = {"preset": "pop", "steps": list(music.PROGRESSIONS["pop"]),
                        "enabled": True}
 OVERLAY_FILE = paths.STATE_DIR / "conductor-room.json"
@@ -209,16 +208,6 @@ def volume_scale(preset=None, cfg=None):
     return m / base
 
 
-def drone_gain(preset=None, cfg=None):
-    """The drone bed's level: config drone_gain, else the preset's, else 0.45,
-    scaled by volume_scale so the master slider moves the drone too."""
-    preset = preset or {}
-    c = load(cfg)
-    base = _num(preset.get("drone_gain"), DEFAULT_DRONE_GAIN)
-    g = base if c.get("drone_gain") is None else _num(c.get("drone_gain"), base)
-    return max(0.0, min(1.0, g)) * volume_scale(preset, c)
-
-
 def root_offset(cfg=None):
     n = _num(effective(cfg).get("root_offset", 0) or 0, 0)
     return max(-6, min(6, int(round(n))))
@@ -269,8 +258,8 @@ def harmony(session=None, cfg=None, now=None):
 
 
 def drone_semis(cfg=None, now=None):
-    """The drone's transpose: root_offset, plus the chord root (nearest move
-    off A) when `drone_chords` is on. Clamped to ±9."""
+    """The idle nudge's transpose (nudge.py): root_offset, plus the chord root
+    (nearest move off A) when `drone_chords` is on. Clamped to ±9."""
     c = load(cfg)
     off = root_offset(c)
     if effective(c).get("drone_chords"):

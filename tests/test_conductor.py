@@ -392,7 +392,7 @@ class EventIntegrationTests(unittest.TestCase):
         self.assertEqual(room_state.chord(held)[2], "D")
 
     def test_dominant_hold_reaches_other_processes_while_fresh(self):
-        conductor.current = None              # e.g. drone.py: no live conductor
+        conductor.current = None              # e.g. a CLI process: no live conductor
         ov = {"chord_override": "E", "updated": 1000.0}
         with mock.patch.object(room_state, "overlay", return_value=ov):
             self.assertEqual(room_state.chord({}, now=1010.0)[2], "E")

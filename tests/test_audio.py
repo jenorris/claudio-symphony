@@ -273,7 +273,7 @@ class StopTests(unittest.TestCase):
             audio.stop_all()
         run.assert_not_called()
 
-    def test_stop_drone_purges_stale_other_tag_records(self):
+    def test_tagged_stop_purges_stale_other_tag_records(self):
         # H2 regression: stopping one tag must drop STALE other-tag records
         # (dead PIDs), keep only fresh ones, and never let the file grow forever.
         import json
@@ -283,7 +283,7 @@ class StopTests(unittest.TestCase):
         try:
             now = __import__("time").time()
             audio._write_players([
-                {"pid": 11, "tag": "drone", "ts": now, "image": "ffplay"},   # killed
+                {"pid": 11, "tag": "preview", "ts": now, "image": "ffplay"}, # killed
                 {"pid": 22, "tag": "note", "ts": 0, "image": "ffplay"},       # stale -> dropped
                 {"pid": 33, "tag": "note", "ts": now, "image": "ffplay"},     # fresh -> kept
             ])
@@ -291,9 +291,9 @@ class StopTests(unittest.TestCase):
             with mock.patch("audio.terminate_pid", side_effect=killed.append), \
                  mock.patch("audio.shutil.which", return_value=None), \
                  mock.patch("audio.subprocess.run"):
-                audio.stop_drone()
+                audio._stop(tag="preview")
             remaining = json.loads(audio.PLAYERS_FILE.read_text())
-            self.assertEqual(killed, [11])                      # only the drone pid
+            self.assertEqual(killed, [11])                      # only the tagged pid
             self.assertEqual([r["pid"] for r in remaining], [33])  # stale note purged
         finally:
             if saved is not None:

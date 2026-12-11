@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Claudio's one input type: a normalized, OpenTelemetry-shaped event.
 
-The sound engine (voice resolution, routing, activity, timeline) reads only
+The sound engine (voice resolution, routing, activity) reads only
 ``SpanEvent``. Adapters turn their source into it:
 
 * ``hook_adapter``  — agent lifecycle hooks (Claude Code, Codex, Gemini CLI)
@@ -124,6 +124,6 @@ def slot(span: SpanEvent) -> str:
 
 
 def label(span: SpanEvent) -> str:
-    """Name used for logs, activity dots, and the session timeline. Hook spans
+    """Name used for logs and activity dots. Hook spans
     keep their original canonical hook name so those views are unchanged."""
     return str(span.attributes.get(HOOK_EVENT_ATTR) or slot(span))

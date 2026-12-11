@@ -45,7 +45,6 @@ class ResolveTests(unittest.TestCase):
         root = Path(td.name)
         patches = [
             mock.patch.object(event, "SESSIONS_FILE", root / "sessions.json"),
-            mock.patch.object(event, "TIMELINE", root / "timeline"),
             mock.patch.object(event, "read_config", return_value=cfg),
             mock.patch.object(event, "load_rules", return_value={"rules": rules or []}),
             mock.patch.object(event, "active_preset_name", return_value="whittle"),
@@ -86,22 +85,6 @@ class ResolveTests(unittest.TestCase):
         active = json.loads((root / "sessions.json").read_text())["active"]
         self.assertEqual(set(active), {"new"})
 
-
-class RecentSparkTests(unittest.TestCase):
-    def test_recent_returns_times_inside_window_only(self):
-        import timeline
-        now = 10_000.0
-        score = {"start": now - 100, "events": [
-            {"t": 0}, {"t": 60},            # older than the 30 s window: ignored
-            {"t": 75}, {"t": 99.5},
-        ]}
-        with mock.patch.object(timeline, "read_session", return_value=score):
-            r = timeline.recent("s", window_s=30, now=now)
-        self.assertEqual(r["times"], [now - 25, now - 0.5])
-        self.assertEqual(r["count"], 2)
-        self.assertEqual(r["now"], now)
-        with mock.patch.object(timeline, "read_session", return_value=None):
-            self.assertIsNone(timeline.recent("s"))
 
 if __name__ == "__main__":
     unittest.main()

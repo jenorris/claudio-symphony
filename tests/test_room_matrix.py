@@ -7,16 +7,12 @@ below the mute gate, so a test sees exactly what would reach a player.
     path      mute     master   root offset  harmony   quant
     live      silent   scales   shifts       follows   follows
     echo      silent   scales   shifts       follows   follows
-    drone     exits    scales   shifts       -         -
     nudge     silent   scales   shifts       -         -
-    replay    silent   scales   shifts       follows   - (own clock)
     preview   PLAYS    -        -            -         -
 
 "-" means the setting does not apply to that path, by design.
 """
 import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
-import json
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -24,16 +20,15 @@ from unittest import mock
 import audio
 import config_store
 import conductor
-import drone
 import event
-import replay
 import music
+import nudge
 import paths
 import room_state
 import spans
 
 SAMPLE = "/s/v/60_m69.wav"
-PRESET = {"master_gain": 0.5, "drone_gain": 0.4,
+PRESET = {"master_gain": 0.5,
           "voices": {"v": {"gain": 0.4, "mioi": 0.0}},
           "events": {"PreToolUse": {"default": "v"}}}
 SHIFT = 3
@@ -72,16 +67,15 @@ class Matrix(unittest.TestCase):
             mock.patch.object(event, "resolve_preset", return_value=("p", "default")),
             mock.patch.object(event, "ensure_rendered", return_value=True),
             mock.patch.object(event, "update_session_record"),
-            mock.patch.object(event, "_timeline_log"),
             mock.patch.object(event, "session_transpose", return_value=0),
             mock.patch.object(event, "list_samples", return_value=[Path(SAMPLE)]),
             mock.patch.object(event, "preset_state_dir", return_value=state),
             mock.patch.object(event.quant_mod, "quant_delay_for",
                               side_effect=lambda q: 0.42 if (q or {}).get("enabled") else 0.0),
-            mock.patch.object(drone, "load_preset", return_value=PRESET),
-            mock.patch.object(drone, "active_preset_name", return_value="p"),
-            mock.patch.object(drone, "nudge_source", return_value=Path("/s/drone.wav")),
-            mock.patch.object(drone, "swell_clip", return_value=Path("/c/swell.wav")),
+            mock.patch.object(nudge, "load_preset", return_value=PRESET),
+            mock.patch.object(nudge, "active_preset_name", return_value="p"),
+            mock.patch.object(nudge, "nudge_source", return_value=Path("/s/drone.wav")),
+            mock.patch.object(nudge, "swell_clip", return_value=Path("/c/swell.wav")),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -99,15 +93,12 @@ class Matrix(unittest.TestCase):
         event.play_echo(span(), 0.5)
 
     def nudge(self):
-        drone.play_nudge(gain=0.2, seconds=1.0)
-
-    def replay(self):
-        replay._replay_fire("p", PRESET, {}, "PreToolUse", "Read", False)
+        nudge.play_nudge(gain=0.2, seconds=1.0)
 
     def preview(self):
         audio.play_simple(SAMPLE, 0.3)
 
-    PLAYING = ("live", "echo", "nudge", "replay")
+    PLAYING = ("live", "echo", "nudge")
 
     def run_path(self, name, **cfg):
         self.config(**cfg)
@@ -123,14 +114,6 @@ class Matrix(unittest.TestCase):
                 self.assertEqual(self.run_path(name, muted=True), [], f"{name} ignores mute")
         self.assertEqual(len(self.run_path("preview", muted=True)), 1)
 
-    def test_mute_stops_the_drone_loop(self):
-        drone.ACTIVE_PRESET_FILE.write_text("p")
-        drone.HEARTBEAT_FILE.write_text(str(time.time()))
-        self.config()
-        self.assertFalse(drone.should_exit())
-        self.config(muted=True)
-        self.assertTrue(drone.should_exit())
-
     # ---- master volume ----
     def test_master_scales_every_playing_path(self):
         for name in self.PLAYING:
@@ -139,12 +122,6 @@ class Matrix(unittest.TestCase):
                 half = self.run_path(name, master_gain=0.25)[0]["gain"]
                 self.assertAlmostEqual(half / full, 0.5, places=3)
                 self.assertEqual(self.run_path(name, master_gain=0.0)[0]["gain"], 0.0)
-
-    def test_master_scales_the_drone_bed(self):
-        cfg = self.config(drone_gain=0.4)
-        full = room_state.drone_gain(PRESET, cfg)
-        cfg = self.config(drone_gain=0.4, master_gain=0.25)
-        self.assertAlmostEqual(room_state.drone_gain(PRESET, cfg), full * 0.5)
 
     def test_bad_master_values_fall_back_to_the_preset(self):
         for bad in (None, "loud", float("nan")):
@@ -155,25 +132,25 @@ class Matrix(unittest.TestCase):
 
     # ---- root offset ----
     def test_root_offset_shifts_every_room_path(self):
-        for name in ("live", "echo", "nudge", "replay"):
+        for name in ("live", "echo", "nudge"):
             with self.subTest(path=name):
                 rate = self.run_path(name, root_offset=SHIFT)[0]["rate"]
                 self.assertAlmostEqual(rate, 2 ** (SHIFT / 12.0), places=5)
 
-    def test_root_offset_shifts_the_drone(self):
+    def test_root_offset_shifts_the_nudge_key(self):
         self.assertEqual(room_state.drone_semis(self.config(root_offset=SHIFT)), SHIFT)
 
     # ---- harmony (chord, then scale override) ----
-    def test_chord_steers_live_echo_and_replay(self):
+    def test_chord_steers_live_and_echo(self):
         prog = {"enabled": True, "steps": ["D"], "step_s": 8}
-        for name in ("live", "echo", "replay"):
+        for name in ("live", "echo"):
             with self.subTest(path=name):
                 self.run_path(name, progression=prog)
                 self.assertEqual(sorted(self.picks[0]), D_MAJOR_PCS)
 
-    def test_scale_override_steers_live_echo_and_replay(self):
+    def test_scale_override_steers_live_and_echo(self):
         lydian = sorted(music.SCALES["A_lydian"][0])
-        for name in ("live", "echo", "replay"):
+        for name in ("live", "echo"):
             with self.subTest(path=name):
                 self.run_path(name, scale_override="A_lydian")
                 self.assertEqual(sorted(self.picks[0]), lydian)
@@ -189,9 +166,6 @@ class Matrix(unittest.TestCase):
         for name in ("live", "echo"):
             with self.subTest(path=name):
                 self.assertAlmostEqual(self.run_path(name, quant=q)[0]["delay"], 0.42)
-        for name in ("replay",):
-            with self.subTest(path=name):
-                self.assertEqual(self.run_path(name, quant=q)[0]["delay"], 0.0)
 
     def test_preset_quant_beats_global(self):
         own = {"enabled": True, "bpm": 90, "grid": 0.5}

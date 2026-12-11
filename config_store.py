@@ -15,7 +15,6 @@ DEFAULT_PRESET = "whittle"
 # while these stay unset. room_state.DEFAULT_PROGRESSION is the fallback.
 DEFAULT_CONFIG = {
     "preset": DEFAULT_PRESET,
-    "drone_gain": 0.0,
     "quant": {"enabled": False, "bpm": 120.0},
 }
 
@@ -50,7 +49,7 @@ def active_preset(path=None):
     return load(path).get("preset", DEFAULT_PRESET)
 
 
-# Sessions idle longer than this drop out of the rail and lose their timeline.
+# Sessions idle longer than this drop out of the rail.
 DEFAULT_SESSION_TTL_S = 10 * 60
 
 

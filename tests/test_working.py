@@ -23,10 +23,9 @@ class Clock:
 class TrackerTests(unittest.TestCase):
     def make(self, **cfg):
         self.clock = Clock()
-        self.played, self.drone = [], []
+        self.played = []
         return working.WorkTracker(
             {"working": cfg}, lambda s, g: self.played.append((spans.label(s), round(g, 3))),
-            lambda: self.drone.append("on") or True, lambda: self.drone.append("off"),
             clock=self.clock)
 
     def test_only_tool_events_echo_and_session_start_is_not_work(self):
@@ -104,31 +103,6 @@ class TrackerTests(unittest.TestCase):
         t.pulse(span(working.PULSE_EVENT))
         self.assertEqual(self.played, [("PreToolUse", 0.35)])
 
-    def test_drone_mode_holds_then_lingers(self):
-        t = self.make(mode="drone", drone_linger_s=10)
-        t.observe(span("PreToolUse"))
-        self.clock.t += 9; t.tick()
-        self.assertEqual(self.drone, ["on"])
-        self.assertEqual(self.played, [])
-        t.observe(span("Stop"))
-        self.clock.t += 5; t.tick()
-        self.assertEqual(self.drone, ["on"])
-        self.clock.t += 6; t.tick()
-        self.assertEqual(self.drone, ["on", "off"])
-
-    def test_drone_restarts_after_it_exits_on_its_own(self):
-        # e.g. drone.py exits on mute; after unmute a busy session brings it back.
-        alive = [True]
-        t = self.make(mode="drone")
-        t.drone_alive = lambda: alive[0]
-        t.observe(span("PreToolUse"))
-        self.clock.t += 1; t.tick()
-        self.assertEqual(self.drone, ["on"])
-        alive[0] = False
-        t.observe(span("PreToolUse"))
-        self.clock.t += 1; t.tick()
-        self.assertEqual(self.drone, ["on", "on"])
-
     def test_off_and_bad_config(self):
         t = self.make(mode="off")
         t.observe(span("PreToolUse"))
@@ -136,6 +110,8 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(self.played, [])
         s = working.settings({"working": {"mode": "loud", "first_gap_s": "x", "bogus": 1}})
         self.assertEqual(s, working.DEFAULTS)
+        # the drone modes were cut: an old config falls back to the default
+        self.assertEqual(working.settings({"working": {"mode": "both"}})["mode"], "echo")
 
 
 class NudgeTests(unittest.TestCase):
@@ -192,7 +168,7 @@ class SwellClipTests(unittest.TestCase):
         import tempfile, wave
         from pathlib import Path
         import numpy as np
-        import drone
+        import nudge
         with tempfile.TemporaryDirectory() as d:
             src = Path(d) / "tone.wav"
             sr = 8000
@@ -200,14 +176,14 @@ class SwellClipTests(unittest.TestCase):
             with wave.open(str(src), "wb") as w:
                 w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
                 w.writeframes(tone.tobytes())
-            out = drone.swell_clip(src, 4.0, out_dir=d)
+            out = nudge.swell_clip(src, 4.0, out_dir=d)
             with wave.open(str(out), "rb") as w:
                 x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
             self.assertEqual(len(x), sr * 4)
             self.assertLess(abs(int(x[0])), 50)
             self.assertLess(abs(int(x[-1])), 50)
             self.assertGreater(int(x[len(x) // 2]), 9900)
-            self.assertEqual(drone.swell_clip(src, 4.0, out_dir=d), out)   # cached
+            self.assertEqual(nudge.swell_clip(src, 4.0, out_dir=d), out)   # cached
 
 
 class EventGainTests(unittest.TestCase):

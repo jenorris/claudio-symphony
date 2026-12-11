@@ -55,9 +55,7 @@ class RuntimeTransactionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             sessions = root / "sessions.json"
-            timeline = root / "timeline"
-            with mock.patch.object(event, "SESSIONS_FILE", sessions), \
-                 mock.patch.object(event, "TIMELINE", timeline):
+            with mock.patch.object(event, "SESSIONS_FILE", sessions):
                 def update(i):
                     event.update_session_record(f"session-{i}", f"/tmp/project-{i}",
                                                 "PostToolUse", "meadow", "default")

@@ -38,7 +38,7 @@ class HookNormalizerTests(unittest.TestCase):
                         tool_response={"exit_code": 2})
         self.assertEqual((ok.kind, ok.status, spans.slot(ok)), (spans.END, spans.OK, "PostToolUse"))
         self.assertEqual((bad.status, spans.slot(bad)), (spans.ERROR, "PostToolUseFailure"))
-        self.assertEqual(spans.label(bad), "PostToolUse")    # timeline/activity unchanged
+        self.assertEqual(spans.label(bad), "PostToolUse")    # activity unchanged
 
     def test_failure_event_is_error_end(self):
         s = self.span(hook_event_name="PostToolUseFailure", tool_name="Bash")

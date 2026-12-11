@@ -514,45 +514,11 @@ def write_status(receiver):
         pass
 
 
-def _drone_on():
-    """Start the active preset's drone if it has one. Returns True if running."""
-    import audio, paths, preset_store, config_store, room_state
-    if room_state.muted():
-        return False
-    p = preset_store.load(config_store.active_preset(paths.CONFIG_FILE))
-    if not (p or {}).get("drone"):
-        return False
-    if _drone_alive():
-        return True
-    try: (paths.STATE_DIR / "drone.stop").unlink()
-    except Exception: pass
-    audio.spawn_python(str(Path(__file__).resolve().parent / "drone.py"), detached=True)
-    return True
-
-
-def _drone_alive():
-    import audio, paths
-    try:
-        return audio.pid_alive(int((paths.STATE_DIR / "drone.pid").read_text().strip()))
-    except Exception:
-        return False
-
-
-def _drone_off():
-    import audio, paths
-    try:
-        audio.terminate_pid(int((paths.STATE_DIR / "drone.pid").read_text().strip()))
-        (paths.STATE_DIR / "drone.stop").write_text("1")
-    except Exception:
-        pass
-    audio.stop_drone()
-
-
 def _nudge(gain, seconds, step=0):
-    """All sessions went quiet: swell the drone (see working.py). Each later
-    swell in the same quiet stretch sits a fourth lower."""
-    import drone
-    drone.play_nudge(gain, seconds, shift=-5 * step)
+    """All sessions went quiet: swell a drone sample (see working.py). Each
+    later swell in the same quiet stretch sits a fourth lower."""
+    import nudge
+    nudge.play_nudge(gain, seconds, shift=-5 * step)
 
 
 def make_conductor():
@@ -626,9 +592,8 @@ def serve(port=None):
         cfg["port"] = int(port)
     import working
     import paths as _paths_mod
-    tracker = working.WorkTracker(cfg, event.play_echo, _drone_on, _drone_off,
-                                  play_nudge=_nudge, drone_alive=_drone_alive,
-                                  play_page=event.play_page,
+    tracker = working.WorkTracker(cfg, event.play_echo,
+                                  play_nudge=_nudge, play_page=event.play_page,
                                   state_file=_paths_mod.STATE_DIR / "paging.json")
     tracker.start()
     import paths, tempo

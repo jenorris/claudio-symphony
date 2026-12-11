@@ -12,11 +12,10 @@ license = { text = "MIT" }
 authors = [{ name = "rmtbb" }, { name = "Ryan Decker" }]
 keywords = ["opentelemetry", "otlp", "claude-code", "audio", "ambient", "music", "sonification"]
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 3 - Alpha",
   "Environment :: Console",
   "License :: OSI Approved :: MIT License",
   "Operating System :: MacOS",
-  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",

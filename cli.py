@@ -3,16 +3,16 @@
 Claudio Symphony — control CLI.
 
 Ambient music driven by OpenTelemetry spans from your coding agents (OTLP receiver: `claudio otel`).
-Commands below tune what you hear, where it plays, and how to capture it.
+Commands below tune what you hear and where it plays.
 
 Quick on/off
-  off                              Silence everything (hooks short-circuit, kills drone + afplay)
-  on                               Restore enabled state (auto-restarts drone if preset has one)
+  off                              Silence everything (hooks short-circuit, stops in-flight players)
+  on                               Restore enabled state
   toggle                           Flip between on and off
 
 Setup
   setup                            Verify dependencies, migrate data, and render all presets
-  status                           Show receiver + drone + preset state, sessions, quant
+  status                           Show receiver + preset state, rules, sessions
   doctor [--fix]                   Preflight check (python/numpy/player/samples/receiver); --fix renders if needed
   migrate                          Copy legacy checkout data into platform user directories
   cache status                     Show generated-audio cache size and configured limit
@@ -20,19 +20,15 @@ Setup
   cache trim                       Trim pitch data and oldest presets to the configured cap
   cache clear <rate|samples|all>   Clear disposable cache data (preset settings are kept)
   cache clear preset <name>        Clear generated samples for one built-in preset
-  start                            Start the drone daemon for the active preset (no-op if no drone)
-  stop                             Stop the drone process and kill afplay
   otel [start|stop|status] [--port N]  OTLP/HTTP JSON span receiver on 127.0.0.1
   otel install|uninstall           macOS: run the receiver as a login service (launchd)
-  drone [on|off|status]            Drone bed — always follows the live root note (~½s retune)
-  drone follow on|off              Drone also walks the chord progression's roots (off = A pedal)
   regen [preset]                   Re-render samples for a preset (active if unspecified)
-  reset [--yes|-y]                 Full reset to shipped defaults; clears quant/pins/rules/sessions
+  reset [--yes|-y]                 Full reset to shipped presets + config; clears session pins and cwd rules
 
 Presets
   preset list                      Available presets (* marks active)
   preset current                   Print the active preset name
-  preset use <name>|default        Switch global default preset (live: stops old drone, starts new)
+  preset use <name>|default        Switch global default preset
   preset reset [name]              Restore a preset.json from its preset.default.json
   preset validate [name|--all]     Validate preset schema and voice mappings
   preset diff [name]               Show changes from the preset's baseline
@@ -60,7 +56,6 @@ Directory rules (routing by cwd, optionally time/idle gated)
 
 Live tuning
   volume <0..1>                    Master gain
-  drone-volume <0..1>              Drone gain (apply requires drone restart)
   voice <name> gain <0..1>         Per-voice gain
   voice <name> mioi <seconds>      Per-voice minimum-interval rate-limit
   voice <name> reverb <wet> [decay] [bright]|off    Per-voice reverb (regenerates that voice)
@@ -87,12 +82,6 @@ Key, scales & chords
   chords [pop|list|off|A E F#m D]  Cycle the room through a chord progression (`chords every 8` sets pace)
   preset reverb <0..2>             Set active preset reverb_scale multiplier and regenerate
 
-Quantization
-  quant on|off|toggle              Enable/disable master quantization
-  quant status                     Show current quant state (status/show)
-  tempo <bpm>                      Set master quantization tempo
-  grid <subdivision>               Beats per cell (0.25=16th, 0.5=8th, 1=quarter, half=2.0)
-
 Backing bed — an always-playing track that follows the work (needs SoX `play`)
   bed on|off                       Start or stop the bed (the receiver picks it up in ~1 s)
   bed gain <0..1>                  Bed level under the master volume (default 0.5)
@@ -116,36 +105,17 @@ with the daylight location rounded to ~10 km, nothing else)
   weather                          Current conditions and the mood the bed is easing toward
   weather check                    Fetch now and show what came back
 
-Session replay — re-run a captured session as music
-  replay list                      Captured sessions with event counts + density (alias: session-replay)
-  replay <id|latest> [--preset X] [--tempo 1] [--loop] [--render]
-                                   Replay one session; --render captures it to WAV
-  replay stop                      Stop the current replay (stop/halt)
-  replay export <id|latest> [label] Export a session as a tiny shareable score.json
-
-Record & share
-  record [seconds] [--drone]       Record a clip of your session (default 30s, max 300s)
-                                   --drone bakes in a faded drone bed (off by default)
-  record stop                      Finish the current recording now and save (stop/end/finish)
-  record status                    Show recording state + saved clips (status/show)
-  record list                      List saved clips in recordings/ as .wav + .m4a (alias: rec)
-
 Control surfaces
-  web [--port N] [--no-open]       Open the browser console: lite page at /, full console at /full (port 8788; alias: ui)
-  tune                             Open the curses TUI for live parameter editing
+  web [--port N] [--no-open]       Open the local status page: what plays and why, who waits, six controls (port 8788; alias: ui)
   status-line                      Print one-line live state, for tmux/etc. (alias: statusline)
-
-Support
 """
-import os, sys, json, time, fnmatch, shutil, subprocess
+import os, sys, json, time, shutil, subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import quant as quant_mod  # noqa: E402
 import audio  # noqa: E402  (cross-platform playback + process helpers)
-import replay as replay_mod  # noqa: E402
-import timeline as timeline_mod  # noqa: E402
 import hook_events  # noqa: E402
 
 import stateio  # noqa: E402
@@ -164,11 +134,8 @@ CONFIG = paths.CONFIG_FILE
 SESSIONS_FILE = paths.SESSIONS_FILE
 RULES_FILE = paths.RULES_FILE
 EVENT_PATH = str(HERE / "event.py")
-DRONE_PATH = str(HERE / "drone.py")
-TUNE_PATH = str(HERE / "tune.py")
 OTLP_PATH = str(HERE / "otlp_adapter.py")
 RENDER_WORKER_PATH = str(HERE / "render_worker.py")
-PID_FILE = STATE / "drone.pid"
 
 # ---------- json helpers ----------
 
@@ -189,30 +156,6 @@ def list_preset_names():
 def load_preset(name):
     return preset_store.load(name, None)
 def save_preset(name, d): preset_store.save(name, d)
-
-def drone_pid():
-    try:
-        if not PID_FILE.exists(): return None
-        pid = int(PID_FILE.read_text().strip())
-        return pid if audio.pid_alive(pid) else None
-    except Exception:
-        return None
-
-def cmd_start():
-    pid = drone_pid()
-    if pid: print(f"drone already running pid={pid}"); return
-    name = active_preset_name()
-    preset = load_preset(name)
-    if preset is None: print(f"active preset '{name}' not found"); return
-    if not preset.get("drone"):
-        print(f"preset '{name}' has no continuous drone — nothing to start")
-        return
-    LOGS.mkdir(exist_ok=True)
-    out = LOGS / "drone.out"
-    audio.spawn_python(DRONE_PATH, detached=True, log_file=str(out))
-    time.sleep(0.4)
-    pid = drone_pid()
-    print(f"drone started pid={pid}" if pid else f"launch attempted; check {LOGS / 'drone.log'}")
 
 LAUNCHD_LABEL = "com.claudio-symphony.otel"
 
@@ -345,44 +288,6 @@ def cmd_otel(args):
     print(f"  rate {cfg['rate_per_s']}/s burst {cfg['burst']} sample {cfg['sample']}"
           f" · span_map {len(cfg['span_map'])} · drop rules {len(cfg['drop'])}")
 
-def cmd_drone(args):
-    """Drone bed control. The drone always follows the live root note (mic-jam
-    included, retuning in ~½s); `follow on` makes it walk the chord progression
-    roots too. Usage: claudio drone [on|off|status|follow on|off]."""
-    sub = args[0] if args else "status"
-    if sub in ("on", "start"):
-        return cmd_start()
-    if sub in ("off", "stop"):
-        return cmd_stop()
-    if sub == "follow":
-        cfg = load_config()
-        if len(args) > 1 and args[1] in ("on", "off"):
-            cfg["drone_chords"] = args[1] == "on"; save_config(cfg)
-        print(f"drone follows chords: {'on' if cfg.get('drone_chords') else 'off'}"
-              f"  (always follows the root note)")
-        return
-    pid = drone_pid()
-    cfg = load_config()
-    name = active_preset_name()
-    has = bool((load_preset(name) or {}).get("drone"))
-    print(f"drone: {'running pid=' + str(pid) if pid else 'off'} · preset {name}"
-          f"{'' if has else ' (no drone in this preset)'} · gain {cfg.get('drone_gain', 0.45)}"
-          f" · follows chords: {'on' if cfg.get('drone_chords') else 'off'}")
-
-def cmd_stop():
-    pid = drone_pid()
-    if not pid: print("drone not running"); return
-    try:
-        audio.terminate_pid(pid)
-        if audio.IS_WIN:
-            # Windows has no deliverable SIGTERM handler; ask the loop to stop.
-            (audio.STATE / "drone.stop").write_text("1")
-        time.sleep(0.3)
-        audio.stop_drone()          # silence the in-flight drone player now
-        print(f"drone stopped pid={pid}")
-    except Exception as e:
-        print(f"stop failed: {e}")
-
 # ---------- on/off ----------
 
 def cmd_off():
@@ -392,9 +297,6 @@ def cmd_off():
         return
     cfg["muted"] = True
     save_config(cfg)
-    # stop drone if running
-    if drone_pid():
-        cmd_stop()
     # kill any in-flight players so existing tails go silent now, not at end
     audio.stop_all()
     print("🔇 OFF — run `claudio on` to restore")
@@ -404,10 +306,6 @@ def cmd_on():
     cfg.pop("muted", None)
     save_config(cfg)
     name = cfg.get("preset", DEFAULT_PRESET)
-    preset = load_preset(name)
-    # auto-start drone if active preset has one
-    if preset and preset.get("drone") and not drone_pid():
-        cmd_start()
     print(f"🔊 ON — preset: {name}")
 
 def cmd_toggle():
@@ -433,7 +331,7 @@ def cmd_doctor(args):
     # 1. Python
     v = sys.version_info
     line(v >= (3, 9), f"Python {v.major}.{v.minor}", "" if v >= (3, 9) else "need 3.9+")
-    # 2. numpy (only needed to render/record — not to play)
+    # 2. numpy (only needed to render — not to play)
     try:
         import numpy as _np
         line(True, f"numpy {_np.__version__}")
@@ -597,20 +495,16 @@ def cmd_status():
     cfg = load_config()
     name = cfg.get("preset", DEFAULT_PRESET)
     preset = load_preset(name)
-    pid = drone_pid()
     muted = cfg.get("muted", False)
     print(f"state:           {'🔇 OFF' if muted else '🔊 ON'}")
     print(f"active preset:   {name}{' (✓)' if preset else ' (NOT FOUND)'}")
     if preset:
         print(f"  description:   {preset.get('description','')}")
-        print(f"  drone:         {preset.get('drone') or 'none'}")
         print(f"  voices:        {', '.join(preset.get('voices', {}).keys())}")
     print(f"available:       {', '.join(list_preset_names()) or '(none)'}")
     opid = otel_pid()
     print(f"otel receiver:   {'running pid=' + str(opid) if opid else 'off (claudio otel start)'}")
-    print(f"drone:           {'running pid='+str(pid) if pid else 'stopped'}")
     print(f"master_gain:     {cfg.get('master_gain', preset.get('master_gain', 0.5) if preset else 0.5)}")
-    print(f"drone_gain:      {cfg.get('drone_gain', preset.get('drone_gain', 0.45) if preset else 0.45)}")
     rules = load_json(RULES_FILE, {"rules": []}).get("rules", [])
     if rules:
         print("cwd rules:")
@@ -619,8 +513,6 @@ def cmd_status():
     sessions = load_json(SESSIONS_FILE, {"active": {}}).get("active", {})
     fresh = {sid: s for sid, s in sessions.items() if s.get("last_seen", 0) > time.time() - 4*3600}
     print(f"active sessions: {len(fresh)} (last 4h)  (run `claudio sessions` for details)")
-    q = quant_mod.quant_settings()
-    print(f"quant:           {'ON' if q['enabled'] else 'off'}  tempo={q['bpm']} bpm  grid={q['grid']} beats")
     print(f"event log:       {LOGS / 'event.log'}")
 
 # ---------- presets ----------
@@ -714,14 +606,8 @@ def cmd_preset(args):
         cfg = load_config()
         cfg["preset"] = name
         cfg.pop("master_gain", None)
-        cfg.pop("drone_gain", None)
         save_config(cfg)
         print(f"active preset → {name}")
-        if drone_pid():
-            print("(stopping drone — preset changed)"); cmd_stop()
-        preset = load_preset(name)
-        if preset and preset.get("drone"):
-            print("(starting drone for new preset)"); cmd_start()
         return
     print(f"unknown preset subcommand: {args[0]}")
 
@@ -742,10 +628,10 @@ def cmd_reset(args):
         print("This will:")
         print(f"  · restore preset.json for ALL presets from preset.default.json")
         print(f"  · rewrite config.json to shipped defaults "
-              f"(preset={DEFAULT_PRESET}, drone_gain=0.0, chords=pop on, "
-              f"volume follows the preset)")
+              f"(preset={DEFAULT_PRESET}; volume, key, chords, scale and bed "
+              f"settings go back to defaults)")
         print(f"  · clear session pins (sessions.json) and cwd rules (rules.json)")
-        print(f"  · NOT touch installed hooks, samples, recordings, or logs")
+        print(f"  · NOT touch rendered samples or logs")
         print()
         print("Re-run with --yes to confirm: claudio reset --yes")
         return
@@ -759,12 +645,6 @@ def cmd_reset(args):
     if SESSIONS_FILE.exists(): SESSIONS_FILE.unlink()
     if RULES_FILE.exists(): RULES_FILE.unlink()
     print(f"session pins + cwd rules cleared")
-    # bounce drone
-    if drone_pid():
-        cmd_stop()
-    preset = load_preset(DEFAULT_PRESET)
-    if preset and preset.get("drone"):
-        cmd_start()
     print()
     print(f"✓ reset complete — active preset: {DEFAULT_PRESET}")
 
@@ -1104,12 +984,6 @@ def cmd_volume(v):
     save_config(cfg)
     print(f"master_gain = {cfg['master_gain']}")
 
-def cmd_drone_volume(v):
-    cfg = load_config()
-    cfg["drone_gain"] = max(0.0, min(1.0, float(v)))
-    save_config(cfg)
-    print(f"drone_gain = {cfg['drone_gain']} (restart drone to apply)")
-
 # ---------- regen ----------
 
 def cmd_regen(args):
@@ -1179,84 +1053,6 @@ def cmd_test(voice=None):
         fire_event(p)
         time.sleep(2.5)
     print("done.")
-
-# ---------- replay / quant ----------
-
-def _timeline_ids():
-    d = timeline_mod.TIMELINE
-    if not d.exists():
-        return []
-    # snapshot (stem, mtime) defensively — event.py prunes idle-session files on
-    # every hook, so a file can vanish between glob and stat.
-    pairs = []
-    for p in d.glob("*.ndjson"):
-        try:
-            pairs.append((p.stem, p.stat().st_mtime))
-        except OSError:
-            pass
-    pairs.sort(key=lambda t: t[1], reverse=True)
-    return [s for s, _ in pairs]
-
-
-def cmd_replay(args):
-    """Replay a captured session ('mini-track') through a preset — re-runs your
-    actual workflow as music. Always-on capture means any recent session works."""
-    if args and args[0] in ("stop", "halt"):
-        replay_mod.stop_running(); print("replay stopped"); return
-    if args and args[0] == "export":
-        if len(args) < 2:
-            print("usage: claudio replay export <session_id|latest> [label]"); return
-        sid = _timeline_ids()[0] if args[1] == "latest" and _timeline_ids() else args[1]
-        base = timeline_mod.export_score(sid, args[2] if len(args) > 2 else None)
-        print(f"exported recordings/{base}.score.json (tiny + shareable)" if base else "no timeline for that session")
-        return
-    if not args or args[0] in ("list", "ls"):
-        ids = _timeline_ids()
-        if not ids:
-            print("(no sessions captured yet — they record automatically as you work)")
-            return
-        print(f"{'session':<14} {'events':>7}  {'length':>7}  busiest")
-        for sid in ids:
-            s = timeline_mod.summary(sid)
-            if not s: continue
-            bars = "".join("▁▂▃▄▅▆▇█"[min(7, int(v / (s['peak'] or 1) * 7))] for v in s["density"][::max(1, len(s["density"]) // 24)])
-            print(f"{sid[:13]:<14} {s['count']:>7}  {s['duration']:>6.0f}s  {bars}")
-        print("\nreplay one:  claudio replay <session_id|latest> [--preset X] [--tempo 1] [--loop] [--render]")
-        return
-
-    sid = args[0]
-    rest = args[1:]
-    if sid == "latest":
-        ids = _timeline_ids()
-        if not ids: print("(no sessions captured yet)"); return
-        sid = ids[0]
-    preset = None; tempo = 1.0; loop = False; render = False; max_gap = 2.5
-    i = 0
-    while i < len(rest):
-        a = rest[i]
-        if a == "--preset" and i + 1 < len(rest): preset = rest[i + 1]; i += 2
-        elif a == "--tempo" and i + 1 < len(rest): tempo = float(rest[i + 1]); i += 2
-        elif a == "--max-gap" and i + 1 < len(rest): max_gap = float(rest[i + 1]); i += 2
-        elif a == "--loop": loop = True; i += 1
-        elif a in ("--render", "--wav"): render = True; i += 1
-        else: i += 1
-    s = timeline_mod.read_session(sid)
-    if not s or not s.get("events"):
-        print(f"no timeline for session '{sid}'. try: claudio replay list"); return
-    preset = preset or active_preset_name()
-    dur = timeline_mod.replay_duration(s["events"], tempo, max_gap)
-    print(f"▶ replaying session {sid[:12]} through '{preset}'  "
-          f"({s['count']} events · ~{dur:.0f}s{' · LOOP' if loop else ''})")
-    if render:
-        secs = max(1, min(300, int(dur) + 2))
-        (STATE / "recording").mkdir(parents=True, exist_ok=True)
-        audio.spawn_python(str(HERE / "record.py"), ["run", str(secs)], detached=True)  # absolute: claudio runs from any cwd
-        print(f"  ● rendering to a WAV in recordings/ ({secs}s)")
-        time.sleep(0.3)
-    print("  (Ctrl-C to stop)\n")
-    replay_mod.run_score(sid, preset, tempo=tempo, loop=loop, max_gap=max_gap)
-    print("done.")
-
 
 def cmd_bed(args):
     """Backing bed control (bed.py). The receiver's mixer reads config each
@@ -1432,59 +1228,6 @@ def cmd_weather(args):
         print("bed hears: " + "  ".join(f"{k} {v:.2f}" for k, v in eased.items()))
 
 
-def _print_quant():
-    q = quant_mod.quant_settings()
-    state = "ON" if q["enabled"] else "off"
-    print(f"quant: {state}  tempo={q['bpm']} bpm  grid={q['grid']} beats")
-
-
-def cmd_quant(args):
-    if not args or args[0] in ("status", "show"):
-        _print_quant(); return
-    sub = args[0]
-    if sub == "on":
-        quant_mod.set_quant(enabled=True);  _print_quant(); return
-    if sub == "off":
-        quant_mod.set_quant(enabled=False); _print_quant(); return
-    if sub == "toggle":
-        cur = quant_mod.quant_settings()["enabled"]
-        quant_mod.set_quant(enabled=not cur); _print_quant(); return
-    print(f"unknown quant subcommand: {sub}")
-
-
-def cmd_tempo(args):
-    if not args:
-        _print_quant(); return
-    try:
-        bpm = float(args[0])
-    except ValueError:
-        print("usage: claudio tempo <bpm>"); return
-    quant_mod.set_quant(bpm=bpm)
-    _print_quant()
-
-
-def cmd_grid(args):
-    if not args:
-        _print_quant(); return
-    aliases = {
-        "quarter": 1.0, "q": 1.0, "1/4": 1.0,
-        "8th": 0.5, "eighth": 0.5, "1/8": 0.5,
-        "16th": 0.25, "sixteenth": 0.25, "1/16": 0.25,
-        "32nd": 0.125, "1/32": 0.125,
-        "half": 2.0, "1/2": 2.0,
-    }
-    raw = args[0]
-    if raw in aliases:
-        grid = aliases[raw]
-    else:
-        try: grid = float(raw)
-        except ValueError:
-            print("usage: claudio grid <0.25|0.5|1.0|16th|8th|quarter|...>")
-            return
-    quant_mod.set_quant(grid=grid)
-    _print_quant()
-
-
 # ---------- scale override ----------
 
 def _scale_names():
@@ -1539,7 +1282,7 @@ def _clamp_root(v):
 
 def cmd_root(args):
     """Set the global live transpose off A (the rendered root, A4 = 440 Hz). Re-keys
-    every voice (and the drone) instantly, no re-render. The web 🎤 Listen mode
+    every voice (and the idle nudge) instantly, no re-render. The web 🎤 Listen mode
     drives this from your mic. Usage: claudio root <note|±semitones|off|show>."""
     if not args or args[0] in ("show", "status", "current"):
         off = _clamp_root(room_state.effective(load_config()).get("root_offset", 0))
@@ -1734,7 +1477,7 @@ def cmd_demo(args):
     clear_mioi(pname)
     started = time.time()
     for ev, tool, gap, label in _DEMO_SCRIPT:
-        # Resolve the voice this event will pick — used for the timeline label
+        # Resolve the voice this event will pick — used for the printed label
         # AND for pre-clearing MIOI on long-cooldown voices so they actually fire.
         from importlib.util import spec_from_file_location, module_from_spec
         spec = spec_from_file_location("event_mod", str(HERE / "event.py"))
@@ -1844,16 +1587,10 @@ def cmd_status_line(args):
     print(" │ ".join(pieces))
 
 
-# ---------- tune (TUI) ----------
-
-def cmd_tune():
-    # exec so curses gets a clean tty handoff (spawn-and-exit on Windows)
-    audio.exec_python(TUNE_PATH)
-
 # ---------- web UI ----------
 
 def cmd_web(args):
-    """Launch the browser control panel (pure-stdlib local server)."""
+    """Open the local status page (pure-stdlib server, loopback only)."""
     web = str(HERE / "webui.py")
     port = "8788"; do_open = True
     rest = []
@@ -1864,73 +1601,6 @@ def cmd_web(args):
     if do_open: args.append("--open")
     audio.exec_python(web, args)
 
-# ---------- support ----------
-
-def cmd_record(args):
-    import record as rec
-    args = list(args)
-    drone = False
-    for f in ("--drone", "-d", "drone"):
-        if f in args:
-            drone = True
-            args = [a for a in args if a != f]
-    sub = args[0] if args else None
-    if sub in ("stop", "end", "finish"):
-        m = rec.stop()
-        print("⏹  Stopping & saving the current recording…" if m else "Nothing is recording.")
-        return
-    if sub in ("status", "show"):
-        s = rec.status()
-        if s["active"]:
-            print(f"🔴 recording — {s['remaining']}s left, {s['events']} sound(s) captured")
-        else:
-            print("Not recording.")
-        recs = s.get("recordings", [])
-        if recs:
-            print(f"recordings/ ({len(recs)}):")
-            for r in recs[:10]:
-                print(f"  {r['name']}  ({r['size'] // 1024} KB)")
-        return
-    if sub in ("list", "ls"):
-        recs = rec.list_recordings()
-        if not recs:
-            print("No recordings yet — try:  claudio record")
-            return
-        for r in recs:
-            print(f"  recordings/{r['name']}  ({r['size'] // 1024} KB)")
-        return
-    if rec.is_active():
-        print("A recording is already running. `claudio record stop` to finish it.")
-        return
-    secs = rec.DEFAULT_SECS
-    if sub is not None:
-        try:
-            secs = int(sub)
-        except ValueError:
-            print(f"usage: claudio record [seconds|stop|status|list]  "
-                  f"(default {rec.DEFAULT_SECS}s, max {rec.MAX_SECS}s)")
-            return
-    secs = max(1, min(rec.MAX_SECS, secs))
-    drone_note = "  🌫️ drone bed: on (fades in/out)" if drone else ""
-    print(f"🔴 Recording up to {secs}s of Claudio — go drive your agent sessions. "
-          f"Ctrl-C to stop early.{drone_note}\n")
-    def prog(rem, n):
-        sys.stdout.write(f"\r   ⏺  {rem:5.1f}s left  ·  {n} sound{'s' if n != 1 else ''} captured    ")
-        sys.stdout.flush()
-    res = rec.run(secs, src="cli", on_progress=prog, drone=drone)
-    sys.stdout.write("\r" + " " * 64 + "\r")
-    if not res or (res.get("events", 0) == 0 and not res.get("drone")):
-        print("…no sounds were captured. Make sure claudio is ON and a session was active.")
-        return
-    extra = " + drone" if res.get("drone") else ""
-    print(f"✅ Saved a {res['seconds']}s clip · {res['events']} sounds{extra}")
-    print(f"   🎧  {res['wav']}")
-    if res.get("m4a"):
-        print(f"   📦  {res['m4a']}   ← small file, easy to share")
-    print()
-    print("   🎙️  Love how your sessions sound? Share the clip (post it with the preset")
-    print("       name) so others can hear it — the more sounds people share, the better.")
-
 # ---------- main ----------
 
 def main(argv):
@@ -1939,9 +1609,6 @@ def main(argv):
     if not argv: argv = ["status"]
     cmd = argv[0]; args = argv[1:]
     if   cmd == "setup":                sys.exit(cmd_setup(args))
-    elif cmd == "start":                cmd_start()
-    elif cmd == "stop":                 cmd_stop()
-    elif cmd == "drone":                cmd_drone(args)
     elif cmd == "otel":                 cmd_otel(args)
     elif cmd in ("doctor", "check"):    sys.exit(cmd_doctor(args))
     elif cmd == "migrate":              cmd_migrate(args)
@@ -1949,7 +1616,6 @@ def main(argv):
     elif cmd == "status":               cmd_status()
     elif cmd == "test":                 cmd_test(args[0] if args else None)
     elif cmd == "volume" and args:      cmd_volume(args[0])
-    elif cmd == "drone-volume" and args:cmd_drone_volume(args[0])
     elif cmd == "preset":               sys.exit(cmd_preset(args) or 0)
     elif cmd == "regen":                cmd_regen(args)
     elif cmd == "sessions":             cmd_sessions()
@@ -1960,7 +1626,6 @@ def main(argv):
     elif cmd == "map":                  cmd_map(args)
     elif cmd == "mute":                 cmd_mute(args)
     elif cmd == "unmute":               cmd_unmute(args)
-    elif cmd == "tune":                 cmd_tune()
     elif cmd in ("web", "ui"):          cmd_web(args)
     elif cmd == "off":                  cmd_off()
     elif cmd == "on":                   cmd_on()
@@ -1973,14 +1638,9 @@ def main(argv):
     elif cmd in ("root", "key"):        cmd_root(args)
     elif cmd in ("chords", "progression", "prog"): cmd_chords(args)
     elif cmd == "event":                cmd_event(args)
-    elif cmd in ("replay", "session-replay"): cmd_replay(args)
     elif cmd == "bed":                  cmd_bed(args)
     elif cmd == "daylight":             cmd_daylight(args)
     elif cmd == "weather":              cmd_weather(args)
-    elif cmd == "quant":                cmd_quant(args)
-    elif cmd == "tempo":                cmd_tempo(args)
-    elif cmd == "grid":                 cmd_grid(args)
-    elif cmd in ("record", "rec"):      cmd_record(args)
     else:
         print(__doc__)
 

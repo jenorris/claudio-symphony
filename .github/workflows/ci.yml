@@ -78,7 +78,7 @@ jobs:
       - name: No process POSIX-isms outside audio.py
         run: |
           if grep -nE '/usr/bin/afplay|/bin/sh|pkill|start_new_session|/usr/bin/open|/usr/bin/env|os\.execvp|os\.kill' \
-               event.py cli.py drone.py webui.py tune.py | grep -vE '^[^:]+:[0-9]+:#!'; then
+               event.py cli.py nudge.py webui.py | grep -vE '^[^:]+:[0-9]+:#!'; then
             echo "::error::A macOS/POSIX-only primitive leaked outside audio.py (see matches above)."
             exit 1
           fi

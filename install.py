@@ -9,9 +9,9 @@ Run from a fresh clone:
 This will:
   1. Verify dependencies (Python 3, numpy, and an audio player for your OS).
   2. Render samples for every preset under presets/.
-  3. Write a starter config.json (preset=whittle, pop chord cycle on,
-     drone 0.0) unless one already exists.
-  4. Print the next steps (OTel receiver / start / tune).
+  3. Write a starter config.json (preset=whittle, pop chord cycle on)
+     unless one already exists.
+  4. Print the next steps (OTel receiver / web console).
 
 Re-run any time to regenerate samples (existing samples are overwritten).
 """
@@ -29,8 +29,7 @@ PRESETS = paths.BUILTIN_PRESETS_DIR
 CONFIG = paths.CONFIG_FILE
 
 # Shipped defaults mirror the curator's working setup: whittle as the default
-# preset (volume follows the preset), drone fully off, quant primed but
-# disabled, and the pop chord cycle (A E F#m D) on. The dict lives in
+# preset (volume follows the preset), quant primed but disabled, and the pop chord cycle (A E F#m D) on. The dict lives in
 # config_store so hooks, CLI, web, and installer can't drift.
 DEFAULT_CONFIG = config_store.DEFAULT_CONFIG
 
@@ -99,7 +98,6 @@ if CONFIG.exists():
 else:
     config_store.save(DEFAULT_CONFIG, CONFIG)
     print(f"  wrote {CONFIG.name} with preset={DEFAULT_CONFIG['preset']}, "
-          f"drone_gain={DEFAULT_CONFIG['drone_gain']}, "
           f"chords=pop (A E F#m D)")
 
 claudio = HERE / "bin" / ("claudio.cmd" if sys.platform.startswith("win") else "claudio")
@@ -111,14 +109,8 @@ print()
 print("  Start the OTLP receiver and point your collector at it (README § OpenTelemetry input):")
 print(f"    {claudio} otel start        # macOS login service: {claudio} otel install")
 print()
-print(f"  Start the drone (cathedral preset has a continuous bed):")
-print(f"    {claudio} start")
-print()
 print(f"  Open the web console (tune everything, browse presets):")
 print(f"    {claudio} web")
-print()
-print(f"  Or the terminal tuner:")
-print(f"    {claudio} tune")
 print()
 print(f"  See all options:")
 print(f"    {claudio}")

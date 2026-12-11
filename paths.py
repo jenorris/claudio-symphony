@@ -189,7 +189,7 @@ def migrate_legacy(*, include_large=False):
 
 
 def startup():
-    """Run once by each entry point (CLI, receiver, hook, drone, web): copy
+    """Run once by each entry point (CLI, receiver, hook, web): copy
     small legacy files into the current layout if that has not happened yet.
     Importing this module only creates the directories; it never moves data."""
     if not migration_status()["small_complete"]:

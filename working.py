@@ -8,8 +8,6 @@ ends on Stop/SessionEnd; a permission prompt or notification pauses it because
 the agent is waiting on you) and fills quiet stretches:
 
 - "echo":  replay the session's last sound, quieter each time, with growing gaps.
-- "drone": hold the active preset's drone bed while any session is working.
-- "both":  echo and drone.
 - "off":   nothing.
 
 Paging, independent of the mode: a session that is waiting on you (a
@@ -21,7 +19,7 @@ little more insistent, until the session does anything else or
 (an extra note says "more than one"). `page_first_s` 0 turns paging off.
 
 Independently of the mode (except "off"), when every session has gone quiet for
-`nudge_after_s`, the drone bed swells once from silence to `nudge_gain` and
+`nudge_after_s`, a drone sample swells once from silence to `nudge_gain` and
 back over `nudge_s` seconds: a nudge to get back to work, not a bed that
 lingers. If the quiet goes on, it builds: up to `nudge_repeats` more swells,
 each gap `nudge_growth` times longer, each a fourth lower and quieter. It
@@ -49,7 +47,7 @@ REFRESH_ONLY = frozenset({"SubagentStop", "PreCompact", "PostCompact", "SessionS
 ECHO_EVENTS = frozenset({"PreToolUse", "PostToolUse", "PostToolUseFailure"})
 # Tools that stop and ask you something: their start means "waiting on you".
 ASK_TOOLS = frozenset({"AskUserQuestion", "ExitPlanMode"})
-MODES = ("echo", "drone", "both", "off")
+MODES = ("echo", "off")
 
 DEFAULTS = {
     "mode": "echo",
@@ -60,7 +58,6 @@ DEFAULTS = {
     "echo_decay": 0.8,       # each later echo is this much quieter...
     "min_gain": 0.06,        # ...down to this
     "give_up_s": 300.0,      # quiet this long: assume the turn died, stop
-    "drone_linger_s": 10.0,  # keep the drone this long after the last session idles
     "nudge_after_s": 180.0,  # all sessions quiet this long: one drone swell (0 = off)
     "nudge_gain": 0.1,       # peak gain of the swell
     "nudge_s": 12.0,         # swell length, silence -> peak -> silence
@@ -125,15 +122,10 @@ def waits_on_you(span):
 class WorkTracker:
     """Thread-safe. observe() from the receiver, tick() from a timer thread."""
 
-    def __init__(self, cfg, play_echo, drone_on=None, drone_off=None, clock=time.time,
-                 play_nudge=None, drone_alive=None, play_page=None, state_file=None):
+    def __init__(self, cfg, play_echo, clock=time.time,
+                 play_nudge=None, play_page=None, state_file=None):
         self.s = settings(cfg)
         self.play_echo = play_echo          # (span, gain) -> None
-        self.drone_on = drone_on or (lambda: None)
-        self.drone_off = drone_off or (lambda: None)
-        # The drone exits on its own (mute, preset change, idle). Without this
-        # check the tracker would think it still runs and never restart it.
-        self.drone_alive = drone_alive or (lambda: True)
         self.play_nudge = play_nudge or (lambda gain, seconds, step: None)
         self.nudge_armed = False            # set by activity, spent by the swells
         self.nudge_step = 0                 # swells played this quiet stretch
@@ -148,7 +140,6 @@ class WorkTracker:
         self.last_page = 0.0
         self.pages = 0
         self.lock = threading.Lock()
-        self.drone_running = False
         self.idle_since = clock()
         self.echoes = 0
 
@@ -195,7 +186,7 @@ class WorkTracker:
         is not waiting on you, so its page stops."""
         with self.lock:
             self.waiting.pop(span.session, None)
-        if self.mode not in ("echo", "both"):
+        if self.mode != "echo":
             return
         now = self.clock()
         with self.lock:
@@ -304,21 +295,13 @@ class WorkTracker:
                 self.nudge_due = idle_for + wait
                 if self.nudge_step > int(self.s["nudge_repeats"]):
                     self.nudge_armed = False
-        if self.mode in ("echo", "both"):
+        if self.mode == "echo":
             for span, gain in due:
                 try:
                     self.play_echo(span, gain)
                     self.echoes += 1
                 except Exception:
                     pass
-        if self.mode in ("drone", "both"):
-            if self.drone_running and not self.drone_alive():
-                self.drone_running = False
-            if any_busy and not self.drone_running:
-                self.drone_running = bool(self.drone_on())
-            elif not any_busy and self.drone_running and idle_for >= self.s["drone_linger_s"]:
-                self.drone_off()
-                self.drone_running = False
         if nudge:
             try:
                 self.play_nudge(self.s["nudge_gain"] * 0.8 ** step, self.s["nudge_s"], step)

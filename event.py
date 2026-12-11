@@ -16,14 +16,13 @@ MIOI rate-limiting + pressure accumulation, and launches the audio backend
 
 Always exits 0.
 """
-import sys, os, json, time, fnmatch, random, re
+import sys, json, time, fnmatch, random, re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import quant as quant_mod  # noqa: E402  (sibling module, must come after sys.path)
 import audio  # noqa: E402  (cross-platform playback backend; same path insert)
-import timeline as timeline_mod  # noqa: E402  (owns the timeline dir + safe_sid; reader must match this writer)
 import hook_events  # noqa: E402  (normalizes Claude/Codex/Gemini lifecycle names)
 import hook_adapter  # noqa: E402  (adapter: agent hook payloads → SpanEvent)
 import spans  # noqa: E402  (the normalized event the engine consumes)
@@ -44,8 +43,6 @@ SESSIONS_FILE = paths.SESSIONS_FILE
 RULES_FILE = paths.RULES_FILE
 RENDER_WORKER = HERE / "render_worker.py"
 LOG = LOGS / "event.log"
-TIMELINE = timeline_mod.TIMELINE                      # shared with timeline.py so writer/reader can't drift
-TIMELINE_MAX_EVENTS = 20000                          # cap a marathon session's file growth
 STATE.mkdir(exist_ok=True); LOGS.mkdir(exist_ok=True)
 
 # Out-of-box config lives in config_store so hooks, CLI, web, and installer
@@ -58,32 +55,6 @@ def log(msg):
         stateio.rotate(LOG)
         with LOG.open("a") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
-    except Exception:
-        pass
-
-# ---------- session timeline capture (symbolic; audio capture lives in audio.py) ----------
-
-def _timeline_log(session, event, tool, fail):
-    """Always-on: append one compact line per handled event to this session's
-    score. This is the cheap symbolic timeline (no audio) that powers replay,
-    the heavy-traffic sparkline, and shareable .score.json exports. One atomic
-    O_APPEND of a sub-PIPE_BUF line, so concurrent hook processes never clobber."""
-    sid = timeline_mod.safe_sid(session)
-    if not sid:
-        return
-    try:
-        TIMELINE.mkdir(parents=True, exist_ok=True)
-        f = TIMELINE / f"{sid}.ndjson"
-        try:
-            if f.exists() and f.stat().st_size > TIMELINE_MAX_EVENTS * 48:
-                return            # marathon session — stop growing the file
-        except Exception:
-            pass
-        rec = {"t": round(time.time(), 3), "e": event}
-        if tool: rec["tool"] = tool
-        if fail: rec["f"] = 1
-        with f.open("a") as fh:
-            fh.write(json.dumps(rec) + "\n")
     except Exception:
         pass
 
@@ -300,8 +271,6 @@ def update_session_record(session_id, cwd, event_name, resolved_preset, source, 
         for sid in list(active.keys()):
             if active[sid].get("last_seen", 0) < cutoff and sid != session_id:
                 del active[sid]
-                try: (TIMELINE / f"{timeline_mod.safe_sid(sid)}.ndjson").unlink()
-                except Exception: pass
         rec = active.setdefault(session_id, {})
         now = time.time()
         rec.setdefault("first_seen", now)
@@ -326,8 +295,8 @@ _SAMPLES_CACHE = {}   # (preset, voice_dir) -> (dir_mtime, [paths])
 
 def list_samples(preset_name, voice_dir):
     """Sorted .wav paths for a voice, memoized by the sample dir's mtime. The
-    per-hook process calls this once (negligible), but the jukebox/replay loops
-    call it per note — caching avoids re-scanning the directory every note.
+    per-hook process calls this once (negligible), but the long-running receiver
+    calls it per note — caching avoids re-scanning the directory every note.
     Keyed on dir mtime so adding/removing samples invalidates; a regen that
     rewrites same-named WAVs keeps paths valid (audio reads content at play time)."""
     d = preset_store.sample_asset(preset_name, str(voice_dir))
@@ -729,10 +698,7 @@ def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
     # the same call works on macOS, Linux, and Windows. The musical math
     # (rate from semitones, jitter, gain clamp, echo decay) is unchanged —
     # audio.play() reproduces it exactly, and on macOS emits the identical
-    # afplay argv this function used to build. Recording capture (when a
-    # `claudio record` window is open) lives in audio._spawn_one, so every
-    # tag="note" play — hook events, jukebox, and session replay — is mixed
-    # into the clip, just as it was when this function did the spawning.
+    # afplay argv this function used to build.
     gain_linear = room_state.note_gain(sample_path, gain_linear)
     audio.play(sample_path, gain_linear, shift_semitones=shift_semitones,
                delay_s=delay_s, rate_jitter=rate_jitter, echo=echo)
@@ -938,12 +904,6 @@ def handle_span(span, extra_delay_s=0.0, answer_to=None):
     except Exception:
         pass
 
-    # Always-on session score: a compact symbolic timeline of this session, so
-    # you can replay your whole workflow through any preset, spot the heavy
-    # traffic, and share a few-KB file instead of a WAV. (Audio capture for the
-    # WAV path stays separate, in play() → events.jsonl.)
-    _timeline_log(session, event, tool, span.failed)
-
     # Per-session scale override: lets the user pin a different scale (e.g.
     # A_lydian when the active preset is meadow) for one session without
     # forking the whole preset. Filters pitched bag, overrides phrase_roots
@@ -1060,7 +1020,7 @@ def event_gain(event_name, cfg=None):
 def play_echo(span, gain_scale):
     """Quiet replay of a session's last event while it is still working (see
     working.py). Same preset and voice as the real event, scaled down, with no
-    session-record, counter or timeline side effects: an echo is not activity."""
+    session-record or counter side effects: an echo is not activity."""
     if room_state.muted():
         return
     preset_name, source = resolve_preset(span.session, span.cwd, span)
@@ -1092,8 +1052,8 @@ def play_page(span, gain_scale, waiting=1):
     """Page the operator: a session is waiting on you. Plays the room's alert
     voice (the Notification mapping of the session's preset; the lead kit in
     a room) as a short rising figure over the live chord, plus a fourth note
-    when more than one session waits. Not activity: no session records,
-    counters or timeline."""
+    when more than one session waits. Not activity: no session records or
+    counters."""
     if room_state.muted():
         return
     preset_name, source = resolve_preset(span.session, span.cwd, span)
