@@ -12,7 +12,8 @@ Every decision lives in a small, pure, tested table in code. This page shows tho
 | [`daypart.py`](../daypart.py) | time-of-day families, material, register, chord length | `tests/test_orchestra.py` |
 | [`room_state.py`](../room_state.py) | one resolver for mute, volume, key, harmony | `tests/test_room_matrix.py` |
 | [`bed.py`](../bed.py) | the backing bed: generated chord layers, the attention track, the streaming mixer | `tests/test_bed.py` |
-| [`working.py`](../working.py) | echoes for ongoing work, the idle nudge, paging when a session waits on you | `tests/test_working.py`, `tests/test_paging.py` |
+| [`working.py`](../working.py) | echoes for ongoing work, when to nudge, paging when a session waits on you | `tests/test_working.py`, `tests/test_paging.py` |
+| [`nudge.py`](../nudge.py) | the idle nudge: when every session has gone quiet, a swell of the preset's drone sample, alternating tonic and dominant if the quiet goes on | `tests/test_working.py` |
 | [`event.py`](../event.py) | the play path: preset → voice → pitch → gain → player | across all suites |
 
 ## The path of one note
@@ -58,7 +59,7 @@ A room is one **family** of similar presets. The day part chooses the family (se
 
 - **Anchor.** The day of the year picks the anchor (`day % len(family)`), so the same family leads with a different instrument on different days.
 - **When the family changes.** A new day part takes over only after `QUIET_SWITCH_S` (120 s) with no room events, so a change never lands mid-phrase. Back-to-back sessions keep the room as it is.
-- **Next room.** The console's **Next room** button opens the next family in `order` and holds it until the day part turns.
+- **Next room.** The status page's **Next room** button (`claudio web`) opens the next family in `order` and holds it until the day part turns.
 - **Overrides.** `rooms.json` in the config directory can replace `order`, `families` or `dayparts`, for example `{"dayparts": {"night": ["keys"]}}`.
 
 > [!NOTE]
@@ -159,12 +160,12 @@ The conductor runs inside the receiver. It reads every event (the fast layer) an
 |---|---|---|
 | EVENT | a prompt opens on the chord root | cadence `open` |
 | EVENT | a turn ends on the fifth while things are going wrong | cadence `half` |
-| EVENT | a turn ends home on the tonic | cadence `home` |
+| EVENT | a turn ends on the tonic | cadence `home` |
 | EVENT | each tool walks its own motif | motif (tool, step, session degree, day-part register) |
 | HARMONY | trouble holds the dominant (E) until the work resolves | chord override V |
 | HARMONY | when it resolves, the room lands on the tonic for one chord | chord override I, then the progression restarts there |
 
-**Motifs.** Each common tool owns a three-note shape over the scale. Under a bare chord it walks the A pentatonic. Repeat calls sequence the shape a step higher, then return. Each **session** starts the shape on its own scale degree (0–4, from a hash of its id), so two sessions on one instrument still sound distinct while the tool stays recognisable. The **day part** leans the whole motif up or down by a sixth of the pool.
+**Motifs.** Each common tool owns a three-note shape over the scale. Under a bare chord it walks a five-note scale so the shape survives: the A major pentatonic when the chord belongs to A major, else the A minor pentatonic (so Am, F, C and G never meet a C♯ or an F♯). Repeat calls sequence the shape a step higher, then return. Each **session** starts the shape on its own scale degree (0–4, from a hash of its id), so two sessions on one instrument still sound distinct while the tool stays recognisable. The **day part** leans the whole motif up or down by a sixth of the pool.
 
 | Tool | Shape (pool steps) |
 |---|---|
@@ -194,7 +195,7 @@ Each section picks a mood, a key and material:
 
 | Mood | When | Key (root offset from A) | Material |
 |---|---|---|---|
-| dark | tension ≥ 0.4 | the relative minor (−3) | andalusian or lofi; aeolian, dorian or minor pentatonic |
+| dark | tension ≥ 0.4 | A (0), turned to A minor: the parallel minor on the same tonic | the Andalusian progression (Am G F E); Aeolian, Dorian or minor pentatonic |
 | bright | tension < 0.1 and no failures | orbit I, V, I, IV (0, −5, 0, +5) | the day part's |
 | neutral | otherwise | orbit I, V, I, IV | the day part's |
 
@@ -213,7 +214,7 @@ A new chord length starts only at a chord boundary, so no chord is cut short.
 
 ## The day
 
-The day follows an arousal arc. The basis is the music-psychology findings on emotion and musical structure (the Gabrielsson & Lindström review): brighter modes, a higher register and faster harmonic rhythm read as alert and positive, while Dorian, the minor pentatonic, a lower register and slower chords read as calm.
+The day follows an arousal arc: brighter modes, a higher register and faster harmonic rhythm in the morning; minor-leaning modes, a lower register and slower chords at night. The music-psychology literature on emotion and musical structure (for example the Gabrielsson & Lindström review) supports the broad strokes: major mode, higher pitch and faster tempo tend to be heard as brighter and more active, minor mode, lower pitch and slower tempo as calmer or sadder. The choice of individual modes (Lydian in the morning, Dorian in the evening) is a design choice, not a finding from that research.
 
 | Part | Starts (sun) | Families | Progressions | Scales | Register | Chord length |
 |---|---|---|---|---|---|---|
@@ -267,15 +268,15 @@ flowchart LR
 
 ### The song
 
-The bed plays a **16-bar song in AABA form**, and the loop is the whole song, so the harmony moves inside it the way a game's area theme does. A is the day's progression, one chord per bar (two per bar for the eight-chord canon); B is a bridge that contrasts and turns back toward the tonic:
+The bed plays a **16-bar song in AABA form**, and the loop is the whole song, so the harmony moves inside it the way a game's area theme does. A is the day's progression, one chord per bar (two per bar for the eight-chord canon); B is a bridge that moves off the chord A ended on and closes on the chord a fifth above A's first chord, so the return to A falls by a fifth:
 
 | Progression | A (bars 1–4, 5–8, 13–16) | B (bars 9–12) |
 |---|---|---|
-| pop | A · E · F♯m · D | D · E · C♯m · F♯m |
+| pop | A · E · F♯m · D | F♯m · C♯m · D · E |
 | doo-wop | A · F♯m · D · E | D · E · C♯m · E |
-| lofi | Bm · E · A · F♯m | D · C♯m · Bm · E |
+| lofi | Bm · E · A · F♯m | D · E · C♯m · F♯m |
 | canon | A E · F♯m C♯m · D A · D E | D · C♯m · Bm · E |
-| andalusian | Am · G · F · E | F · G · Am · E |
+| andalusian | Am · G · F · E | C · G · Dm · E |
 
 | Style | Progressions (the day of the year picks one) |
 |---|---|
@@ -284,17 +285,26 @@ The bed plays a **16-bar song in AABA form**, and the loop is the whole song, so
 | village | pop, doo-wop, canon |
 | ambient, pulse | the day part's (`daypart.PROFILES`) |
 
-A progression you hold yourself (`claudio chords …`) becomes A, with its bridge. Everything sounds in the room key, so a key change re-renders the song a few steps up or down. While the conductor holds the dominant (or lands on the tonic), the bed crossfades to four bars of that chord and back.
+A progression you hold yourself (`claudio chords …`) becomes A, with its bridge. In a dark section every style plays the conductor's minor progression (the Andalusian) instead of its own. Everything sounds in the room key, so a key change re-renders the song a few steps up or down. While the conductor holds the dominant (or lands on the tonic), the bed crossfades to four bars of that chord and back; in a minor progression the tonic it lands on is Am, not A major.
 
 **The notes follow the bed's bar lines.** While the bed plays, `room_state.chord` takes the chord from the bed's own clock (`Bed.label_at`), allowing for the 0.74 s the mixer runs ahead of the speakers. Every voice note, harmony and page lands in the bar it sounds in. When the bed is off or muted, the conductor's timed progression takes over as before.
 
-**The melody is a song too** (`song_melody`, in village, cafe and lofi). Each A phrase states a one-bar motif, repeats it a step lower over the next chord, moves freely for a bar, and cadences: the first A ends open (on the chord's 3rd or 5th), the second closed (on the tonic or the chord root). B is sparser and higher. The last A repeats the second. Strong beats land on chord tones. The melody is seeded by the date, the part, the style and the family, so **a day part plays the same tune all day**: you hear it each time the part comes round, and learn it.
+**The melody is a song too** (`song_melody`, in village, cafe and lofi). The four sections are A, A′, B and A″, phrased as two 8-bar periods so the tune breathes twice, not four times. Each A section states a one-bar motif, repeats it a step lower over the next chord (a sequence), and moves more freely for a bar:
+
+| Section | Last bar |
+|---|---|
+| A | keeps moving in short notes into a pickup to A′, with no rest |
+| A′ | the first rest: a long note on the chord's 5th or 3rd (never its root or the tonic), a pause that is not an ending |
+| B | sparser and higher; its last note leans back toward A (the chord's 3rd or 5th) |
+| A″ | A′ again, but the long note lands on the tonic when the closing chord contains it (else on the chord's root) |
+
+When a section's last bar changes chord at mid-bar, the long note stops at the change and a last note takes a tone of the new chord, so no note is held across a harmony it does not belong to. The song's harmony itself resolves on the loop's downbeat, when A comes round again. On the lofi progression, whose third bar is the tonic and fourth the vi, the rests move to that third bar and the fourth becomes a pickup. Strong beats land on chord tones. Ornaments are left out of A, so the tune is heard plain first, and grow on each return: grace notes (a scale neighbour, or in lofi a semitone slide from below) and, on long notes, turns (in village also mordents). Some notes in A's opening bars come an 8th early and tie over, the same in every A section. The melody is seeded by the date, the part, the style and the family, so **a day part plays the same tune all day**: you hear it each time the part comes round, and learn it.
 
 | Style | Melody rhythm | Pitches |
 |---|---|---|
 | village | bouncy 8th-note cells | the key's major pentatonic, MIDI 67–86 |
-| cafe | syncopated, off the beat | each bar's colour tones (3rd, 5th, 7th, 9th), MIDI 69–88 |
-| lofi | sparse, two or three notes a bar | each bar's chord tones and 9th, MIDI 64–81 |
+| cafe | syncopated, off the beat | each bar's jazz voicing (`lofi_chord`): 3rd, 5th, 7th and a tension from the song's scale, MIDI 69–88 |
+| lofi | sparse, two or three notes a bar | each bar's chord tones, plus the 9th when the song's scale has it, MIDI 64–81 |
 
 ### Layers
 
@@ -343,7 +353,7 @@ Lofi keeps the same harmony and attention track, with different layers:
 
 | Lofi trait | Setting (`bed.LOFI`) |
 |---|---|
-| Jazz chords | rootless 3-5-7-9 voicings: minor 7th on minor chords, dominant 7th on the key's V, major 7th otherwise (`lofi_chord`) |
+| Jazz chords | rootless voicings of 3rd, 5th, 7th and one tension, every added note taken from the song's own scale (`lofi_chord`, `song_scale`). The 7th: minor on minor chords; on major chords major when the scale has it, else dominant (so V is dominant without being told). The tension: the 9th when the scale has it, else the 11th on a minor chord, else the ♭9 on a dominant. In A major that gives Amaj9, Bm9, C♯m11, Dmaj9, E9, F♯m9; in the Andalusian, Am9, G9, Fmaj9, E7♭9 |
 | Swing | off 16ths land at 58% instead of 50%, plus ±6 ms of random drift |
 | Tempo | morning 84, midday 86, afternoon 82, evening 78, night 72 bpm |
 | Muffled top | circular low-pass at 3.4 kHz on the music and 5.2 kHz on the drums |
@@ -372,7 +382,7 @@ Pulse is minimalist music for deep focus, in the tradition of phase music: no tu
 | Layer | What it plays |
 |---|---|
 | motion | the cell: 10 notes in 16 sixteenths, always on the downbeat, on marimba, panned left |
-| phase | the twin: the same rhythm on the family's instrument (vibraphone for bells and keys, harp for strings, flute for air, an octave-up marimba for wood, sine for sparse), panned right, drifting live. It plays the key's major pentatonic rather than the chord: it runs up to 15 16ths ahead, across the bar line, and the pentatonic sits over every chord of the key |
+| phase | the twin: the same rhythm on the family's instrument (vibraphone for bells and keys, harp for strings, flute for air, an octave-up marimba for wood, sine for sparse), panned right, drifting live. It plays the key's major pentatonic rather than the chord: it runs up to 15 16ths ahead, across the bar line, and the pentatonic sits over most chords of the key |
 | pad | the chord pulsing in 8th notes, breathing louder and softer over 2 bars |
 | bass | one long swelling root note per 2 bars |
 
@@ -383,13 +393,12 @@ Pulse is minimalist music for deep focus, in the tradition of phase music: no tu
 | Phasing | the twin holds each offset for 3 loops (about 28 s), then crossfades to the next 16th over 1 loop; after 16 steps (about 10 minutes) it is back in unison. The offsets are whole 16ths, read at integer positions, so the pitch never bends |
 | Level | trim 1.1: with a bass swell per chord it measured 2.6 dB under ambient (it was 1.7 dB over with one bass note per two bars, trim 0.8) |
 
-Cafe is bossa nova, the sound of a coffee shop at lunch: straight 8ths (bossa is not swung), jazz colour in every chord, and a groove carried by the guitar rather than the drums.
+Cafe is bossa nova, the sound of a coffee shop at lunch: straight 8ths (bossa is not swung), jazz colour in every chord, and a groove carried by the guitar rather than the drums. It has no pad: it is a trio, and the guitar holds the chords.
 
 | Layer | What it plays |
 |---|---|
-| motion | a nylon-string guitar comping the bossa clave (8ths 1, 4, 7 of the first bar, 3 and 5 of the second), each chord a quick low-to-high roll of the rootless 3rd, 5th, 7th and 9th (`lofi_chord`), damped after a third of a second; panned left |
-| bass | an upright on root and fifth, with the bossa pickups: root on 1, fifth on the "and" of 2 and on 3, root on the "and" of 4 |
-| pad | the 7th chord held softly under everything, with the root below |
+| motion | a nylon-string guitar comping the bossa clave over two bars (8ths 1, 4 and 7 of the first bar, 3 and 6 of the second: the son clave with its last stroke an 8th late), each chord a quick low-to-high roll of the rootless jazz voicing (`lofi_chord`), damped after a third of a second; panned left |
+| bass | an upright on root and fifth, with the bossa pickups: root on 1, fifth on the "and" of 2 and on 3, the next bar's root on the "and" of 4 |
 | sparkle | the song's melody: long, syncopated notes through each bar's colour tones. Vibraphone for wood, bells and sparse, flute for air and strings, Rhodes for keys |
 | beat | brushes on every beat (sharper on 2 and 4) and a cross-stick rim click on the clave |
 
@@ -440,14 +449,14 @@ Around each day-part boundary (sunrise, golden hour and the rest; see [Following
 
 ### Weather
 
-With weather on (`claudio weather on`; off by default) the bed takes on the conditions outside. Every 30 minutes the receiver asks [Open-Meteo](https://open-meteo.com) (free, no key, no account) for the current conditions at the daylight location, rounded to 0.1° (about 10 km). That request is the only network call Claudio makes, and it carries nothing else.
+With weather on (`claudio weather on`; off by default) the bed takes on the conditions outside. Every 30 minutes the receiver asks [Open-Meteo](https://open-meteo.com) (free, no key, no account) for the current conditions at the daylight location, rounded to 0.1° (about 10 km), and nothing else. Claudio makes only two kinds of network request: this one, while weather is on, and the one-off SoundFont download when you run `claudio bed soundfont fetch` (see below). The status page (`claudio web`) is served from your machine and loads no external fonts or scripts.
 
 `weather.mood` turns the answer into four numbers, and the bed eases toward them with a 150 s time constant, so a shower arrives over about ten minutes rather than at the half hour:
 
 | Mood | From | What the bed does |
 |---|---|---|
 | wet 0–1 | drizzle 0.35–0.65, rain and showers 0.5–1.0 (WMO codes) | a `rain` texture: a band of hiss with a slow swell, fine patter and a few heavier drops; the drums soften (× 1 − 0.45 wet) |
-| snow 0–1 | snow 0.4–1.0, snow grains 0.3 | a `snow` texture: sparse high chimes on the key's root, 2nd and 5th (safe over every chord of the key) in a long reverb, over a faint hush; the drums and motion soften |
+| snow 0–1 | snow 0.4–1.0, snow grains 0.3 | a `snow` texture: sparse high chimes on the key's root, 2nd and 5th (they do not follow the chords) in a long reverb, over a faint hush; the drums and motion soften |
 | storm 0–1 | thunderstorm codes | the rain at full |
 | temp −1…1 | −10 °C and below reads fully cold, 26 °C and above fully warm, 8 °C neutral | **temperature as timbre**: a live tilt around 700 Hz. Cold lifts the highs 3 dB and thins the lows 2 dB, so winter air sounds crisp and glassy; warm does the reverse, round and dark. A 1.2 dB trim keeps the level even |
 
@@ -473,12 +482,12 @@ It is on whenever it is installed (`claudio bed soundfont off` returns to the bu
 | marimba | Marimba | pizz | Pizzicato Strings |
 | harp | Harp | glock | Glockenspiel |
 | flute | Flute | toy piano, bell | Celesta |
-| pad (ambient) | Warm Pad | pad (cafe) | Slow Strings |
-| sine (sparse) | New Age pad | pulse bass | Contrabass |
+| pad (ambient) | String Ensemble 1 | pulse bass | Contrabass |
+| sine (sparse) | Flute | | |
 
 The drums come from the bank's kits too, one kit per style, playing the same patterns: cafe the Brush kit (taps, swirls, a cross-stick on the clave), lofi the Jazz kit (kick, snare, hats with ghost notes, under the lofi low-pass and saturation, so it sounds like a dusty sampled kit), village Standard 1's shaker and wood block. The vinyl dust and the weather stay built in.
 
-**Tuning.** The app is tuned to A = 432 Hz (`synth.A4`); General MIDI banks play at 440, 31.8 cents sharp, enough to sound sour against the notes. Every pitched channel gets a master fine-tune (RPN 1) of −31.8 cents (`soundfont.TUNE_CENTS`). Measured at A4 afterwards: electric piano +0.7, vibraphone −0.6, nylon +2.7, flute +3.4 cents (slow strings read −11.5, the ensemble sample's own spread; it read 11 cents flat of 440 before too).
+**Tuning.** The app plays at concert pitch, A4 = 440 Hz (`synth.A4`), the pitch General MIDI banks are built for. Every pitched channel still gets a master fine-tune (RPN 1) of `soundfont.TUNE_CENTS`, computed from `synth.A4`; at 440 Hz it is 0 cents.
 
 **Seamless loops from a sampler.** The notes are written three times round; the middle pass is the loop, so tails ring in from the first pass and pickups lean in from the third. FluidSynth places events on 64-sample blocks, so each pass lands a few dozen frames differently (inaudible, but it broke a hard seam in the spike): the loop head is crossfaded over 50 ms from the take that really follows the loop end.
 
@@ -486,7 +495,7 @@ The drums come from the bank's kits too, one kit per style, playing the same pat
 
 ### Level and gating
 
-The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it out in about half a second and then closes the player. One SoX `play` process reads 16-bit stereo PCM from the mixer. If it dies, the mixer restarts it after 2 s; if it cannot start, the mixer retries every 30 s. Stems render on a separate thread (about 0.3 s for all four layers of a family), and the last 20 are cached as float16 (about 2.4 MB each).
+The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it out in about half a second and then closes the player. One SoX `play` process reads 16-bit stereo PCM from the mixer. If it dies, the mixer restarts it after 2 s; if it cannot start, the mixer retries every 30 s. Stems render on a separate thread (render times are in the evidence table below), and the last 16 are cached as float16 stereo (`CACHE_STEMS`; a 16-bar song stem is about 5–9 MB).
 
 | Setting (`config.json` → `bed`) | Default | Effect |
 |---|---|---|
@@ -498,7 +507,7 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 `claudio bed status` shows the style, the chord, each deck's style, family, tempo and blend weight, and each layer's level.
 
 > [!NOTE]
-> Recordings (`claudio record`) capture notes, not the bed. The bed needs numpy and SoX (`brew install sox`); without them the receiver runs without it.
+> The bed needs numpy and SoX (`brew install sox`); without them the receiver runs without it.
 
 ### Evidence: render, seams and level
 
@@ -574,7 +583,7 @@ The notes are 0.16 s apart and skip the per-voice rate limit, so all of them sou
 | `page_spacing_s` | 6 s | never two pages closer than this, room-wide |
 | `page_give_up_s` | 1800 s | stop paging a wait this old |
 
-One page covers every waiting session, and the oldest wait sets the schedule. Paging works in every work mode, including `off` (which only turns off echoes and the drone).
+One page covers every waiting session, and the oldest wait sets the schedule. Paging works in every work mode, including `off` (which only turns off echoes and the idle nudge).
 
 ### Evidence: the figure on real samples
 
@@ -676,7 +685,7 @@ Net: about +6 dB on turns and alerts, and +8 to +10 dB on tool events.
 | `config.json` | `master_gain` | overall level (0–1) |
 | `config.json` | `event_gain` | per-event level, overrides the loudness table (0–4) |
 | `config.json` | `conductor` | `enabled`, section timings, tension constants (see `conductor.DEFAULTS`) |
-| `config.json` | `root_offset`, `scale_override`, `progression` | hold the key or harmony yourself; the conductor leaves a held key alone |
+| `config.json` | `root_offset`, `scale_override`, `progression` | hold the key or harmony yourself; the conductor leaves a held key alone. A chord outranks a scale, so `claudio scale use` turns the chord cycle off |
 | `rooms.json` | `order`, `families`, `dayparts` | which presets form each family and which families each part uses |
 | `orchestra.py` | `LEVELS`, `COUNTER_PRE_AT`, `BELLS_AT` | how loud added parts are, and when they join |
 | `orchestra.py` | `ATTACK_S`, `RELEASE_S`, `RATE_FULL` | how fast the band swells and settles |

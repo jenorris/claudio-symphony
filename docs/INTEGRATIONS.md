@@ -11,8 +11,7 @@ Two adapters produce it:
 Claudio does not install hooks into agent settings. It does not ship a Claude
 Code or Codex plugin either. Wire your agents to OpenTelemetry, send their
 traces to a collector, and add Claudio as one exporter. Setup, mapping, volume
-guard and configuration are in the README:
-[OpenTelemetry input](../README.md#-opentelemetry-input).
+guard and configuration are in the [README](../README.md).
 
 ## OTLP receiver
 
@@ -47,7 +46,7 @@ printf '%s\n' '{
   "hook_event_name": "Stop",
   "session_id": "my-agent-session",
   "cwd": "/absolute/project/path"
-}' | /absolute/path/to/claudio-symphony/event.py --runtime generic
+}' | /absolute/path/to/claudio-symphony/event.py
 ```
 
 For tool events, add `tool_name` and, after execution, `tool_response`.
@@ -74,7 +73,8 @@ Gemini CLI and common tool names are normalized first:
 
 Tools map the same way (`read_file` → `Read`, `run_shell_command` → `Bash`,
 `apply_patch` → `Edit`, and so on). Unknown tools use the event's default
-voice. Unknown events are recorded but stay silent until mapped.
+voice. Unknown events still count as session activity but stay silent until
+mapped.
 
 ## Preset events
 
@@ -85,7 +85,7 @@ Notification, PreCompact, PostCompact
 ```
 
 Three fallbacks let older presets play newer events until you save an
-explicit mapping in the web console, TUI or CLI:
+explicit mapping with `claudio map <event>[:<tool>] <voice>`:
 
 - `PermissionRequest` uses `Notification`.
 - `SubagentStart` uses `SubagentStop`.

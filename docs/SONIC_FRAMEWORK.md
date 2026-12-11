@@ -1,5 +1,7 @@
 # Claudio Symphony — Sonic Framework
 
+> **Historical design brief.** This is the original upstream design brief, kept for history. The product has since moved past it: it now has tempo and a beat grid, a backing track that plays songs with a melody, a key that orbits I–V–I–IV, more scales and modes, and concert-pitch tuning (A4 = 440 Hz). Several of the brief's rules below ("no tempo", "no melodic hooks", "single tonal center") no longer hold. For current behaviour, read [Conducting](CONDUCTING.md).
+
 A composer's brief for an ambient generative system that sonifies the moment-to-moment life of coding-agent sessions. The performers are stochastic: tool calls, agent stops, file edits, shell commands, and sub-agent births and deaths across Codex, Claude Code, and Gemini CLI. Our job is to build an instrument and a tuning system such that *no matter what they play*, the room sounds beautiful.
 
 ---
@@ -31,10 +33,10 @@ The chosen lane sits between these: enough articulation to feel alive, enough wa
 
 **Scale: A Lydian, drone-anchored on A, with selective use of the natural overtone series above A1.**
 
-Pitch set (concert pitch, A = 440 Hz reference, but we tune the root to **A = 432 Hz** for a slightly softer, less-bright character that suits long listening):
+Pitch set (concert pitch, A4 = 440 Hz):
 
 ```
-A1   (root drone, ~54.0 Hz at 432-tuning)
+A1   (root drone, 55 Hz)
 A2   (octave drone)
 E3   (perfect fifth, sub-bass anchor)
 A3
@@ -57,9 +59,9 @@ E6
 
 **Why Lydian and not pentatonic or just-intonation drone?**
 
-Pentatonic was the obvious safe choice — every note pleasant against every other. But pentatonic in random combinations sounds *too* familiar, almost wind-chime cliché. Lydian retains pentatonic's consonance (no minor 2nds, no tritone *against the root*) while adding the #4, which gives an open, suspended, slightly mysterious quality. Think of it as pentatonic with two extra colors that don't clash.
+Pentatonic was the obvious safe choice — no semitones, so no two notes grind. But pentatonic in random combinations sounds *too* familiar, almost wind-chime cliché. A Lydian is the A major pentatonic (A B C# E F#) plus two notes, D# and G#. The D# is the #4, a tritone above the root; over a sustained A drone it is heard as an open, suspended shimmer rather than as a dissonance that must resolve. That colour is why Lydian was chosen.
 
-**Consonance guarantee:** Every interval in A Lydian against the A drone is consonant or pleasantly tense (the #4 sounds shimmery, not dissonant, when the root is droning under it). There are no half-step clashes against the tonic. Random subsets of these notes voiced simultaneously produce stacked-fourths and open-fifth voicings — the exact harmonic territory that ECM-era jazz and ambient music live in.
+**Consonance, with two caveats:** Against the A drone, every note of A Lydian is a consonance or a colour tone (2nd, 3rd, #4, 5th, 6th, 7th). But the scale is not clash-free: the two added notes each sit a semitone from a pentatonic note (D#–E and G#–A), so random subsets voiced together will sometimes produce minor 2nds (or major 7ths and minor 9ths when spread across octaves). Keep those two notes sparse, or out of the densest voices. Subsets without them produce stacked-fourths and open-fifth voicings — the harmonic territory that ECM-era jazz and ambient music live in.
 
 **Tuning detail:** The drone layer (A1, A2, E3) uses **strict 3:2 just-intonation** between root and fifth. The upper voices are equal-tempered for practical sample-library reasons, but the most prominent low overtones are pure, which gives the bed a "sitting" quality that equal-tempered drones lack.
 
@@ -159,7 +161,7 @@ The enemy of a 6-hour listen is recognition. Every layer must drift.
 - **Sample round-robin.** 8 velocity-layers × 4 round-robin samples per voice (32 samples per pitch, minimum). No two consecutive plucks sound mechanically identical.
 - **Slow filter LFO on Sub Drone.** A 90-second sine sweeps the cutoff between 400 Hz and 1.2 kHz. Imperceptible per-second, obvious over an hour.
 - **Pad chord rotation.** Low Pad Swell picks from 4 voicings (A-E-B, A-E-F#, A-C#-E, A-D#-F#-A) round-robin with shuffling.
-- **Time-of-day shading.** Morning (before 11): brighter EQ, more shimmer; afternoon: neutral; evening: low-pass slowly closes 1 kHz over the afternoon, warmer; night: drone drops to A0 octave below, bells become rarer.
+- **Time-of-day shading.** Morning (before 11): brighter EQ, more shimmer; afternoon: neutral; evening: low-pass slowly closes 1 kHz over the afternoon, warmer; night: drone drops an octave, bells become rarer. (An octave below the A1 drone is A0, 27.5 Hz, which breaks this brief's own rule against energy below 40 Hz in §9; an A0 night drone should not be built.)
 - **Session "movements."** Every ~25 minutes, the system silently advances through 4 sub-modes: *Calm* (sparse), *Working* (full palette), *Busy* (granular emphasis, less pluck), *Wind-down* (fade to drone + occasional bell). Movements rotate based on event density, not clock — so the music actually reflects the rhythm of work.
 - **Drift in inharmonicity of bells.** Each bell strike has a ±2% random detuning of upper partials, never the fundamental. Keeps bells alive without being out of tune.
 
@@ -200,7 +202,7 @@ Implementer's seed. Each row: `event → voice → pitch behavior → envelope (
 | Event | Voice | Pitch behavior | Envelope (s) | Effects / Notes |
 |---|---|---|---|---|
 | Session start | Sub Drone (fade in) | A1 + A2 + E3 just-intoned | A 12, R ∞ | Light reverb; runs for entire session |
-| Session end | Sub Drone (fade out) | hold then fade | R 20 | Slow ritardando of pad, no new triggers |
+| Session end | Sub Drone (fade out) | hold then fade | R 20 | Slow diminuendo of the pad to nothing (morendo), no new triggers |
 | Tool call start | High Shimmer | random from {A5, C#6, E6, F#6}, weighted toward A | A 0.005, D 0.4, S 0, R 0.6 | Heavy reverb; pan random ±60; MIOI 50 ms; pressure→amp |
 | Tool call complete | Soft Pluck | round-robin bag of A Lydian, octaves 3–5 | A 0.02, D 1.5, S 0, R 3.0 | Medium reverb; pan round-robin ±25; MIOI 600 ms |
 | File edit / write | Mid Harmonic | round-robin from {A4, B4, C#5, E5, F#5} | A 0.2, D 2.0, S 0.3, R 4.0 | Medium reverb; slight R pan; MIOI 400 ms |

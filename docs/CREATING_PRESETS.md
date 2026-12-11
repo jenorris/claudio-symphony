@@ -1,6 +1,6 @@
 # Creating presets for Claudio Symphony
 
-A preset is a **room** — a self-contained tonal world that responds to coding-agent lifecycle events with a coherent set of sounds. Forty ship in the box (meadow, cathedral, rainfall, koto, and 36 more — `claudio preset list`). This doc walks you through making your own in code; for the no-code path, hit **✚ Build a preset** in `claudio web`.
+A preset is a **room** — a self-contained tonal world that responds to coding-agent lifecycle events with a coherent set of sounds. Thirty-six ship in the box (meadow, cathedral, rainfall, koto, and 32 more — `claudio preset list`). This doc walks you through making your own in code.
 
 The bar to clear is not novelty but **cohesion**: every voice in a preset should belong to the same room. A bright kalimba next to a dusty granular pad is fine; a buzzy FM bell next to a warm piano is not.
 
@@ -40,18 +40,19 @@ Full schema, with every field documented. Required fields are bold.
   "name": "your-preset",
   "description": "One sentence aesthetic statement. What kind of room is this?",
 
-  // Optional. Path to a continuously-looping wav (relative to samples/).
-  // null or omitted = no drone. Set this only if your preset has a sustained
-  // bed (cathedral has one; meadow/rainfall/koto don't).
+  // Optional. Path to a sustained wav (relative to samples/). The idle nudge
+  // swells a few seconds of it when every session has gone quiet; presets
+  // without one borrow cathedral's. null or omitted = no drone of its own.
   "drone": null,
 
-  // Optional default gains. Users can override via `claudio volume <0..1>`.
-  // Defaults: 0.5 / 0.45. Current runtime tunings tend to sit at 0.55 / 0.0.
+  // Optional default gain. Users can override via `claudio volume <0..1>`.
+  // Default 0.5; shipped presets tend to sit at 0.55. (`drone_gain` is still
+  // accepted by the validator but nothing plays a continuous drone now.)
   "master_gain": 0.55,
   "drone_gain": 0.0,
 
   // Optional. Pitch classes the Markov picker pulls toward every ~7 notes.
-  // Default [9, 4] = A and E (A is the project root since A=432). Override
+  // Default [9, 4] = A and E (every shipped preset is A-rooted). Override
   // for non-A-rooted presets, e.g. [4, 11] for E Phrygian.
   "phrase_roots": [9, 4],
 
@@ -69,7 +70,7 @@ Full schema, with every field documented. Required fields are bold.
   // Optional. List of MIDI pitches in the preset's scale. Required only if
   // any voice opts into tonal-overlay mode (see below). Lets the picker
   // walk noise-burst voices (wood, bird, percussive taps) onto scale pitches
-  // via afplay rate-shift.
+  // via a playback-rate shift.
   "scale_pitches": [57, 59, 61, 64, 66, 69, 71, 73, 76, 78, 81],
 
   // Optional. Per-preset quantization override. Same shape as the global
@@ -239,8 +240,8 @@ Imports you'll commonly want from the project root `synth.py`:
 | Name | What it does |
 |---|---|
 | `SR` | Sample rate constant (44100). |
-| `A4` | A=432.0 — the project's tuning anchor. |
-| `freq(midi)` | MIDI int → Hz at A=432. Use this for every pitched voice. |
+| `A4` | 440.0 — concert pitch, the project's tuning anchor. |
+| `freq(midi)` | MIDI int → Hz at A4 = 440 (equal temperament). Use this for every pitched voice. |
 | `t_axis(seconds)` | Returns `np.arange(...) / SR`. |
 | `adsr(n, a, d, s_level, r, hold=0.0)` | Standard ADSR envelope with optional hold. |
 | `soft_clip(x, drive=1.0)` | `np.tanh(x * drive)` — gentle warmth/limiting. Drive 1.05–1.15 is the safe range. |
@@ -266,9 +267,9 @@ The shipping presets all have working voice implementations you can crib from:
 
 ## Tuning conventions
 
-### A=432 Hz, A-rooted
+### Concert pitch (A4 = 440 Hz), A-rooted
 
-The project uses A=432 Hz throughout via the `freq(midi)` helper. All shipped presets are A-rooted (their tonic is some A in some octave). Mixing presets feels musically continuous because they share that root.
+The project uses concert pitch, A4 = 440 Hz, throughout via the `freq(midi)` helper. All shipped presets are A-rooted (their tonic is some A in some octave). Mixing presets feels musically continuous because they share that root.
 
 You can build a non-A-rooted preset, but: (a) set `phrase_roots` to the appropriate pitch classes, (b) accept that switching from a non-A preset back to meadow/cathedral will sound like a key change.
 
@@ -277,15 +278,14 @@ You can build a non-A-rooted preset, but: (a) set `phrase_roots` to the appropri
 | Mood | Scale | Pitch classes (from root) | Notes |
 |---|---|---|---|
 | Bright, satisfying | Major pentatonic | 0 2 4 7 9 | meadow's territory; can do no wrong |
-| Lush modal | Lydian | 0 2 4 6 7 9 11 | cathedral's territory; raised 4 = "open" feel |
-| Spacious | Lydian + 9 | 0 2 4 6 7 9 11 (use sparsely) | rainfall's territory |
+| Lush modal | Lydian | 0 2 4 6 7 9 11 | cathedral's and rainfall's territory; the raised 4th gives the "open" feel |
 | Contemplative | Hirajoshi or in-sen | 0 1 5 7 10 (in-sen) | koto's territory; minor 2nd is the gesture |
 | Wistful, modal-jazz | Dorian | 0 2 3 5 7 9 10 | natural minor with raised 6 |
 | Dark, cinematic | Phrygian | 0 1 3 5 7 8 10 | ♭2 is the gesture; very Spanish/Middle-Eastern |
 | Exotic warm | Phrygian dominant | 0 1 4 5 7 8 10 | maj 3 over Phrygian — flamenco |
 | Floaty, ambiguous | Whole-tone | 0 2 4 6 8 10 | no half-steps; no leading tone — Debussy |
 | Tense, jazzy | Octatonic / Diminished | 0 2 3 5 6 8 9 11 | Messiaen's lane; alternates whole + half |
-| Microtonal | Just-intonation A | 1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8 | great for sustained pad chords |
+| Microtonal | Just-intonation A major (5-limit) | 1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8 | pure I, IV and V chords for sustained pads; but the fifth B–F♯ (9/8 to 5/3) is about 22 cents narrow, so a ii chord (Bm) sounds sour |
 
 If you want a non-major-family scale, you'll likely also want `interval_weights` to favor the steps that are *actually* in the scale. The koto preset's table flips minor 2nd from 0.20 to 1.80 — that's the move.
 
@@ -323,7 +323,7 @@ If you have a chord-based voice (pad, bloom, swell), don't render every variant 
 
 ### Stretched octaves on long pads (optional)
 
-For sustained chord voicings (≥6 s pads), equal-tempered intervals beat audibly. If you want the "expensive" pad sound, render in just intonation — the major third is 5:4 (not the equal-tempered 5/4 + 14¢), the fifth is 3:2. cathedral's drone uses just-intoned 3:2 between A2 and E3.
+For sustained chord voicings (≥6 s pads), equal-tempered intervals beat audibly. If you want the "expensive" pad sound, render in just intonation — the major third is 5:4 (about 14 cents narrower than the equal-tempered third), the fifth is 3:2. cathedral's drone uses just-intoned 3:2 between A2 and E3.
 
 ---
 
@@ -356,22 +356,23 @@ claudio voice <name> play   # plays a random sample at active master gain
 
 # 4. Walk every event mapping
 claudio preset use your-preset
-claudio test                # 14-event walk with 2.5s gaps
+claudio test                # walks every mapped event
 
 # 5. Realistic preview
 claudio demo                # 60-second musical script
 
 # 6. Iterate while listening
-claudio tune                # live TUI; ←/→ adjust gain & MIOI per voice
+claudio voice <name> gain 0.4   # per-voice level
+claudio voice <name> mioi 2.0   # per-voice minimum gap between triggers (s)
 ```
 
-The TUI (`claudio tune`) is the right place to taste-tune. It saves a user overlay and keeps automatic history; bundled files remain unchanged. Use `claudio preset diff <name>`, `history`, and `undo` while refining. Contributors can export the result, then deliberately copy it into `preset.json` and `preset.default.json` for a PR.
+Per-voice edits save a user overlay and keep automatic history; bundled files remain unchanged. Use `claudio preset diff <name>`, `history`, and `undo` while refining. Contributors can export the result, then deliberately copy it into `preset.json` and `preset.default.json` for a PR.
 
 ### What "good" sounds like
 
 - A 60-second `claudio demo` should feel **like a moment**, not a checklist.
 - Switch to your preset, then to one of the shipped presets — does the transition feel like changing rooms or like an abrupt cut? Same A-root → continuous; mixed roots → discontinuous (sometimes intentional).
-- Run `claudio test` with quantize off. The Markov picker should produce melodic motion, not random pitch leaps.
+- Run `claudio test`. The Markov picker should produce melodic motion, not random pitch leaps.
 - After 5 minutes of normal coding-agent use, the preset should fade into the background — not because it's quiet, but because your nervous system stops tracking it as "music" and starts tracking it as "the room."
 
 If after 5 minutes you're still consciously hearing it as a notification, gain or MIOI is too high somewhere.
@@ -384,7 +385,7 @@ Before you ship a preset, walk this:
 
 - [ ] **One scale per preset.** Pitched voices share a tonal world. Unpitched voices either sit out or use tonal-overlay onto the same scale.
 - [ ] **One reverb language.** All voices' reverb settings sit on the same continuum (per-voice policy table above). No wood-tap-with-cathedral-reverb.
-- [ ] **Gain budget balanced.** No single voice clips when others are quiet; no single voice disappears when the mix is busy. Use the TUI to verify.
+- [ ] **Gain budget balanced.** No single voice clips when others are quiet; no single voice disappears when the mix is busy. Check with `claudio demo` and adjust with `claudio voice <name> gain`.
 - [ ] **Slow voices have long MIOI.** Pads / blooms / clusters with `mioi: 8.0+`. Otherwise they pile up and turn to mud.
 - [ ] **Bloom inversions vary.** If a chord voice has 3 voicings, at least one is an inversion. Otherwise every Stop sounds identical.
 - [ ] **Failure has a different sound.** `PostToolUse.on_failure` should map to a *different timbre*, not just a different pitch. The user needs to hear that something went wrong.
@@ -397,8 +398,8 @@ Before you ship a preset, walk this:
 
 Once it's working:
 
-- **For yourself:** use **✚ Build a preset** in `claudio web`, or import validated JSON with `claudio preset import file.json [name]`. Claudio stores it in user data, keeps automatic edit history, and supports `claudio preset undo <name>` and `claudio preset export <name> file.json`.
-- **For others (PR to the public repo):** include `preset.json`, `preset.default.json` (a copy of preset.json snapshotted at the moment you decided this was good), and `render.py`. Don't commit `samples/` — the recipient regenerates with `claudio regen <name>`. Add a paragraph to the README under the "Listen first" section. Voice files go through a real listen test before merge.
+- **For yourself:** import validated JSON with `claudio preset import file.json [name]`. Claudio stores it in user data, keeps automatic edit history, and supports `claudio preset undo <name>` and `claudio preset export <name> file.json`.
+- **For others (PR to the public repo):** include `preset.json`, `preset.default.json` (a copy of preset.json snapshotted at the moment you decided this was good), and `render.py`. Don't commit `samples/` — the recipient regenerates with `claudio regen <name>`. Add a short description of the preset to the README. Voice files go through a real listen test before merge.
 
 Before sharing, run `claudio preset validate <name>` (or `--all` for the repository).
 

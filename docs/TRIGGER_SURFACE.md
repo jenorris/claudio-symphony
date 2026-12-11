@@ -1,8 +1,10 @@
 # Claude Code Trigger Surface: Complete Technical Reference for Ambient Audio
 
-> **Platform scope:** This document is the Claude Code-specific hook reference.
-> Claudio's shared runtime also supports Codex and Gemini CLI; see
-> [Integrations](INTEGRATIONS.md) for their event mappings and installation.
+> **Historical reference.** This is the upstream project's Claude Code hook
+> reference, kept for history. This fork installs no hooks. Its supported
+> input is OpenTelemetry (OTLP); see [Integrations](INTEGRATIONS.md). The
+> designs below (hook scripts, sockets, an audio daemon) describe the original
+> research, not how Claudio runs today.
 
 ## Vision
 
