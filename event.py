@@ -35,6 +35,7 @@ import preset_store  # noqa: E402
 import session_names  # noqa: E402
 import rooms as rooms_mod  # noqa: E402
 import room_state  # noqa: E402  (mute, volume, key, harmony, quant: one resolver)
+import orchestra  # noqa: E402  (room mode: sessions as players in one band)
 PRESETS = paths.BUILTIN_PRESETS_DIR
 STATE = paths.STATE_DIR
 LOGS = paths.LOG_DIR
@@ -264,9 +265,6 @@ def resolve_preset(session_id, cwd, span=None):
 def room_seat(session_id, sess=None):
     """This session's room seat, allocating one (under the sessions lock) the
     first time. Returns {"family", "preset", "transpose"} or None."""
-    seat = (sess or {}).get("room_seat")
-    if seat and preset_store.source_dir(seat.get("preset", "")):
-        return seat
     out = {}
     def mutate(doc):
         rec = doc.setdefault("active", {}).setdefault(session_id, {})
@@ -287,9 +285,12 @@ def session_transpose(session_id, source):
     if source != "room":
         return 0
     seat = load_sessions().get("active", {}).get(session_id, {}).get("room_seat") or {}
-    return rooms_mod._clamp(seat.get("transpose", 0))
+    try:
+        return max(-12, min(12, int(seat.get("transpose", 0) or 0)))
+    except (TypeError, ValueError):
+        return 0
 
-def update_session_record(session_id, cwd, event_name, resolved_preset, source):
+def update_session_record(session_id, cwd, event_name, resolved_preset, source, role=None):
     if not session_id:
         return
     def mutate(sessions):
@@ -311,6 +312,10 @@ def update_session_record(session_id, cwd, event_name, resolved_preset, source):
             rec.setdefault("preset_random", resolved_preset)
         if event_name == "SessionEnd":
             rec["ended"] = True
+        if rec.get("room_seat"):
+            rooms_mod.touch(sessions, now)
+            if role:
+                rec["room_seat"]["role"] = role
     try: stateio.update_json(SESSIONS_FILE, {"active": {}}, mutate)
     except Exception as e: log(f"sessions write: {e}")
 
@@ -474,7 +479,13 @@ def _steer_target(steer, pool, roots, near):
     import conductor
     pool = sorted(set(int(m) for m in pool))
     if steer[0] == "motif":
-        return conductor.motif_target(steer[1], steer[2], pool)
+        degree = steer[3] if len(steer) > 3 else 0
+        register = steer[4] if len(steer) > 4 else 0
+        return conductor.motif_target(steer[1], steer[2], pool, degree, register)
+    if steer[0] == "harmony":
+        return orchestra.harmony_target(steer[1], pool, near)
+    if steer[0] == "root":
+        return orchestra.root_target(steer[1], pool, roots, near)
     if steer[0] == "cadence":
         return conductor.cadence_target(steer[1], pool, roots, near)
     return None
@@ -576,7 +587,7 @@ def melodic_pick(preset_name, voice, voice_dir, song_name=None,
             sample_idx = bag[0]
             last = state.get("last_pitches") or [None]
             pool = candidates
-            if steer and steer[0] == "motif" and motif_pcs is not None:
+            if steer and steer[0] in ("motif", "harmony") and motif_pcs is not None:
                 lo, hi = (min(preset_scale), max(preset_scale)) if preset_scale else (57, 88)
                 wide = [p for p in expand_pcs_to_midis(motif_pcs, lo, hi) if abs(p - anchor) <= rng]
                 pool = wide or candidates
@@ -612,10 +623,19 @@ def melodic_pick(preset_name, voice, voice_dir, song_name=None,
         # the Markov history still advances so the melody stays continuous.
         if steer:
             source = pitched
-            if steer[0] == "motif" and motif_pcs is not None:
+            if steer[0] in ("motif", "harmony") and motif_pcs is not None:
                 source = [(m, p) for m, p in all_pitched if m % 12 in motif_pcs] or pitched
-            target = _steer_target(steer, [m for m, _ in source], roots,
-                                   last[-1] if last else None)
+            pool = [m for m, _ in source]
+            if steer[0] in ("harmony", "root"):
+                # Ensemble parts need exact chord/scale degrees, and a voice
+                # has only 5-11 samples: aim at any in-scale pitch within its
+                # range and shift the nearest sample there (a few semitones).
+                mids = [m for m, _ in all_pitched]
+                pcs = (list(range(12)) if steer[0] == "root"
+                       else motif_pcs or scale_override_pcs or sorted({m % 12 for m in mids}))
+                pool = expand_pcs_to_midis(pcs, min(mids) - 2, max(mids) + 2)
+                source = all_pitched
+            target = _steer_target(steer, pool, roots, last[-1] if last else None)
             if target is not None:
                 sample, shift = _nearest_pitched(source, target)
                 upd = _steered_state(state, target, roots)
@@ -768,7 +788,8 @@ def trigger(preset_name, preset, voice, song_name=None, quant_override=None,
     import conductor
     offset = conductor.fold_offset(room_state.root_offset(gcfg) + int(transpose or 0))
     shift += offset
-    base_lin = float(cfg.get("gain", 0.5)) * master * float(gain_scale)
+    base_lin = (float(cfg.get("gain", 0.5)) * master * float(gain_scale)
+                * room_state.NOTE_MAKEUP)
     pressure_lin = 10 ** (pressure_db / 20.0)
     delay = song_mod.quant_delay_for(quant_override if quant_override is not None
                                      else room_state.quant(preset))
@@ -874,7 +895,12 @@ def handle_span(span, extra_delay_s=0.0, answer_to=None):
 
     preset_name, source = resolve_preset(session, cwd, span)
     preset = load_preset(preset_name)
-    update_session_record(session, cwd, event, preset_name, source)
+    orch = orchestra.current
+    role = None
+    if orch is not None:
+        orch.observe(session, ranked=source == "room")
+        role = orch.role(session) if source == "room" else None
+    update_session_record(session, cwd, event, preset_name, source, role)
 
     if preset is None:
         log(f"no preset loaded ({preset_name}); silent")
@@ -943,14 +969,90 @@ def handle_span(span, extra_delay_s=0.0, answer_to=None):
     voice = resolve_voice(preset, span)
     import conductor
     steer = conductor.current.steer(span) if conductor.current is not None else None
-    return trigger(preset_name, preset, voice, song_name=song_name,
+    steer = None if answer_to is not None else steer
+    gain = event_gain(mapping_event_name(slot))
+    part = _orchestrate(orch, role, span, steer) if role else orchestra.KIT
+    if part is None:
+        return None                     # this role rests on this event
+    if part is not orchestra.KIT:
+        preset_name, preset, voice, steer = part
+        event_effect, answer_to, song_name = None, None, None
+    if role:
+        gain *= orchestra.level(role, orch.intensity()) * orchestra.phrase_gain(steer)
+    played = trigger(preset_name, preset, voice, song_name=song_name,
             scale_override_pcs=override_pcs,
             scale_override_roots=override_roots,
             event_effect=event_effect,
-            gain_scale=event_gain(mapping_event_name(slot)),
+            gain_scale=gain,
             extra_delay_s=extra_delay_s, answer_to=answer_to,
             transpose=session_transpose(session, source),
-            steer=None if answer_to is not None else steer)
+            steer=steer)
+    if role == "lead" and played is not None and part is orchestra.KIT:
+        orch.heard_lead(played - conductor.fold_offset(room_state.root_offset()))
+    return played
+
+
+_ROLE_CACHE = {}    # preset name -> (events key, roles)
+
+
+def _voice_range(preset_name, preset, voice):
+    vcfg = (preset.get("voices") or {}).get(voice) or {}
+    mids = [m for m in (_parse_midi(p.name) for p in
+                        list_samples(preset_name, vcfg.get("dir", voice))) if m is not None]
+    return (min(mids), max(mids)) if mids else None
+
+
+def preset_roles(preset_name, preset):
+    """orchestra.voice_roles for one preset, memoized per process."""
+    key = json.dumps(preset.get("events"), sort_keys=True)
+    hit = _ROLE_CACHE.get(preset_name)
+    if hit and hit[0] == key:
+        return hit[1]
+    events = preset.get("events", {})
+    defaults = {}
+    for slot in ("PreToolUse", "PostToolUse", "Stop"):
+        spec = hook_events.event_spec(events, slot)
+        defaults[slot] = spec.get("default") if isinstance(spec, dict) else spec
+    ranges = {v: _voice_range(preset_name, preset, v) for v in (preset.get("voices") or {})}
+    roles = orchestra.voice_roles(defaults, ranges)
+    _ROLE_CACHE[preset_name] = (key, roles)
+    return roles
+
+
+def _room_ensemble():
+    """[(preset name, preset, roles)] for the room's ensemble, rendered ones only."""
+    names = (load_sessions().get("room") or {}).get("ensemble") or []
+    out = []
+    for name in names[:4]:
+        p = load_preset(name)
+        if p is not None and ensure_rendered(name):
+            out.append((name, p, preset_roles(name, p)))
+    return out
+
+
+def _orchestrate(orch, role, span, steer):
+    """What `role` plays for `span`: orchestra.KIT (the lead kit's own
+    mapping, untouched), None (rest), or (preset name, preset, voice, steer)."""
+    ens = _room_ensemble()
+    choice = orchestra.plan(role, mapping_event_name(spans.slot(span)), orch.intensity(),
+                            [(n, r) for n, _, r in ens])
+    if choice is None or choice is orchestra.KIT:
+        return choice
+    name, voice, kind = choice
+    preset = next(p for n, p, _ in ens if n == name)
+    if not voice or voice not in (preset.get("voices") or {}):
+        return orchestra.KIT
+    if kind == "harmony":
+        ref = orch.lead_ref(span.session)
+        steer = ("harmony", ref) if ref is not None else None
+    elif kind == "root":
+        cadence = spans.slot(span) in orchestra.CADENCE_SLOTS
+        steer = ("root", False) if cadence else ("root", orch.flip(span.session))
+    elif kind == "cadence":
+        steer = steer if steer and steer[0] == "cadence" else None
+    else:
+        steer = None
+    return name, preset, voice, steer
 
 def event_gain(event_name, cfg=None):
     """Global per-event loudness multiplier from config "event_gain", e.g.
@@ -975,6 +1077,15 @@ def play_echo(span, gain_scale):
     if preset is None or not ensure_rendered(preset_name):
         return
     voice = resolve_voice(preset, span)
+    orch = orchestra.current if source == "room" else None
+    role = orch.role(span.session) if orch is not None else None
+    if role and role != "lead":
+        part = _orchestrate(orch, role, span, None)
+        if part is None:
+            return
+        if part is not orchestra.KIT:
+            preset_name, preset, voice, _ = part
+        gain_scale *= orchestra.level(role, orch.intensity())
     pcs, roots = room_state.harmony(span.session)
     log(f"[{preset_name}/echo] event={spans.label(span)} session={span.session[:8]} gain={gain_scale:.2f}")
     trigger(preset_name, preset, voice,

@@ -1027,7 +1027,7 @@ function paintNewSess() {
   $('#newSessTopVal').textContent = mode === 'room' ? `room${(STATE.room || {}).family ? ' · ' + (STATE.room || {}).family : ''}` : mode;
 }
 const NEW_SESS_NEXT = { default: 'random', random: 'room', room: 'default' };
-const NEW_SESS_SAY = { default: 'default preset', random: 'random preset', room: 'room — one family, different pitches' };
+const NEW_SESS_SAY = { default: 'default preset', random: 'random preset', room: 'room — one band, a player per session' };
 async function toggleNewSess() {
   const mode = NEW_SESS_NEXT[STATE.new_session_preset] || 'random';
   const r = await api.post('/api/new_session_preset', { mode });

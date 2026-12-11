@@ -13,86 +13,104 @@ import rooms
 ROOMS = {
     "order": ["wood", "bells"],
     "families": {"wood": ["a", "b", "c"], "bells": ["x", "y"], "ghost": ["nope"]},
-    "pitches": [0, 7, -5],
+    "dayparts": {},
 }
 NAMES = ["a", "b", "c", "x", "y"]
 TTL = 600
+H = 3600.0
 
 
 def seat_of(doc, sid):
     s = doc["active"][sid]["room_seat"]
-    return s["family"], s["preset"], s["transpose"]
+    return s["family"], s["preset"]
 
 
-class SeatOrderTests(unittest.TestCase):
-    def test_every_preset_pitch_pair_once_neighbours_differ(self):
-        seats = rooms.seats(ROOMS, "wood", NAMES)
-        pairs = [(s["preset"], s["transpose"]) for s in seats]
-        self.assertEqual(pairs[:3], [("a", 0), ("b", 7), ("c", -5)])
-        self.assertEqual(len(set(pairs)), 9)
+class DayClock:
+    """Patch the day part: `part` and `day` are read at call time."""
 
-    def test_missing_presets_and_families_are_skipped(self):
+    def __init__(self, test, part="midday", day=0):
+        self.part, self.day = part, day
+        for name, fn in (("part", lambda now=None: self.part),
+                         ("day_index", lambda now=None: self.day)):
+            p = mock.patch.object(rooms.daypart, name, side_effect=fn)
+            p.start()
+            test.addCleanup(p.stop)
+
+
+class EnsembleTests(unittest.TestCase):
+    def test_ensemble_rotates_to_the_days_anchor_and_skips_missing(self):
+        self.assertEqual(rooms.ensemble(ROOMS, "wood", NAMES, 0), ["a", "b", "c"])
+        self.assertEqual(rooms.ensemble(ROOMS, "wood", NAMES, 4), ["b", "c", "a"])
+        self.assertEqual(rooms.ensemble(ROOMS, "wood", ["a", "c"], 1), ["c", "a"])
+        self.assertEqual(rooms.ensemble(ROOMS, "ghost", NAMES), [])
         self.assertEqual(rooms.order(ROOMS, NAMES), ["wood", "bells"])
-        self.assertEqual([s["preset"] for s in rooms.seats(ROOMS, "wood", ["a", "c"])][:2], ["a", "c"])
-
-    def test_transpose_is_clamped(self):
-        r = dict(ROOMS, pitches=[0, 40, "junk"])
-        self.assertEqual({s["transpose"] for s in rooms.seats(r, "bells", NAMES)}, {0, 12})
 
     def test_rooms_json_overrides_defaults(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "rooms.json"
-            p.write_text(json.dumps({"pitches": [0, 5]}))
+            p.write_text(json.dumps({"dayparts": {"night": ["keys"]}}))
             loaded = rooms.load(p)
-        self.assertEqual(loaded["pitches"], [0, 5])
+        self.assertEqual(loaded["dayparts"], {"night": ["keys"]})
         self.assertEqual(loaded["order"], rooms.DEFAULT_ROOMS["order"])
 
 
-class AllocateTests(unittest.TestCase):
-    def test_fills_one_family_then_wraps_to_new_pitches(self):
-        doc, now = {"active": {}}, 1000.0
-        for i in range(5):
-            doc["active"][f"s{i}"] = {"last_seen": now, "first_seen": now + i}
-            rooms.allocate(doc, f"s{i}", ROOMS, NAMES, now, TTL)
-        got = [seat_of(doc, f"s{i}") for i in range(5)]
-        self.assertTrue(all(f == "wood" for f, _, _ in got))
-        self.assertEqual([(p, t) for _, p, t in got],
-                         [("a", 0), ("b", 7), ("c", -5), ("a", 7), ("b", -5)])
+class SettleTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = DayClock(self)
+        self.dayparts = {"midday": ["wood"], "night": ["bells"]}
+        self.rooms = dict(ROOMS, dayparts=self.dayparts)
 
-    def test_seat_is_kept_and_freed_seats_are_reused(self):
+    def test_every_session_sits_on_the_anchor(self):
         doc, now = {"active": {}}, 1000.0
-        for sid in ("s1", "s2"):
-            doc["active"][sid] = {"last_seen": now}
-            rooms.allocate(doc, sid, ROOMS, NAMES, now, TTL)
-        first = seat_of(doc, "s1")
-        rooms.allocate(doc, "s1", ROOMS, NAMES, now, TTL)
-        self.assertEqual(seat_of(doc, "s1"), first)
-        doc["active"]["s1"]["ended"] = True          # s1 leaves; s2 keeps the room open
-        doc["active"]["s3"] = {"last_seen": now}
-        rooms.allocate(doc, "s3", ROOMS, NAMES, now, TTL)
-        self.assertEqual(seat_of(doc, "s3"), first)
-
-    def test_empty_room_opens_next_family_and_wraps(self):
-        doc, now = {"active": {}}, 1000.0
-        families = []
         for i in range(3):
             doc["active"][f"s{i}"] = {"last_seen": now}
-            rooms.allocate(doc, f"s{i}", ROOMS, NAMES, now, TTL)
-            families.append(seat_of(doc, f"s{i}")[0])
-            now += TTL + 1                               # everyone idles out
-        self.assertEqual(families, ["wood", "bells", "wood"])
+            rooms.allocate(doc, f"s{i}", self.rooms, NAMES, now, TTL)
+        self.assertEqual({seat_of(doc, f"s{i}") for i in range(3)}, {("wood", "a")})
+        self.assertEqual(doc["room"]["ensemble"], ["a", "b", "c"])
 
-    def test_next_room_reseats_live_sessions_oldest_first(self):
+    def test_back_to_back_sessions_keep_the_family(self):
+        doc, now = {"active": {}}, 1000.0
+        got = []
+        for i in range(3):
+            doc["active"][f"s{i}"] = {"last_seen": now}
+            rooms.allocate(doc, f"s{i}", self.rooms, NAMES, now, TTL)
+            got.append(seat_of(doc, f"s{i}"))
+            now += 6 * H                                 # long gaps, same day part
+        self.assertEqual(got, [("wood", "a")] * 3)
+
+    def test_a_new_day_part_waits_for_a_quiet_gap(self):
+        doc, now = {"active": {"s": {"last_seen": 1000.0}}}, 1000.0
+        rooms.allocate(doc, "s", self.rooms, NAMES, now, TTL)
+        self.clock.part = "night"
+        now += 30                                        # still busy: hold
+        rooms.allocate(doc, "s", self.rooms, NAMES, now, TTL)
+        self.assertEqual(seat_of(doc, "s"), ("wood", "a"))
+        now += rooms.QUIET_SWITCH_S + 1                  # a pause: switch
+        rooms.allocate(doc, "s", self.rooms, NAMES, now, TTL)
+        self.assertEqual(seat_of(doc, "s"), ("bells", "x"))
+        self.assertEqual(doc["room"]["part"], "night")
+
+    def test_activity_counts_toward_the_quiet_gap(self):
+        doc, now = {"active": {"s": {"last_seen": 1000.0}}}, 1000.0
+        rooms.allocate(doc, "s", self.rooms, NAMES, now, TTL)
+        self.clock.part = "night"
+        rooms.touch(doc, now + 500)                      # still playing
+        rooms.allocate(doc, "s", self.rooms, NAMES, now + 560, TTL)
+        self.assertEqual(seat_of(doc, "s")[0], "wood")
+
+    def test_next_room_is_held_until_the_day_part_turns(self):
         doc, now = {"active": {}}, 1000.0
         for i, sid in enumerate(("old", "new")):
             doc["active"][sid] = {"last_seen": now, "first_seen": now + i}
-            rooms.allocate(doc, sid, ROOMS, NAMES, now, TTL)
+            rooms.allocate(doc, sid, self.rooms, NAMES, now, TTL)
         doc["active"]["gone"] = {"last_seen": now - TTL - 5,
                                  "room_seat": {"family": "wood", "preset": "c", "transpose": 0}}
-        self.assertEqual(rooms.next_room(doc, ROOMS, NAMES, now, TTL), "bells")
-        self.assertEqual(seat_of(doc, "old"), ("bells", "x", 0))
-        self.assertEqual(seat_of(doc, "new"), ("bells", "y", 7))
+        self.assertEqual(rooms.next_room(doc, self.rooms, NAMES, now, TTL), "bells")
+        self.assertEqual(seat_of(doc, "old"), ("bells", "x"))
+        self.assertEqual(seat_of(doc, "new"), ("bells", "x"))
         self.assertNotIn("room_seat", doc["active"]["gone"])
+        rooms.allocate(doc, "old", self.rooms, NAMES, now + H, TTL)     # quiet, same part
+        self.assertEqual(seat_of(doc, "old")[0], "bells")
 
     def test_next_room_seats_unseated_sessions_but_not_pinned_ones(self):
         now = 1000.0
@@ -100,8 +118,8 @@ class AllocateTests(unittest.TestCase):
             "was_random": {"last_seen": now, "first_seen": 1},
             "pinned": {"last_seen": now, "first_seen": 2, "preset_pinned": "y"},
         }}
-        self.assertEqual(rooms.next_room(doc, ROOMS, NAMES, now, TTL), "wood")
-        self.assertEqual(seat_of(doc, "was_random"), ("wood", "a", 0))
+        self.assertEqual(rooms.next_room(doc, self.rooms, NAMES, now, TTL), "wood")
+        self.assertEqual(seat_of(doc, "was_random"), ("wood", "a"))
         self.assertNotIn("room_seat", doc["active"]["pinned"])
 
 
@@ -111,23 +129,24 @@ class EngineRoomTests(unittest.TestCase):
         self.addCleanup(td.cleanup)
         root = Path(td.name)
         self.sessions = root / "sessions.json"
+        DayClock(self)
         for p in (
             mock.patch.object(event, "SESSIONS_FILE", self.sessions),
             mock.patch.object(event, "TIMELINE", root / "timeline"),
             mock.patch.object(event, "read_config", return_value={"new_session_preset": "room"}),
             mock.patch.object(event, "load_rules", return_value={"rules": []}),
-            mock.patch.object(event.rooms_mod, "load", return_value=ROOMS),
+            mock.patch.object(event.rooms_mod, "load",
+                              return_value=dict(ROOMS, dayparts={"midday": ["wood"]})),
             mock.patch.object(event.preset_store, "list_names", return_value=NAMES),
             mock.patch.object(event.preset_store, "source_dir", return_value=root),
         ):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_resolve_seats_session_and_reports_transpose(self):
+    def test_room_sessions_resolve_to_the_anchor_without_transpose(self):
         self.assertEqual(event.resolve_preset("s1", ""), ("a", "room"))
-        self.assertEqual(event.resolve_preset("s2", ""), ("b", "room"))
-        self.assertEqual(event.session_transpose("s2", "room"), 7)
-        self.assertEqual(event.session_transpose("s2", "pin"), 0)
+        self.assertEqual(event.resolve_preset("s2", ""), ("a", "room"))
+        self.assertEqual(event.session_transpose("s2", "room"), 0)
         rec = json.loads(self.sessions.read_text())["active"]["s1"]
         self.assertEqual(rec["room_seat"]["preset"], "a")
 

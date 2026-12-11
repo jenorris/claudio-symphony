@@ -218,7 +218,7 @@ class EventGainTests(unittest.TestCase):
         self.assertEqual(event.event_gain("Stop", cfg), 4.0)
         self.assertEqual(event.event_gain("Bad", cfg), 1.0)          # bad value: table
         self.assertEqual(event.event_gain("PostToolUse", cfg), 0.8)  # unset: table
-        self.assertEqual(event.event_gain("PreToolUse", {}), 0.55)
+        self.assertEqual(event.event_gain("PreToolUse", {}), 0.7)
 
 
 class GestureTests(unittest.TestCase):
@@ -280,7 +280,7 @@ class VoiceSettingsTests(unittest.TestCase):
              mock.patch.object(event.song_mod, "quant_delay", return_value=0.0), \
              mock.patch.object(event, "play", side_effect=lambda s, g, **k: played.append(g)):
             event.trigger("p", preset, "v")
-        self.assertAlmostEqual(played[0], 0.2 * 0.5)
+        self.assertAlmostEqual(played[0], 0.2 * 0.5 * event.room_state.NOTE_MAKEUP)
 
 
 class ReceiverWiringTests(unittest.TestCase):

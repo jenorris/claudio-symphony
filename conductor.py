@@ -14,12 +14,15 @@ Fast layer, per event (in memory, read by event.py while it picks a pitch):
   plays its tool events softer.
 
 Slow layer, per section (written to the overlay, room_state.OVERLAY_FILE):
-a section starts when work returns after a quiet spell, or at a calm turn end
-after a long active stretch, so sections are tens of minutes long. Each one
-picks a mood, moves the key around a home orbit (I, V, I, IV; the relative
-minor when dark), and picks a progression or, every `modal_every` sections, a
-scale. Sections never reseat sessions: rooms.allocate opens the next family
-when the room empties. Continuously: chord length follows the live tempo only
+a section starts when work returns after a quiet spell, at a calm turn end
+after a long active stretch, or at a calm turn end once the day part turns,
+so sections are tens of minutes long. Each one picks a mood, moves the key
+around a home orbit (I, V, I, IV; the relative minor when dark), and picks a
+progression or, every `modal_every` sections, a scale, from the day part's
+material (daypart.py) unless the mood is dark. The day part also leans the
+motifs' register and stretches or tightens chord length. Sections never reseat sessions, and an empty room keeps its family
+(rooms.allocate). Each session walks the tool motifs from its own scale
+degree, so back-to-back sessions on one instrument still sound distinct. Continuously: chord length follows the live tempo only
 when there is a real groove, and the beat grid changes with hysteresis.
 
 Every decision is a row in a rule table: a named signal test and the move it
@@ -40,6 +43,7 @@ import threading
 import time
 import zlib
 
+import daypart
 import music
 import room_state
 import spans
@@ -88,6 +92,7 @@ TOOL_SHAPES = {             # common tools get distinct shapes; others hash
     "Shell": 0, "Bash": 0, "Read": 1, "Edit": 2, "Write": 3, "MultiEdit": 3,
     "Grep": 4, "Glob": 5, "Agent": 6, "Task": 6, "WebFetch": 7, "WebSearch": 7,
 }
+MOTIF_DEGREES = 5           # a session's motifs start 0..4 pool steps up
 MOTIF_RESET_S = 30.0        # a tool's motif restarts after this long unused
 FAIL_SLOTS = frozenset({"PostToolUseFailure"})
 OK_SLOTS = frozenset({"PostToolUse"})
@@ -138,10 +143,10 @@ def nearest_step(step_s, current_s):
     return min(options, key=lambda v: (abs(math.log(v / cur)), v))
 
 
-def scales_for(mood, live_sessions):
-    """Modal material: with two or more sessions seated a fifth apart, only
-    pentatonic scales stay consonant when stacked."""
-    options = SCALES[mood]
+def scales_for(mood, live_sessions, options=None):
+    """Modal material: with two or more sessions playing at once, only
+    pentatonic scales stay consonant when their lines stack."""
+    options = options or SCALES[mood]
     if live_sessions >= 2:
         options = [n for n in options if n in PENTATONIC] or ["A_pent"]
     return options
@@ -163,7 +168,8 @@ EVENT_RULES = [         # per event, first match: how the melody is steered
      lambda s: {"steer": ("cadence", "home")}),
     ("each tool walks its own motif",
      lambda s: s["slot"] == "PreToolUse" and bool(s["tool"]),
-     lambda s: {"steer": ("motif", s["tool"], s["motif_step"])}),
+     lambda s: {"steer": ("motif", s["tool"], s["motif_step"], s.get("motif_degree", 0),
+                          s.get("register", 0))}),
 ]
 
 HARMONY_RULES = [       # continuously, first match: a chord to hold
@@ -178,6 +184,9 @@ HARMONY_RULES = [       # continuously, first match: a chord to hold
 SECTION_TRIGGER_RULES = [   # per event, first match: does a new section start?
     ("work returns after a quiet spell",
      lambda s: s["quiet_s"] >= s["return_after_s"] and s["section_age_s"] >= s["section_min_s"],
+     lambda s: {"section": True}),
+    ("the day part turns at a calm turn end",
+     lambda s: s["slot"] == "Stop" and not s["tense"] and s.get("part_changed", False),
      lambda s: {"section": True}),
     ("a long stretch ends at a calm turn end",
      lambda s: s["slot"] == "Stop" and not s["tense"]
@@ -202,21 +211,23 @@ SECTION_RULES = [       # per section, all matches: how the room changes
     ("every Nth section drops the chords for a scale",
      lambda s: s["modal"],
      lambda s: {"progression_enabled": False,
-                "scale": _pick(scales_for(s["mood"], s["live_sessions"]), s["scale"],
-                               s["section"])}),
+                "scale": _pick(scales_for(s["mood"], s["live_sessions"], s.get("scales")),
+                               s["scale"], s["section"])}),
     ("other sections pick a progression for the mood",
      lambda s: not s["modal"],
      lambda s: {"progression_enabled": True,
-                "preset": _pick(PROGRESSIONS[s["mood"]], s["progression"], s["section"])}),
+                "preset": _pick(s.get("progressions") or PROGRESSIONS[s["mood"]],
+                                s["progression"], s["section"])}),
 ]
 
 TEMPO_RULES = [         # each tick, all matches
     ("chords follow the tempo only when there is a groove",
      lambda s: bool(s.get("bpm")) and s["groove"] >= GROOVE_ON,
-     lambda s: {"step_s": nearest_step(chord_step_s(s["bpm"], s["bars"]), s["step_s"])}),
-    ("without a groove, chords settle at 12 s",
+     lambda s: {"step_s": nearest_step(chord_step_s(s["bpm"], s["bars"])
+                                       * s.get("chord_scale", 1.0), s["step_s"])}),
+    ("without a groove, chords settle at 12 s (stretched by the day part)",
      lambda s: s["calm_s"] >= CALM_SETTLE_S,
-     lambda s: {"step_s": SETTLED_STEP_S}),
+     lambda s: {"step_s": round(max(4.0, min(24.0, SETTLED_STEP_S * s.get("chord_scale", 1.0))), 1)}),
     ("a steady groove tightens the grid to eighths",
      lambda s: s["groove"] >= GROOVE_ON and s["grid_age_s"] >= GRID_DWELL_S,
      lambda s: {"grid": 0.5}),
@@ -227,7 +238,7 @@ TEMPO_RULES = [         # each tick, all matches
 
 LOUDNESS_RULES = [      # per event, first match: level relative to the voice
     ("tool starts are the softest: they are the commonest",
-     lambda s: s["event"] == "PreToolUse", lambda s: {"gain": 0.55}),
+     lambda s: s["event"] == "PreToolUse", lambda s: {"gain": 0.7}),
     ("tool ends and subagent ends sit in the middle",
      lambda s: s["event"] in ("PostToolUse", "PostToolUseFailure", "SubagentStop"),
      lambda s: {"gain": 0.8}),
@@ -240,7 +251,7 @@ LOUDNESS_RULES = [      # per event, first match: level relative to the voice
 DENSITY_RULES = [       # per event, first match: a crowded room plays softer
     ("a crowded room plays its tool events softer",
      lambda s: s["notes_per_min"] > 30 and s["event"] in ("PreToolUse", "PostToolUse"),
-     lambda s: {"scale": 0.7}),
+     lambda s: {"scale": 0.85}),
 ]
 
 
@@ -278,8 +289,19 @@ def motif_shape(tool):
     return MOTIF_SHAPES[i % len(MOTIF_SHAPES)]
 
 
-def motif_target(tool, step, pool):
-    """MIDI for step `step` of `tool`'s motif over `pool` (sorted MIDIs). The
+def session_degree(session):
+    """The session's motif degree, 0..MOTIF_DEGREES-1, stable for its life:
+    the same tool shape starts on a different scale step per session, so the
+    tool stays recognisable and the session is the key it is played in."""
+    if not session:
+        return 0
+    return zlib.crc32(str(session).encode()) % MOTIF_DEGREES
+
+
+def motif_target(tool, step, pool, degree=0, register=0):
+    """MIDI for step `step` of `tool`'s motif over `pool` (sorted MIDIs),
+    started `degree` pool steps up (the session's, see session_degree) and
+    leaned `register` sixths of the pool up or down (the day part's). The
     three-note cell climbs one pool step on each repeat (a sequence), then
     returns, so a tool called many times in a row does not loop one cell."""
     if not pool:
@@ -288,7 +310,7 @@ def motif_target(tool, step, pool):
     lo, hi = len(pool) // 5, max(len(pool) // 5 + 1, len(pool) - len(pool) // 5)
     band = pool[lo:hi] or pool
     shape = motif_shape(tool)
-    base = lo + h % len(band)
+    base = lo + (h + int(degree or 0)) % len(band) + int(register or 0) * max(1, len(pool) // 6)
     i = base + shape[step % len(shape)] + (step // len(shape)) % 3
     return pool[max(0, min(len(pool) - 1, i))]
 
@@ -356,6 +378,7 @@ class Conductor:
         self.release_until = 0.0
         self.calm_since = None
         self.grid_changed_at = now
+        self.part = daypart.part(now)
 
     # ----- fast layer -----
 
@@ -395,7 +418,8 @@ class Conductor:
                     "section_age_s": now - self.section_started,
                     "section_min_s": self.s["section_min_s"],
                     "section_active_s": self.section_active,
-                    "section_active_min_s": self.s["section_active_s"]}, first=True):
+                    "section_active_min_s": self.s["section_active_s"],
+                    "part_changed": daypart.part(now) != self.part}, first=True):
                 self.pending_section = True
 
     def notes_per_min(self):
@@ -439,7 +463,9 @@ class Conductor:
         slot, tool = spans.slot(span), span.tool
         signals = {"slot": slot, "tool": tool, "tense": self.tense(),
                    "motif_step": (self._motif_step(span.session, tool)
-                                  if slot == "PreToolUse" and tool else None)}
+                                  if slot == "PreToolUse" and tool else None),
+                   "motif_degree": session_degree(span.session),
+                   "register": daypart.profile(self.clock())["register"]}
         return decide(EVENT_RULES, signals, first=True).get("steer")
 
     # ----- slow layer -----
@@ -466,6 +492,7 @@ class Conductor:
                 section, mood = self.section, self.mood
                 self.section_started, self.section_active = now, 0.0
                 self.section_failures = 0
+                self.part = daypart.part(now)
             changes.update(self._section_changes(section, mood))
         # Harmony: when the hold lifts, land on the tonic for one chord, then
         # restart the progression on its tonic.
@@ -485,7 +512,8 @@ class Conductor:
             "bpm": live.get("bpm"), "groove": groove, "bars": self.s["bars"],
             "step_s": self._step_s(),
             "calm_s": now - self.calm_since if self.calm_since else 0.0,
-            "grid_age_s": now - self.grid_changed_at}))
+            "grid_age_s": now - self.grid_changed_at,
+            "chord_scale": daypart.profile(now)["chord_scale"]}))
         changes["chord_override"] = self.chord_override()
         applied = self._apply(changes)
         if "grid" in applied:
@@ -506,7 +534,11 @@ class Conductor:
     def _section_changes(self, section, mood):
         room = self._room()
         every = int(self.s["modal_every"])
+        prof = daypart.profile(self.clock())
+        dark = mood == "dark"
         return decide(SECTION_RULES, {
+            "progressions": None if dark else prof["progressions"],
+            "scales": None if dark else prof["scales"],
             "section": section, "mood": mood, "live_sessions": self.live_sessions(),
             "scale": room.get("scale_override"),
             "progression": (room.get("progression") or {}).get("preset"),

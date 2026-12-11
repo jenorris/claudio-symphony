@@ -584,6 +584,8 @@ def serve(port=None):
     import paths, tempo
     cond = make_conductor()
     cond.start()
+    import orchestra
+    orchestra.current = orchestra.Orchestra()
     receiver = Receiver(cfg, event.handle_span, tracker=tracker,
                         tempo=tempo.TempoTracker(paths.STATE_DIR / "tempo.json"),
                         conductor=cond)

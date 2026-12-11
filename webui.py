@@ -225,7 +225,9 @@ def sessions_list():
 def room_state():
     doc = load_json(SESSIONS_FILE, {}) or {}
     rooms = rooms_mod.load()
-    return {"family": (doc.get("room") or {}).get("family"),
+    room = doc.get("room") or {}
+    return {"family": room.get("family"), "part": room.get("part"),
+            "ensemble": room.get("ensemble") or [],
             "order": rooms_mod.order(rooms, list_preset_names())}
 
 def rules_list():

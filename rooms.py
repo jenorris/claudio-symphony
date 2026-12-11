@@ -1,27 +1,30 @@
 #!/usr/bin/env python3
-"""Room mode: concurrent sessions share one family of similar presets.
+"""Room mode: the room is one family of similar presets, played as a band.
 
-A room is one family (wood, bells, strings, ...). Each new session takes the
-next free seat, a (preset, transpose) pair, so neighbours differ in both
-instrument and register while the room keeps one colour. Seats walk the
-family's presets with pitches cycling 0 / +7 / -5: moving an A-major
-pentatonic preset up a fifth or down a fourth keeps 4 of its 5 notes, so the
-layers blend. When every seated session has gone, the next session opens the
-next family in the rotation.
+The family follows the time of day (daypart.family_for): bells and air in the
+morning, wood and strings at midday, and so on, with the day of the year
+picking among a part's candidates. When the day part turns, the room waits
+for a quiet gap (`QUIET_SWITCH_S` with no room events) before it changes
+family, so a change never lands mid-phrase.
 
-Families, rotation order and pitches can be overridden in rooms.json in the
-config dir. The room state and the seats live in sessions.json so seat
-allocation happens under the same lock as the session records.
+The family's presets form the ensemble, rotated so today's anchor comes
+first; orchestra.py turns sessions into players (lead, counter, bass,
+bells). Every seated session resolves to the anchor preset; the roles pick
+the other presets per event.
+
+Families, rotation order and per-part families can be overridden in
+rooms.json in the config dir. The room state and the seats live in
+sessions.json, so seating happens under the same lock as the session records.
 """
 from __future__ import annotations
 
 import copy
 
+import daypart
 import paths
 import stateio
 
 DEFAULT_ROOMS = {
-    # Alternates warm and bright so each new room is a clear change of colour.
     "order": ["wood", "bells", "strings", "keys", "air", "sparse"],
     "families": {
         "wood": ["whittle", "sunbar", "meadow", "glow", "thumbgrove"],
@@ -34,12 +37,10 @@ DEFAULT_ROOMS = {
         "sparse": ["wisp", "rainfall", "droplet", "firefly", "paper", "brook", "toybox",
                    "koto"],
     },
-    # Semitones. Playback-rate shifts also change duration and timbre, so stay
-    # within about a fifth.
-    "pitches": [0, 7, -5],
+    "dayparts": {},             # per-part family overrides; see daypart.py
 }
 
-MAX_TRANSPOSE = 12
+QUIET_SWITCH_S = 120.0          # a day-part family change waits for this much quiet
 
 
 def load(path=None):
@@ -47,17 +48,10 @@ def load(path=None):
     rooms = copy.deepcopy(DEFAULT_ROOMS)
     custom = stateio.load_json(path or paths.ROOMS_FILE, None)
     if isinstance(custom, dict):
-        for key in ("order", "families", "pitches"):
+        for key in ("order", "families", "dayparts"):
             if key in custom:
                 rooms[key] = custom[key]
     return rooms
-
-
-def _clamp(t):
-    try:
-        return max(-MAX_TRANSPOSE, min(MAX_TRANSPOSE, int(t)))
-    except (TypeError, ValueError):
-        return 0
 
 
 def order(rooms, names):
@@ -70,18 +64,14 @@ def order(rooms, names):
     return out
 
 
-def seats(rooms, family, names):
-    """Seat order for one family: every preset once per pass, the pitch
-    rotating per preset and per pass, so all preset x pitch pairs appear."""
+def ensemble(rooms, family, names, day=0):
+    """The family's installed presets, rotated so day `day`'s anchor leads."""
     have = set(names)
     presets = [p for p in (rooms.get("families") or {}).get(family, []) if p in have]
-    pitches = [_clamp(p) for p in (rooms.get("pitches") or [0])] or [0]
-    out = []
-    for k in range(len(pitches)):
-        for i, p in enumerate(presets):
-            out.append({"family": family, "preset": p,
-                        "transpose": pitches[(i + k) % len(pitches)]})
-    return out
+    if not presets:
+        return []
+    k = int(day or 0) % len(presets)
+    return presets[k:] + presets[:k]
 
 
 def _present(active, now, ttl, exclude=None):
@@ -92,67 +82,73 @@ def _present(active, now, ttl, exclude=None):
             and now - float(rec.get("last_seen", 0) or 0) <= ttl}
 
 
-def _live(active, now, ttl, exclude=None):
-    """Present sessions that hold a seat."""
-    return {sid: rec for sid, rec in _present(active, now, ttl, exclude).items()
-            if rec.get("room_seat")}
+def touch(doc, now):
+    """Record room activity (call under the sessions lock on every seated
+    event), so the quiet gap counts from the last note."""
+    doc.setdefault("room", {})["last_active"] = float(now)
 
 
-def _key(seat):
-    return (seat["preset"], seat["transpose"])
+def _open(room, family, rooms, names, now):
+    room["family"] = family
+    room["part"] = daypart.part(now)
+    room["day"] = daypart.day_index(now)
+    room["ensemble"] = ensemble(rooms, family, names, room["day"])
 
 
-def _advance(room, fams):
-    cur = room.get("family")
-    room["family"] = fams[(fams.index(cur) + 1) % len(fams)] if cur in fams else fams[0]
-    return room["family"]
-
-
-def _seat(active, session_id, family, rooms, names, now, ttl):
-    """Give `session_id` the first free seat in `family`; once every seat is
-    taken, the least-used one (earliest in seat order wins ties)."""
-    options = seats(rooms, family, names)
-    if not options:
-        return None
-    taken = {}
-    for r in _live(active, now, ttl, exclude=session_id).values():
-        s = r["room_seat"]
-        if s.get("family") == family:
-            taken[_key(s)] = taken.get(_key(s), 0) + 1
-    seat = dict(min(options, key=lambda s: taken.get(_key(s), 0)))
-    active.setdefault(session_id, {})["room_seat"] = seat
-    return seat
-
-
-def allocate(doc, session_id, rooms, names, now, ttl):
-    """Seat `session_id` (mutates `doc`, the sessions.json dict) and return
-    its seat, or None when no family has an installed preset. A session keeps
-    its seat for life; an empty room opens the next family."""
-    active = doc.setdefault("active", {})
-    rec = active.setdefault(session_id, {})
-    if rec.get("room_seat"):
-        return rec["room_seat"]
+def settle(doc, rooms, names, now, quiet_s=QUIET_SWITCH_S):
+    """Keep the room on the family for this part of the day. A new part takes
+    over only after `quiet_s` without room events. Returns the family, or
+    None when no family has an installed preset."""
     fams = order(rooms, names)
     if not fams:
         return None
     room = doc.setdefault("room", {})
-    if not _live(active, now, ttl, exclude=session_id) or room.get("family") not in fams:
-        _advance(room, fams)
-    return _seat(active, session_id, room["family"], rooms, names, now, ttl)
+    idle = now - float(room.get("last_active", 0) or 0)
+    if room.get("family") not in fams or (
+            room.get("part") != daypart.part(now) and idle >= quiet_s):
+        _open(room, daypart.family_for(fams, now, rooms.get("dayparts")), rooms, names, now)
+    elif not room.get("ensemble"):
+        room["ensemble"] = ensemble(rooms, room["family"], names, room.get("day", 0))
+    return room["family"]
+
+
+def _seat_for(room):
+    lead = (room.get("ensemble") or [None])[0]
+    return {"family": room.get("family"), "preset": lead, "transpose": 0} if lead else None
+
+
+def allocate(doc, session_id, rooms, names, now, ttl):
+    """Seat `session_id` (mutates `doc`, the sessions.json dict) on the room's
+    anchor preset and return the seat, or None when no family is installed.
+    The seat follows the room when its family changes."""
+    if settle(doc, rooms, names, now) is None:
+        return None
+    seat = _seat_for(doc["room"])
+    if seat is None:
+        return None
+    rec = doc.setdefault("active", {}).setdefault(session_id, {})
+    cur = rec.get("room_seat") or {}
+    if (cur.get("family"), cur.get("preset")) != (seat["family"], seat["preset"]):
+        rec["room_seat"] = dict(seat, role=cur.get("role"))
+    touch(doc, now)
+    return rec["room_seat"]
 
 
 def next_room(doc, rooms, names, now, ttl):
-    """Open the next family now and reseat every live session in it, oldest
-    first. Returns the new family name, or None."""
+    """Open the next family now (held until the day part turns) and reseat
+    every present session. Returns the new family name, or None."""
     fams = order(rooms, names)
     if not fams:
         return None
+    room = doc.setdefault("room", {})
+    cur = room.get("family")
+    family = fams[(fams.index(cur) + 1) % len(fams)] if cur in fams else fams[0]
+    _open(room, family, rooms, names, now)
     active = doc.setdefault("active", {})
-    live = sorted(_present(active, now, ttl),
-                  key=lambda sid: float(active[sid].get("first_seen", 0) or 0))
-    family = _advance(doc.setdefault("room", {}), fams)
     for rec in active.values():
         rec.pop("room_seat", None)
-    for sid in live:
-        _seat(active, sid, family, rooms, names, now, ttl)
+    seat = _seat_for(room)
+    for rec in _present(active, now, ttl).values():
+        if seat:
+            rec["room_seat"] = dict(seat)
     return family

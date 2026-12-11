@@ -12,6 +12,22 @@ import music
 import spans
 
 
+_daypart = None
+
+
+def setUpModule():
+    """Pin the day part: fake clocks start near the epoch, whose local hour
+    (and so the material, register and chord length) depends on the TZ."""
+    global _daypart
+    import daypart
+    _daypart = mock.patch.object(daypart, "part", return_value="afternoon")
+    _daypart.start()
+
+
+def tearDownModule():
+    _daypart.stop()
+
+
 def span(slot, session="s1", tool=None, failed=False):
     attrs = {"gen_ai.conversation.id": session, spans.EVENT_ATTR: slot}
     if tool:
@@ -74,6 +90,19 @@ class PureTests(unittest.TestCase):
         top = ["Shell", "Read", "Edit", "Write", "Grep", "Glob"]
         self.assertEqual(len({conductor.motif_shape(t) for t in top}), len(top))  # all differ
         self.assertIsNone(conductor.motif_target("Read", 0, []))
+
+    def test_each_session_plays_the_tool_shape_from_its_own_degree(self):
+        self.assertEqual(conductor.session_degree(""), 0)
+        self.assertEqual(conductor.session_degree("abc"), conductor.session_degree("abc"))
+        degrees = {conductor.session_degree(f"session-{i}") for i in range(40)}
+        self.assertEqual(degrees, set(range(conductor.MOTIF_DEGREES)))
+        home = [conductor.motif_target("Read", i, POOL) for i in range(3)]
+        up = [conductor.motif_target("Read", i, POOL, 1) for i in range(3)]
+        self.assertNotEqual(home, up)
+        contour = lambda ms: [POOL.index(b) - POOL.index(a) for a, b in zip(ms, ms[1:])]
+        self.assertEqual(contour(home), contour(up))               # same tool shape
+        self.assertEqual(conductor.motif_target("Read", 0, POOL, 0),
+                         conductor.motif_target("Read", 0, POOL))
 
     def test_cadences(self):
         roots = [9, 4]
@@ -283,12 +312,12 @@ class LoudnessTests(unittest.TestCase):
         self.assertGreater(g["Notification"], g["Stop"])
 
     def test_a_crowded_room_softens_tool_events_only(self):
-        self.assertAlmostEqual(conductor.event_loudness("PreToolUse", 40), 0.55 * 0.7)
+        self.assertAlmostEqual(conductor.event_loudness("PreToolUse", 40), 0.7 * 0.85)
         self.assertEqual(conductor.event_loudness("Stop", 40), 1.0)
 
     def test_user_event_gain_overrides_the_table(self):
         self.assertEqual(event.event_gain("PreToolUse", {"event_gain": {"PreToolUse": 2.0}}), 2.0)
-        self.assertEqual(event.event_gain("PreToolUse", {}), 0.55)
+        self.assertEqual(event.event_gain("PreToolUse", {}), 0.7)
 
 
 class EventIntegrationTests(unittest.TestCase):
@@ -383,7 +412,7 @@ class RuleTableTests(unittest.TestCase):
         self.assertEqual(steer("UserPromptSubmit"), ("cadence", "open"))
         self.assertEqual(steer("Stop"), ("cadence", "home"))
         self.assertEqual(steer("Stop", tense=True), ("cadence", "half"))
-        self.assertEqual(steer("PreToolUse", "Read", step=2), ("motif", "Read", 2))
+        self.assertEqual(steer("PreToolUse", "Read", step=2), ("motif", "Read", 2, 0, 0))
         self.assertIsNone(steer("PreToolUse"))
         self.assertIsNone(steer("PostToolUse", "Read"))
 

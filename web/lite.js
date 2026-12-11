@@ -52,13 +52,15 @@ function paintTop() {
   $('#mute').textContent = S.muted ? 'Unmute' : 'Mute';
   $('#mute').classList.toggle('on', S.muted);
   $('#roomRow').hidden = S.mode !== 'room';
-  $('#roomName').textContent = S.room.family || 'opens with the next session';
+  $('#roomName').textContent = S.room.family
+    ? [S.room.family, S.room.part].filter(Boolean).join(' · ')
+    : 'opens with the next session';
 }
 
 const semis = (t) => (t > 0 ? `+${t}` : t < 0 ? `−${-t}` : '');
 function seatLabel(s) {
   if (s.source !== 'room' || !s.seat) return '';
-  return [s.seat.family, semis(s.seat.transpose)].filter(Boolean).join(' ');
+  return [s.seat.family, s.seat.role, semis(s.seat.transpose)].filter(Boolean).join(' · ');
 }
 
 function paintSessions(force) {

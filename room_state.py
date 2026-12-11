@@ -38,6 +38,11 @@ import paths
 import stateio
 
 DEFAULT_MASTER = 0.5
+# Voice notes: samples peak near -2 dBFS, but authored voice gains sit near
+# 0.5 and master near 0.5-0.75, so notes landed 12-20 dB under the sample.
+# +6 dB puts a full-level note at about voice x master; audio.play still
+# clamps the final gain at 1.0, so a single note never clips.
+NOTE_MAKEUP = 2.0
 DEFAULT_DRONE_GAIN = 0.45
 DEFAULT_PROGRESSION = {"preset": "pop", "steps": list(music.PROGRESSIONS["pop"]),
                        "enabled": True}
