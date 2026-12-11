@@ -1,6 +1,6 @@
 # Conducting: how the room plays
 
-Claudio turns agent activity into music without anyone driving it. This guide covers the parts that make the decisions: the **room** (which instruments), the **orchestra** (who plays which part), the **conductor** (harmony, motifs, form) and the **day part** (how the hour colours all three). It also covers the **gain chain** that sets how loud a note is.
+Claudio turns agent activity into music without anyone driving it. This guide covers the parts that make the decisions: the **room** (which instruments), the **orchestra** (who plays which part), the **conductor** (harmony, motifs, form) and the **day part** (how the hour colours all three). It also covers **paging** (how the room asks for you) and the **gain chain** that sets how loud a note is.
 
 Every decision lives in a small, pure, tested table in code. This page shows those tables, explains why they are tuned as they are, and gives the evidence behind the tuning.
 
@@ -11,6 +11,7 @@ Every decision lives in a small, pure, tested table in code. This page shows tho
 | [`conductor.py`](../conductor.py) | motifs, cadences, tension, sections, tempo | `tests/test_conductor.py` |
 | [`daypart.py`](../daypart.py) | time-of-day families, material, register, chord length | `tests/test_orchestra.py` |
 | [`room_state.py`](../room_state.py) | one resolver for mute, volume, key, harmony | `tests/test_room_matrix.py` |
+| [`working.py`](../working.py) | echoes for ongoing work, the idle nudge, paging when a session waits on you | `tests/test_working.py`, `tests/test_paging.py` |
 | [`event.py`](../event.py) | the play path: preset → voice → pitch → gain → player | across all suites |
 
 ## The path of one note
@@ -224,6 +225,56 @@ The day follows an arousal arc. The basis is the music-psychology findings on em
 > [!TIP]
 > Failures still darken the music at any hour: a dark mood replaces the day part's material with the dark lists until the work recovers.
 
+## Paging
+
+A session that is waiting on you pages the room, so you keep up the work tempo without watching every window. Paging runs in the receiver's work tracker (`working.py`) and plays through the normal play path, so mute, master volume and the live key apply.
+
+| A session waits on you when | It stops waiting when |
+|---|---|
+| `PermissionRequest` | any other event from that session: a tool starts or ends, you send a prompt, the turn ends, the session ends |
+| `Notification` (the agent needs input) | a `Working` pulse (the agent is mid-request again) |
+| the agent starts `AskUserQuestion` or `ExitPlanMode` | 30 min pass (`page_give_up_s`) |
+
+`SubagentStop`, `PreCompact`, `PostCompact` and `SessionStart` are bookkeeping and leave a wait in place.
+
+**The page.** A short rising figure on the live chord's root that ends unresolved, like a question. It plays on the preset's `Notification` voice (the lead kit in a room). If that voice is unpitched or spans fewer than 15 semitones, the preset's melody voice plays it instead. Each voice always plays the same shape, whatever the chord, so you learn it:
+
+| Voice range | Figure (semitones from the chord root) | More than one session waiting |
+|---|---|---|
+| fits a ninth over any root (25+ semitones) | 0, 7, 14: root, fifth, ninth | adds the octave (12) |
+| narrower | 0, 5, 7: root, fourth, fifth | adds the octave (12) |
+
+The notes are 0.16 s apart and skip the per-voice rate limit, so all of them sound.
+
+**When it plays.**
+
+| Setting (`config.json` → `otel.working`) | Default | Effect |
+|---|---|---|
+| `page_first_s` | 20 s | first page after this long waiting; 0 turns paging off |
+| `page_growth` | 1.5 | each later gap is this much longer (20 s, 30 s, 45 s, 67 s …) |
+| `page_max_gap_s` | 120 s | gaps stop growing here |
+| `page_gain` | 0.8 | first page level, relative to a normal alert |
+| `page_rise` | 1.08 | each later page is this much louder … |
+| `page_max_gain` | 1.1 | … up to this |
+| `page_spacing_s` | 6 s | never two pages closer than this, room-wide |
+| `page_give_up_s` | 1800 s | stop paging a wait this old |
+
+One page covers every waiting session, and the oldest wait sets the schedule. Paging works in every work mode, including `off` (which only turns off echoes and the drone).
+
+### Evidence: the figure on real samples
+
+Captured from the real play path with the real sample cache (chord E, so the root is E):
+
+| Preset | Voice that pages | Notes (MIDI) | With two sessions waiting |
+|---|---|---|---|
+| whittle | `sunlift` (its alert voice) | 76, 81, 83 | 76, 81, 83, 88 |
+| lounge | `lead` (alert voice `sparkle` is too narrow) | 64, 69, 71 | 64, 69, 71, 76 |
+| courtly | `harp_lead` (alert voice `harp_ping` is unpitched) | 64, 69, 71 | 64, 69, 71, 76 |
+| chapelbright | `chime_lead` (alert voice `treble_flick` is unpitched) | 64, 69, 71 | 64, 69, 71, 76 |
+| wisp | `sine` | 76, 81, 83 | 76, 81, 83, 88 |
+
+Before the voice and shape rules, high chime voices collapsed the figure into repeated top notes (`sparkle` 83, 90, 90), unpitched voices played three identical pings, and the shape changed from chord to chord.
+
 ## The gain chain
 
 A note's linear level is the product of:
@@ -287,6 +338,7 @@ Net: about +6 dB on turns and alerts, and +8 to +10 dB on tool events.
 | `rooms.json` | `order`, `families`, `dayparts` | which presets form each family and which families each part uses |
 | `orchestra.py` | `LEVELS`, `COUNTER_PRE_AT`, `BELLS_AT` | how loud added parts are, and when they join |
 | `orchestra.py` | `ATTACK_S`, `RELEASE_S`, `RATE_FULL` | how fast the band swells and settles |
+| `config.json` | `otel.working.page_*` | when and how insistently a waiting session pages (see [Paging](#paging)) |
 | `daypart.py` | `PARTS`, `PROFILES` | the hours, and each part's colour |
 | `room_state.py` | `NOTE_MAKEUP` | the global level lift for voice notes |
 

@@ -12,6 +12,14 @@ the agent is waiting on you) and fills quiet stretches:
 - "both":  echo and drone.
 - "off":   nothing.
 
+Paging, independent of the mode: a session that is waiting on you (a
+permission prompt, a notification, or the agent asking a question) pages
+after `page_first_s`: a short rising figure that ends open, like a question.
+Pages repeat with gaps growing by `page_growth` up to `page_max_gap_s`, each a
+little more insistent, until the session does anything else or
+`page_give_up_s` passes. With several sessions waiting, one page covers them
+(an extra note says "more than one"). `page_first_s` 0 turns paging off.
+
 Independently of the mode (except "off"), when every session has gone quiet for
 `nudge_after_s`, the drone bed swells once from silence to `nudge_gain` and
 back over `nudge_s` seconds: a nudge to get back to work, not a bed that
@@ -39,6 +47,8 @@ PAUSE_EVENTS = frozenset({"PermissionRequest", "Notification"})
 REFRESH_ONLY = frozenset({"SubagentStop", "PreCompact", "PostCompact", "SessionStart"})
 # Only tool sounds are echoed; other events keep a session busy silently.
 ECHO_EVENTS = frozenset({"PreToolUse", "PostToolUse", "PostToolUseFailure"})
+# Tools that stop and ask you something: their start means "waiting on you".
+ASK_TOOLS = frozenset({"AskUserQuestion", "ExitPlanMode"})
 MODES = ("echo", "drone", "both", "off")
 
 DEFAULTS = {
@@ -56,6 +66,14 @@ DEFAULTS = {
     "nudge_s": 12.0,         # swell length, silence -> peak -> silence
     "nudge_repeats": 2.0,    # further swells if the quiet goes on
     "nudge_growth": 2.0,     # each wait is this much longer than the last
+    "page_first_s": 20.0,    # waiting on you this long: the first page (0 = off)
+    "page_growth": 1.5,      # each later gap is this much longer...
+    "page_max_gap_s": 120.0, # ...up to this
+    "page_gain": 0.8,        # first page, relative to a normal alert
+    "page_rise": 1.08,       # each later page is this much louder...
+    "page_max_gain": 1.1,    # ...up to this
+    "page_spacing_s": 6.0,   # never two pages closer than this, room-wide
+    "page_give_up_s": 1800.0,  # still waiting after this long: stop paging
 }
 
 
@@ -86,11 +104,29 @@ class _Busy:
         self.gain = s["echo_gain"]
 
 
+class _Wait:
+    __slots__ = ("span", "since", "next_at", "gap", "gain", "pages")
+
+    def __init__(self, span, now, s):
+        self.span = span
+        self.since = now
+        self.gap = s["page_first_s"]
+        self.next_at = now + self.gap
+        self.gain = s["page_gain"]
+        self.pages = 0
+
+
+def waits_on_you(span):
+    """True when this event means the session is waiting for the operator."""
+    label = spans.label(span)
+    return label in PAUSE_EVENTS or (label == "PreToolUse" and span.tool in ASK_TOOLS)
+
+
 class WorkTracker:
     """Thread-safe. observe() from the receiver, tick() from a timer thread."""
 
     def __init__(self, cfg, play_echo, drone_on=None, drone_off=None, clock=time.time,
-                 play_nudge=None, drone_alive=None):
+                 play_nudge=None, drone_alive=None, play_page=None):
         self.s = settings(cfg)
         self.play_echo = play_echo          # (span, gain) -> None
         self.drone_on = drone_on or (lambda: None)
@@ -105,6 +141,10 @@ class WorkTracker:
         self.nudges = 0
         self.clock = clock
         self.busy: dict[str, _Busy] = {}
+        self.play_page = play_page or (lambda span, gain, waiting: None)
+        self.waiting: dict[str, _Wait] = {}
+        self.last_page = 0.0
+        self.pages = 0
         self.lock = threading.Lock()
         self.drone_running = False
         self.idle_since = clock()
@@ -114,14 +154,24 @@ class WorkTracker:
     def mode(self):
         return self.s["mode"]
 
+    def _note_waiting(self, span, sid, label, now):
+        """Start or clear this session's wait (call under the lock)."""
+        if waits_on_you(span):
+            if sid not in self.waiting and self.s["page_first_s"] > 0:
+                self.waiting[sid] = _Wait(span, now, self.s)
+        elif label not in REFRESH_ONLY:
+            self.waiting.pop(sid, None)
+
     def observe(self, span):
-        if self.mode == "off":
-            return
         sid = span.session
         if not sid:
             return
         label = spans.label(span)
         now = self.clock()
+        with self.lock:
+            self._note_waiting(span, sid, label, now)
+        if self.mode == "off":
+            return
         with self.lock:
             if label in END_EVENTS or label in PAUSE_EVENTS:
                 self.busy.pop(sid, None)
@@ -139,7 +189,10 @@ class WorkTracker:
 
     def pulse(self, span):
         """Proof of ongoing work: echo now if the session is busy, then wait
-        a full first gap again. Ignored for idle sessions."""
+        a full first gap again. Ignored for idle sessions. A working session
+        is not waiting on you, so its page stops."""
+        with self.lock:
+            self.waiting.pop(span.session, None)
         if self.mode not in ("echo", "both"):
             return
         now = self.clock()
@@ -161,10 +214,40 @@ class WorkTracker:
         except Exception:
             pass
 
+    def _due_page(self, now):
+        """(span, gain, waiting count) for a page due now, or None. One page
+        covers every waiting session; the oldest wait's schedule drives it."""
+        with self.lock:
+            for sid, w in list(self.waiting.items()):
+                if now - w.since >= self.s["page_give_up_s"]:
+                    del self.waiting[sid]
+            if not self.waiting or now - self.last_page < self.s["page_spacing_s"]:
+                return None
+            w = min(self.waiting.values(), key=lambda x: x.next_at)
+            if now < w.next_at:
+                return None
+            page = (w.span, w.gain, len(self.waiting))
+            w.pages += 1
+            w.gap = min(self.s["page_max_gap_s"], w.gap * self.s["page_growth"])
+            w.next_at = now + w.gap
+            w.gain = min(self.s["page_max_gain"], w.gain * self.s["page_rise"])
+            for other in self.waiting.values():      # the page covered them too
+                if other is not w and other.next_at <= now + self.s["page_spacing_s"]:
+                    other.next_at = w.next_at
+            self.last_page = now
+            return page
+
     def tick(self):
+        now = self.clock()
+        page = self._due_page(now)
+        if page:
+            try:
+                self.play_page(*page)
+                self.pages += 1
+            except Exception:
+                pass
         if self.mode == "off":
             return
-        now = self.clock()
         due = []
         with self.lock:
             for sid, b in list(self.busy.items()):

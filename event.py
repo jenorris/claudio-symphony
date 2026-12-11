@@ -486,6 +486,8 @@ def _steer_target(steer, pool, roots, near):
         return orchestra.harmony_target(steer[1], pool, near)
     if steer[0] == "root":
         return orchestra.root_target(steer[1], pool, roots, near)
+    if steer[0] == "page":
+        return orchestra.page_target(steer[1], pool, roots)
     if steer[0] == "cadence":
         return conductor.cadence_target(steer[1], pool, roots, near)
     return None
@@ -617,12 +619,12 @@ def melodic_pick(preset_name, voice, voice_dir,
             if steer[0] in ("motif", "harmony") and motif_pcs is not None:
                 source = [(m, p) for m, p in all_pitched if m % 12 in motif_pcs] or pitched
             pool = [m for m, _ in source]
-            if steer[0] in ("harmony", "root"):
+            if steer[0] in ("harmony", "root", "page"):
                 # Ensemble parts need exact chord/scale degrees, and a voice
                 # has only 5-11 samples: aim at any in-scale pitch within its
                 # range and shift the nearest sample there (a few semitones).
                 mids = [m for m, _ in all_pitched]
-                pcs = (list(range(12)) if steer[0] == "root"
+                pcs = (list(range(12)) if steer[0] in ("root", "page")
                        else motif_pcs or scale_override_pcs or sorted({m % 12 for m in mids}))
                 pool = expand_pcs_to_midis(pcs, min(mids) - 2, max(mids) + 2)
                 source = all_pitched
@@ -736,20 +738,24 @@ def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
 def trigger(preset_name, preset, voice, quant_override=None,
              scale_override_pcs=None, scale_override_roots=None,
              event_effect=None, gain_scale=1.0, extra_delay_s=0.0, answer_to=None,
-             transpose=0, steer=None):
+             transpose=0, steer=None, rate_limit=True):
     """Play one note. Returns the MIDI pitch played when the sample is pitched
     (named NN_m<midi>.wav), else None. `answer_to` (a MIDI pitch) nudges this
     note by up to 2 semitones onto a third or fifth above it, so a tool's end
     sound resolves its start sound; `extra_delay_s` spaces the pair.
-    `transpose` (semitones) is the session's room-seat offset."""
+    `transpose` (semitones) is the session's room-seat offset. `rate_limit`
+    False skips the per-voice MIOI (a multi-note figure such as a page)."""
     if voice is None: return
     voices = preset.get("voices", {})
     cfg = voices.get(voice)
     if cfg is None:
         log(f"unknown voice '{voice}' in preset {preset_name}")
         return
-    ok, pressure_db = check_mioi(preset_name, voice, cfg.get("mioi", 0.5))
-    if not ok: return
+    if rate_limit:
+        ok, pressure_db = check_mioi(preset_name, voice, cfg.get("mioi", 0.5))
+        if not ok: return
+    else:
+        pressure_db = 0.0
     iw = _normalize_weights(preset.get("interval_weights"))
     pr = preset.get("phrase_roots")
     # Tonal-overlay opt-in: voice has tonal_anchor_midi and preset has scale_pitches.
@@ -1075,6 +1081,45 @@ def play_echo(span, gain_scale):
             scale_override_pcs=pcs, scale_override_roots=roots,
             gain_scale=gain_scale * event_gain(mapping_event_name(spans.slot(span))),
             transpose=session_transpose(span.session, source))
+
+PAGE_NOTE_S = 0.16      # spacing of the page figure's notes
+PAGE_SPAN = 15          # semitones a pitched alert voice needs to carry a figure
+
+
+def play_page(span, gain_scale, waiting=1):
+    """Page the operator: a session is waiting on you. Plays the room's alert
+    voice (the Notification mapping of the session's preset; the lead kit in
+    a room) as a short rising figure over the live chord, plus a fourth note
+    when more than one session waits. Not activity: no session records,
+    counters or timeline."""
+    if room_state.muted():
+        return
+    preset_name, source = resolve_preset(span.session, span.cwd, span)
+    preset = load_preset(preset_name)
+    if preset is None or not ensure_rendered(preset_name):
+        return
+    alert = spans.SpanEvent(name="Notification", attributes={
+        spans.EVENT_ATTR: "Notification", "gen_ai.conversation.id": span.session})
+    voice = resolve_voice(preset, alert)
+    # The figure spans a ninth. An unpitched or narrow alert voice cannot
+    # carry it, so the preset's melody voice asks instead.
+    rng = _voice_range(preset_name, preset, voice) if voice else None
+    if not rng or rng[1] - rng[0] < PAGE_SPAN:
+        voice = preset_roles(preset_name, preset).get("melody") or voice
+    if not voice:
+        return
+    pcs, roots = room_state.harmony(span.session)
+    gain = gain_scale * event_gain("Notification")
+    notes = 4 if waiting > 1 else 3
+    log(f"[{preset_name}/page] session={span.session[:8]} waiting={waiting} gain={gain:.2f}")
+    for i in range(notes):
+        trigger(preset_name, preset, voice,
+                scale_override_pcs=pcs, scale_override_roots=roots,
+                gain_scale=gain * (0.9 if i == 0 else 1.0),
+                extra_delay_s=i * PAGE_NOTE_S,
+                transpose=session_transpose(span.session, source),
+                steer=("page", i), rate_limit=False)
+
 
 def main():
     raw = sys.stdin.read()

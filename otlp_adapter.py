@@ -579,7 +579,8 @@ def serve(port=None):
         cfg["port"] = int(port)
     import working
     tracker = working.WorkTracker(cfg, event.play_echo, _drone_on, _drone_off,
-                                  play_nudge=_nudge, drone_alive=_drone_alive)
+                                  play_nudge=_nudge, drone_alive=_drone_alive,
+                                  play_page=event.play_page)
     tracker.start()
     import paths, tempo
     cond = make_conductor()

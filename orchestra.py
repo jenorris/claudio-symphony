@@ -138,6 +138,27 @@ def harmony_target(ref, pool, near=None):
     return min(hits, key=lambda m: (0 if ref - 12 <= m < ref else 1, abs(m - aim), m))
 
 
+PAGE_STEPS = (0, 7, 14, 12)       # root, fifth, ninth (ends open); octave = "more than one"
+PAGE_STEPS_COMPACT = (0, 5, 7, 12)  # root, fourth, fifth: for voices without room for a ninth
+
+
+def page_target(step, pool, roots):
+    """The page figure's note `step` over the live chord: the root in the
+    middle of the pool, then a fifth and a ninth above it (a question that
+    does not resolve), and, for a 4th note, the octave."""
+    if not pool or not roots:
+        return None
+    mid = pool[len(pool) // 3]
+    roots_in = [m for m in pool if m % 12 == roots[0]]
+    # One shape per voice, whatever the chord, so the page stays recognisable:
+    # the full figure when the voice fits a ninth over any root, else compact.
+    steps = PAGE_STEPS if pool[-1] - pool[0] >= max(PAGE_STEPS) + 11 else PAGE_STEPS_COMPACT
+    fits = [m for m in roots_in if m + max(steps) <= pool[-1]] or roots_in
+    base = min(fits, key=lambda m: (abs(m - mid), m)) if fits else mid
+    want = base + steps[int(step) % len(steps)]
+    return min(pool, key=lambda m: (abs(m - want), m))
+
+
 def root_target(fifth, pool, roots, near=None):
     """The chord root (or its fifth) in the pool, nearest `near`, else lowest."""
     if not pool or not roots:
