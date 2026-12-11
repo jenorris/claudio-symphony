@@ -95,7 +95,8 @@ Quantization
 
 Backing bed — an always-playing track that follows the work (needs SoX `play`)
   bed on|off                       Start or stop the bed (the receiver picks it up in ~1 s)
-  bed gain <0..1>                  Bed level under the master volume (default 0.8)
+  bed gain <0..1>                  Bed level under the master volume (default 0.5)
+  bed style ambient|lofi|auto      Ambient, lofi, or auto (lofi evenings and nights)
   bed status                       What it plays: chord, families and day blend, layer levels
 
 Session replay — re-run a captured session as music
@@ -1233,18 +1234,25 @@ def cmd_bed(args):
         config_store.update(lambda c: c.setdefault("bed", {}).update(gain=g))
         print(f"bed gain {g}")
         return
+    if sub == "style" and len(args) > 1:
+        if args[1] not in bed_mod.STYLES:
+            print("usage: claudio bed style ambient|lofi|auto"); return
+        config_store.update(lambda c: c.setdefault("bed", {}).update(style=args[1]))
+        print(f"bed style {args[1]}")
+        return
     if sub != "status":
-        print("usage: claudio bed on|off|gain <0..1>|status"); return
+        print("usage: claudio bed on|off|gain <0..1>|style <name>|status"); return
     s = bed_mod.settings()
     st = bed_mod.status()
-    print(f"bed:      {'on' if s['enabled'] else 'off'}  gain {s['gain']}"
+    print(f"bed:      {'on' if s['enabled'] else 'off'}  gain {s['gain']}  style {s['style']}"
           f"  {'playing' if st.get('playing') else 'not playing'}")
     if st.get("chord"):
         root, pcs = st["chord"]
         print(f"chord:    root pc {root}  pcs {pcs}")
     for d in st.get("decks") or []:
         layers = "  ".join(f"{k} {v:.2f}" for k, v in d["layers"].items())
-        print(f"deck:     {d['part']:<9} {d['family']:<8} {d['bpm']} bpm  weight {d['weight']:.2f}  {layers}")
+        print(f"deck:     {d['part']:<9} {d.get('style', 'ambient'):<7} {d['family']:<8} {d['bpm']} bpm"
+              f"  weight {d['weight']:.2f}  {layers}")
     if st.get("levels"):
         print("attention: " + "  ".join(f"{k} {v:.2f}" for k, v in st["levels"].items()))
 

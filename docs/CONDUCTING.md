@@ -263,6 +263,29 @@ Each family renders four seamless loops for the live chord. A loop is 4 bars (16
 
 **Why the loops are seamless.** Every pad partial and LFO is tuned to a whole number of cycles per loop (the pitch error is under 0.05 Hz). Note tails wrap into the loop head, and the reverb is a circular convolution, so its tail wraps too. All layers of a deck share one sample clock, so a chord change crossfades (pad 2.5 s, bass 0.4 s, motion 0.25 s, sparkle 1.5 s) without losing the beat.
 
+### Styles
+
+`bed.style` picks the sound: `ambient` (the layers above), `lofi`, or `auto`, which plays lofi in the evening and at night and ambient during the day. In `auto` the day blend crossfades one style into the other around 18:00 and 06:00. Switching style by hand crossfades too: the old deck fades out over about 8 s while the new one fades in.
+
+Lofi keeps the same harmony and attention track, with different layers:
+
+| Layer | What it plays |
+|---|---|
+| pad | Rhodes comping: the chord on beat 1 of each bar and a pushed hit on the "and" of 3 (or of 2 on bars 2 and 4), in rootless jazz voicings |
+| bass | an upright: the root on 1, the fifth on the "and" of 3 every other bar, an octave pickup at the end of the loop |
+| motion | a sparse call-and-response melody (three notes in bars 2 and 4) on chord tones and the 9th, in the family's instrument |
+| beat | boom-bap drums: kick on 1 and the "and" of 3, snare on 2 and 4, 8th-note hats with ghost 16ths, a fill in the last bar |
+| dust | vinyl crackle and tape hiss, the same under every chord |
+
+| Lofi trait | Setting (`bed.LOFI`) |
+|---|---|
+| Jazz chords | rootless 3-5-7-9 voicings: minor 7th on minor chords, dominant 7th on the key's V, major 7th otherwise (`lofi_chord`) |
+| Swing | off 16ths land at 58% instead of 50%, plus ±6 ms of random drift |
+| Tempo | morning 84, midday 86, afternoon 82, evening 78, night 72 bpm |
+| Muffled top | circular low-pass at 3.4 kHz on the music and 5.2 kHz on the drums |
+| Tape | soft saturation baked into the stems; a live wobble of about ±6 cents at 0.45 Hz with a slower flutter, applied in the mixer to pad, bass and motion |
+| Level | lofi stems are denser, so a style trim (× 0.35) puts them level with ambient |
+
 ### The attention track
 
 `bed.levels` turns four signals into a target level for each layer. Levels then move with a 3 s attack and a 6 s release.
@@ -274,9 +297,11 @@ Each family renders four seamless loops for the live chord. A loop is 4 bars (16
 | waiting | sessions waiting on you (the pager) | motion × 0.35, bass × 0.7, pad × 0.8, so the page is heard |
 | tension | conductor (failures) | the sparkle rests; the conductor already holds the dominant chord |
 
+In lofi the drums follow the same track: they enter from intensity 0.1 and reach full level by 0.4, ebb with a long quiet, and **stop while a session waits on you**, so silence in the groove means "your move". The vinyl dust never stops.
+
 ### The day
 
-Around each day-part boundary the bed plays two decks at once and crossfades them linearly over 30 minutes, centred on the boundary (`daypart.blend`). At 05:50 night is at 0.83 and morning at 0.17; at 06:00 it is 50/50; at 06:15 morning plays alone. Each deck plays its part's family (the day of the year picks among the candidates, as for the room) at its part's tempo:
+Around each day-part boundary the bed plays two decks at once and crossfades them over 30 minutes (linear weights, applied as equal power, so the level holds through the blend), centred on the boundary (`daypart.blend`). At 05:50 night is at 0.83 and morning at 0.17; at 06:00 it is 50/50; at 06:15 morning plays alone. Each deck plays its part's family (the day of the year picks among the candidates, as for the room) at its part's tempo:
 
 | Part | Bed tempo | Loop length |
 |---|---|---|
@@ -288,14 +313,15 @@ Around each day-part boundary the bed plays two decks at once and crossfades the
 
 ### Level and gating
 
-The bed's level is `bed.gain` (default 0.8) × the master volume. Mute fades it out in about half a second and then closes the player. One SoX `play` process reads 16-bit stereo PCM from the mixer. If it dies, the mixer restarts it after 2 s; if it cannot start, the mixer retries every 30 s. Stems render on a separate thread (about 0.3 s for all four layers of a family), and the last 20 are cached as float16 (about 2.4 MB each).
+The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it out in about half a second and then closes the player. One SoX `play` process reads 16-bit stereo PCM from the mixer. If it dies, the mixer restarts it after 2 s; if it cannot start, the mixer retries every 30 s. Stems render on a separate thread (about 0.3 s for all four layers of a family), and the last 20 are cached as float16 (about 2.4 MB each).
 
 | Setting (`config.json` → `bed`) | Default | Effect |
 |---|---|---|
 | `enabled` | `false` | play the bed (`claudio bed on` / `off`) |
-| `gain` | 0.8 | bed level under the master volume (`claudio bed gain 0.6`) |
+| `gain` | 0.5 | bed level under the master volume (`claudio bed gain 0.6`) |
+| `style` | `ambient` | `ambient`, `lofi` or `auto` (`claudio bed style auto`) |
 
-`claudio bed status` shows the chord, each deck's family, tempo and blend weight, and each layer's level.
+`claudio bed status` shows the style, the chord, each deck's style, family, tempo and blend weight, and each layer's level.
 
 > [!NOTE]
 > Recordings (`claudio record`) capture notes, not the bed. The bed needs numpy and SoX (`brew install sox`); without them the receiver runs without it.
@@ -308,6 +334,10 @@ The bed's level is `bed.gain` (default 0.8) × the master volume. Mute fades it 
 | Loop seam (jump at the wrap vs the largest step inside the loop) | 0.00–0.67 of the inner step for every family and layer: the wrap is never the largest step, so it cannot click |
 | 3-minute offline preview, evening (keys), level by phase | calm −31.8 dBFS RMS; working −23.2; busy −21.2; waiting on you −24.0; long quiet −30.9 |
 | Late-morning preview at 10:55 | bells 0.64 and wood 0.36, mid-blend toward midday |
+| Lofi before the style trim, night, gain 0.6 | busy −13.9 dBFS RMS against ambient's −23.6 at the same gain: about 9.5 dB hotter |
+| Lofi after the trim (× 0.35) | calm −33.2, working −25.0, busy −22.7, waiting −26.1, long quiet −32.3 |
+| Auto at 17:58, mid-blend (ambient strings into lofi keys) | busy −25.9 with linear weights; −22.9 with equal-power weights |
+| Lofi drums through the attention track | 0.39 working, 0.50 busy, 0.08 a few seconds into the wait, 0.00 by the long quiet |
 
 ## Paging
 

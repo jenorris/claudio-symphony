@@ -18,13 +18,26 @@ work. The **day** blends too: around each day-part boundary two families
 play at once and crossfade over half an hour (daypart.blend), instead of
 switching on the hour.
 
+Styles (config bed.style):
+
+  ambient  the four layers above, in each family's instrument
+  lofi     Rhodes comping in jazz voicings (7ths and 9ths), an upright bass,
+           a sparse melody in the family's instrument, swung boom-bap drums
+           (`beat`) and vinyl dust (`dust`), all low-passed and saturated,
+           with a slow tape wobble applied live
+  auto     lofi in the evening and at night, ambient in the day; the day
+           blend crossfades one into the other
+
+The drums are an attention cue of their own: they come in as the work picks
+up and stop while a session waits on you.
+
 Stems loop seamlessly by construction: every partial and LFO is tuned to a
 whole number of cycles per loop (the pitch error is under 0.05 Hz), note
 tails wrap into the loop head, and the reverb is a circular convolution.
 All layers of a deck share one sample clock, so a chord change crossfades
 without losing the beat.
 
-Off by default: config.json {"bed": {"enabled": true, "gain": 0.8}}, or
+Off by default: config.json {"bed": {"enabled": true, "gain": 0.5, "style": "auto"}}, or
 `claudio bed on`. Mute, master volume and the room key apply. Needs numpy
 and SoX's `play` (Homebrew: `brew install sox`).
 """
@@ -52,17 +65,35 @@ import synth
 
 SR = synth.SR
 BEATS = 16                      # one loop = 4 bars of 4 beats
-LAYERS = ("pad", "bass", "motion", "sparkle")
+LAYERS = ("pad", "bass", "motion", "sparkle")          # the ambient style
+STYLE_LAYERS = {"ambient": LAYERS, "lofi": ("pad", "bass", "motion", "beat", "dust")}
+ALL_LAYERS = ("pad", "bass", "motion", "sparkle", "beat", "dust")
+CHORDLESS = frozenset({"beat", "dust"})                 # same stem under every chord
+STYLES = ("ambient", "lofi", "auto")
+# Level match: saturated lofi stems are denser than ambient ones at the same
+# peak (measured about 9.5 dB louder), so each style has a trim.
+STYLE_TRIM = {"ambient": 1.0, "lofi": 0.35}
+AUTO_STYLE = {"morning": "ambient", "midday": "ambient", "afternoon": "ambient",
+              "evening": "lofi", "night": "lofi"}
 BLOCK = 2048                    # frames per mix block (46 ms)
 CONTROL_EVERY = 8               # blocks between control ticks (~0.37 s)
-CHORD_XF_S = {"pad": 2.5, "bass": 0.4, "motion": 0.25, "sparkle": 1.5}
-LAYER_MIX = {"pad": 0.55, "bass": 0.5, "motion": 0.42, "sparkle": 0.3}
+CHORD_XF_S = {"pad": 2.5, "bass": 0.4, "motion": 0.25, "sparkle": 1.5, "beat": 0.05, "dust": 0.05}
+LAYER_MIX = {"pad": 0.55, "bass": 0.5, "motion": 0.42, "sparkle": 0.3, "beat": 0.5, "dust": 0.14}
 TAU_UP_S, TAU_DOWN_S = 3.0, 6.0     # layer level smoothing
 TAU_DECK_S = 8.0                    # day-blend weight smoothing
 TAU_MASTER_S = 0.4                  # master (mute, volume) smoothing
 CACHE_STEMS = 20                # float16 stereo, ~2.4 MB each at 70 bpm
 STEM_PEAK = 0.7                 # every stem is normalised to this peak
-DEFAULTS = {"enabled": False, "gain": 0.8}
+DEFAULTS = {"enabled": False, "gain": 0.5, "style": "ambient"}
+
+# Lofi: tempo per day part, 16th-note swing (0.5 = straight), the tone
+# (low-pass cutoffs, drive) and the live tape wobble.
+LOFI = {
+    "bpm": {"morning": 84, "midday": 86, "afternoon": 82, "evening": 78, "night": 72},
+    "swing": 0.58,
+    "cutoff_hz": 3400.0, "drum_cutoff_hz": 5200.0, "drive": 1.5,
+    "wobble_cents": 6.0, "wobble_hz": 0.45, "flutter_hz": 0.13,
+}
 STATUS_FILE = paths.STATE_DIR / "bed.json"
 
 # Family colour: pad brightness, reverb, and the motion instrument with its
@@ -96,7 +127,18 @@ def settings(cfg=None):
             out["gain"] = max(0.0, min(1.0, float(b.get("gain", out["gain"]))))
         except (TypeError, ValueError):
             pass
+        if b.get("style") in STYLES:
+            out["style"] = b["style"]
     return out
+
+
+def style_for(part, style):
+    """The style a day part plays: `style`, or, for auto, AUTO_STYLE."""
+    return AUTO_STYLE.get(part, "ambient") if style == "auto" else style
+
+
+def deck_bpm(part, style):
+    return LOFI["bpm"][part] if style == "lofi" else daypart.PROFILES[part]["bed_bpm"]
 
 
 # ---------------- the attention track (pure) ----------------
@@ -113,10 +155,11 @@ def _smoothstep(e0, e1, x):
 
 def levels(intensity=0.0, quiet_s=0.0, waiting=0, tense=False):
     """Target level of each layer (before LAYER_MIX) from the attention
-    signals. The pad is the floor; bass, motion and sparkle enter as the
-    room works harder. While a session waits on you the motion and bass
-    lean back so the page is heard; while things go wrong the sparkle
-    rests. A long quiet ebbs everything toward EBB_FLOOR."""
+    signals. The pad is the floor; bass, motion, the drums and sparkle
+    enter as the room works harder. While a session waits on you the drums
+    stop and the motion and bass lean back, so the page is heard; while
+    things go wrong the sparkle rests. A long quiet ebbs everything toward
+    EBB_FLOOR; the vinyl dust stays, softly."""
     i = max(0.0, min(1.0, float(intensity)))
     q = max(0.0, float(quiet_s) - EBB_AFTER_S)
     ebb = max(EBB_FLOOR, 1.0 - (q / EBB_OVER_S) * (1.0 - EBB_FLOOR))
@@ -126,6 +169,8 @@ def levels(intensity=0.0, quiet_s=0.0, waiting=0, tense=False):
         "bass": _smoothstep(0.05, 0.3, i) * ebb * (0.7 if wait else 1.0),
         "motion": _smoothstep(0.25, 0.55, i) * (0.35 if wait else 1.0),
         "sparkle": 0.0 if tense else _smoothstep(0.5, 0.85, i),
+        "beat": 0.0 if wait else _smoothstep(0.1, 0.4, i) * ebb,
+        "dust": 0.5 * max(ebb, 0.6),
     }
 
 
@@ -166,6 +211,23 @@ def voicing(layer, chord):
     if layer == "motion":
         return sorted(m for pc in pcs for m in _in_range(pc, 57, 79))
     return sorted(m for pc in pcs for m in _in_range(pc, 76, 93))
+
+
+def lofi_chord(chord, key_pc=9):
+    """Rootless jazz voicing (3rd, 5th, 7th, 9th, close, from MIDI 55 up)
+    for `chord`: minor 7th on minor chords, a dominant 7th on the key's V,
+    a major 7th otherwise."""
+    root, pcs = chord
+    minor = (root + 3) % 12 in pcs
+    dominant = not minor and root == (key_pc + 7) % 12
+    order = [(root + (3 if minor else 4)) % 12, (root + 7) % 12,
+             (root + (10 if minor or dominant else 11)) % 12, (root + 2) % 12]
+    out, lo = [], 55
+    for pc in order:
+        m = next(x for x in range(lo, lo + 12) if x % 12 == pc)
+        out.append(m)
+        lo = m + 1
+    return out
 
 
 # ---------------- stems (pure numpy) ----------------
@@ -215,9 +277,11 @@ def _circular_reverb(mono, wet, decay_s):
                      mono * (1 - wet) + wr * wet * 0.7], axis=1)
 
 
-def render_stem(family, layer, chord, bpm):
+def render_stem(family, layer, chord, bpm, style="ambient", key_pc=9):
     """One seamless stereo loop (float32, peak STEM_PEAK) of `layer` for `chord` in
-    `family`'s colour at `bpm`."""
+    `family`'s colour at `bpm`, in `style`."""
+    if style == "lofi":
+        return _render_lofi(family, layer, chord, bpm, key_pc)
     fam = FAMILY.get(family, FAMILY["keys"])
     n = loop_frames(bpm)
     beat = n // BEATS
@@ -268,6 +332,133 @@ def render_stem(family, layer, chord, bpm):
     return (stereo * (STEM_PEAK / peak)).astype(np.float32)
 
 
+def _swung(step16, sixteenth, swing):
+    """Frame of 16th-note `step16`, the off 16ths pushed late by the swing."""
+    pos = step16 * sixteenth
+    if step16 % 2 == 1:
+        pos += int((swing - 0.5) * 2 * sixteenth)
+    return pos
+
+
+def _noise(rng, seconds):
+    return rng.standard_normal(int(seconds * SR))
+
+
+def _kick():
+    t = np.arange(int(0.45 * SR)) / SR
+    f = 50.0 + 75.0 * np.exp(-t / 0.04)
+    body = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / 0.22)
+    return body + 0.15 * np.exp(-t / 0.004) * np.sin(2 * np.pi * 1800 * t)
+
+
+def _snare(rng):
+    t = np.arange(int(0.3 * SR)) / SR
+    n = _noise(rng, 0.3)
+    band = synth.lowpass_fft(n, 5500, 2) - synth.lowpass_fft(n, 1200, 2)
+    return 0.6 * band * np.exp(-t / 0.11) + 0.5 * np.sin(2 * np.pi * 190 * t) * np.exp(-t / 0.06)
+
+
+def _hat(rng):
+    t = np.arange(int(0.12 * SR)) / SR
+    n = _noise(rng, 0.12)
+    return (n - synth.lowpass_fft(n, 7000, 2)) * np.exp(-t / 0.03)
+
+
+def _upright(midi, length_s=1.4):
+    t = np.arange(int(length_s * SR)) / SR
+    f = synth.freq(midi)
+    sig = (np.sin(2 * np.pi * f * t) + 0.35 * np.sin(2 * np.pi * 2 * f * t)
+           + 0.1 * np.sin(2 * np.pi * 3 * f * t)) * np.exp(-t / 0.7)
+    att = int(0.012 * SR)
+    sig[:att] *= np.linspace(0.0, 1.0, att)
+    return sig
+
+
+def _tone(stereo, cutoff, drive):
+    """Lofi tone: circular low-pass, then tape-ish saturation."""
+    for c in range(stereo.shape[1]):
+        stereo[:, c] = synth.lowpass_fft(stereo[:, c], cutoff, 2)
+    return np.tanh(stereo * drive) / drive
+
+
+def _render_lofi(family, layer, chord, bpm, key_pc):
+    fam = FAMILY.get(family, FAMILY["keys"])
+    n = loop_frames(bpm)
+    beat = n // BEATS
+    six = beat // 4
+    sw = LOFI["swing"]
+    rng = np.random.default_rng(zlib.crc32(repr(("lofi", family, layer, chord, bpm, key_pc)).encode()))
+    human = int(0.006 * SR)
+    buf = np.zeros(n)
+    bars = BEATS // 4
+
+    def at(bar, step):
+        return bar * 16 * six + _swung(step, six, sw) + int(rng.integers(-human, human + 1))
+
+    if layer == "beat":
+        kick, hat = _kick(), None
+        for bar in range(bars):
+            kicks = {0: 1.0, 10: 0.8}
+            if bar % 2 == 1:
+                kicks[7] = 0.45
+            if bar == bars - 1:
+                kicks[14] = 0.55
+            snares = {4: 1.0, 12: 1.0}
+            if bar == bars - 1:
+                snares[15] = 0.3
+            for step, vel in kicks.items():
+                _place(buf, at(bar, step), kick * vel)
+            for step, vel in snares.items():
+                _place(buf, at(bar, step), _snare(rng) * vel * 0.8)
+            for step in range(16):
+                if step % 2 == 0 or rng.random() < 0.3:
+                    vel = (0.55 if step % 4 == 0 else 0.4) if step % 2 == 0 else 0.18
+                    _place(buf, at(bar, step), _hat(rng) * vel)
+        stereo = _circular_reverb(buf, 0.12, 0.9)
+        stereo = _tone(stereo, LOFI["drum_cutoff_hz"], LOFI["drive"])
+    elif layer == "dust":
+        k = int(7 * n / SR)
+        for pos in rng.integers(0, n, size=k):
+            length = int(rng.integers(int(0.0008 * SR), int(0.003 * SR)))
+            click = rng.standard_normal(length) * np.exp(-np.arange(length) / (length / 3))
+            _place(buf, int(pos), click * min(1.0, rng.pareto(3.0) * 0.4 + 0.1))
+        hiss = synth.lowpass_fft(rng.standard_normal(n), 5000, 2) * 0.05
+        stereo = np.stack([buf + hiss, np.roll(buf, n // 3) + np.roll(hiss, n // 2)], axis=1)
+    else:
+        if layer == "pad":                       # Rhodes comping
+            voices = lofi_chord(chord, key_pc)
+            for bar in range(bars):
+                for step, vel, length in ((0, 0.9, 2.4), (6 if bar % 2 else 10, 0.62, 1.4)):
+                    start = at(bar, step)
+                    for j, m in enumerate(voices):
+                        _place(buf, start + j * int(0.005 * SR), _pluck(m, "ep", length) * vel)
+            buf /= len(voices)
+        elif layer == "bass":                    # upright
+            root = _in_range(chord[0], 36, 47)[0]
+            for bar in range(bars):
+                _place(buf, at(bar, 0), _upright(root))
+                if bar % 2 == 1:
+                    _place(buf, at(bar, 10), _upright(root + 7, 0.9) * 0.7)
+                if bar == bars - 1:
+                    _place(buf, at(bar, 14), _upright(root + 12, 0.6) * 0.5)
+        else:                                    # a sparse melody, call and response
+            root, pcs = chord
+            pool = sorted(m for pc in set(pcs) | {(root + 2) % 12} for m in _in_range(pc, 64, 79))
+            i = int(rng.integers(0, len(pool)))
+            for bar in (1, 3):
+                for step in sorted(rng.choice(range(0, 16, 2), size=3, replace=False)):
+                    i = int(np.clip(i + rng.choice([-2, -1, 1, 2]), 0, len(pool) - 1))
+                    note = _pluck(pool[i], fam["pluck"], 1.6) * rng.uniform(0.7, 0.95)
+                    _place(buf, at(bar, int(step)), note)
+        stereo = _circular_reverb(buf, 0.25, 2.5)
+        stereo = _tone(stereo, LOFI["cutoff_hz"], LOFI["drive"])
+    pan = {"pad": -0.1, "bass": 0.0, "motion": 0.25, "beat": 0.0, "dust": 0.0}[layer]
+    stereo[:, 0] *= math.cos((pan + 1) * math.pi / 4) * math.sqrt(2)
+    stereo[:, 1] *= math.sin((pan + 1) * math.pi / 4) * math.sqrt(2)
+    peak = float(np.max(np.abs(stereo))) or 1.0
+    return (stereo * (STEM_PEAK / peak)).astype(np.float32)
+
+
 # ---------------- the mixer ----------------
 
 class _Layer:
@@ -283,12 +474,34 @@ class _Layer:
 
 
 class _Deck:
-    def __init__(self, part, family, bpm):
-        self.part, self.family, self.bpm = part, family, bpm
+    def __init__(self, part, family, bpm, style="ambient"):
+        self.part, self.family, self.bpm, self.style = part, family, bpm, style
         self.n = loop_frames(bpm)
         self.weight = 0.0
         self.target = 0.0
-        self.layers = {name: _Layer() for name in LAYERS}
+        self.layers = {name: _Layer() for name in STYLE_LAYERS[style]}
+
+
+def _wobble(pos, frames):
+    """Tape wobble: a read offset (frames) whose slope is a pitch drift of
+    about LOFI wobble_cents, plus a slower flutter."""
+    t = (pos + np.arange(frames)) / SR
+    depth = (2 ** (LOFI["wobble_cents"] / 1200.0) - 1.0) * SR
+    return (depth / (2 * np.pi * LOFI["wobble_hz"]) * np.sin(2 * np.pi * LOFI["wobble_hz"] * t)
+            + 0.5 * depth / (2 * np.pi * LOFI["flutter_hz"]) * np.sin(2 * np.pi * LOFI["flutter_hz"] * t))
+
+
+def _read(stem, idx, warp=None):
+    """Stem frames at `idx`, or at idx + warp with linear interpolation."""
+    n = len(stem)
+    if warp is None:
+        return stem[idx % n].astype(np.float32)
+    f = idx + warp
+    i0 = np.floor(f).astype(np.int64)
+    fr = (f - i0).astype(np.float32)[:, None]
+    a = stem[i0 % n].astype(np.float32)
+    b = stem[(i0 + 1) % n].astype(np.float32)
+    return a * (1.0 - fr) + b * fr
 
 
 def _ramp(cur, target, dt, tau_up, tau_down):
@@ -327,7 +540,8 @@ class Bed:
         self.proc = None
         self.pos = 0
         self.chord = None
-        self.levels = {k: 0.0 for k in LAYERS}
+        self.levels = {k: 0.0 for k in ALL_LAYERS}
+        self.key_pc = 9
         self.stop_flag = False
         self.retry_at = 0.0
 
@@ -382,17 +596,19 @@ class Bed:
         if not on and self.master < 1e-3:
             return False                                  # idle: no decks, no player
         fams, overrides = self._families()
-        weights = daypart.blend(now)
-        for part, w in weights.items():
-            if part not in self.decks:
+        wanted = {(part, style_for(part, s["style"])): w
+                  for part, w in daypart.blend(now).items()}
+        for (part, style) in wanted:
+            if (part, style) not in self.decks:
                 fam = daypart.family_for_part(part, fams, now, overrides) or "keys"
-                self.decks[part] = _Deck(part, fam, daypart.PROFILES[part]["bed_bpm"])
-        for part, deck in list(self.decks.items()):
-            deck.target = weights.get(part, 0.0)
+                self.decks[(part, style)] = _Deck(part, fam, deck_bpm(part, style), style)
+        for key, deck in list(self.decks.items()):
+            deck.target = wanted.get(key, 0.0)      # a style switch fades the old deck out
             if deck.target == 0.0 and deck.weight < 1e-3:
-                del self.decks[part]
+                del self.decks[key]
         try:
             self.chord = chord_spec(cfg, now)
+            self.key_pc = (9 + conductor.fold_offset(room_state.root_offset(cfg))) % 12
         except Exception as e:
             self.log(f"bed: chord: {e}")
         sig = self.signals() or {}
@@ -401,7 +617,8 @@ class Bed:
         for deck in self.decks.values():
             deck.weight = _ramp(deck.weight, deck.target, dt, TAU_DECK_S, TAU_DECK_S)
             for name, lay in deck.layers.items():
-                key = (deck.family, name, self.chord, deck.bpm)
+                key = (deck.family, name, None if name in CHORDLESS else self.chord, deck.bpm,
+                       deck.style, self.key_pc if deck.style == "lofi" else 9)
                 if key != lay.key:
                     stem = self._want(key)
                     if stem is not None:
@@ -423,16 +640,19 @@ class Bed:
         self.master = _ramp(self.master, self.master_target, dt, TAU_MASTER_S, TAU_MASTER_S)
         for deck in self.decks.values():
             idx = (self.pos + np.arange(frames)) % deck.n
-            for lay in deck.layers.values():
-                g = lay.gain * deck.weight
+            wob = _wobble(self.pos, frames) if deck.style == "lofi" else None
+            for name, lay in deck.layers.items():
+                # equal-power: two unrelated decks at 0.5 each keep the level
+                g = lay.gain * math.sqrt(max(0.0, deck.weight)) * STYLE_TRIM.get(deck.style, 1.0)
                 if lay.stem is None or g < 1e-4:
                     lay.xf = 0
                     continue
-                sig = lay.stem[idx % len(lay.stem)].astype(np.float32)
+                warp = wob if (wob is not None and name not in CHORDLESS) else None
+                sig = _read(lay.stem, idx, warp)
                 if lay.xf > 0 and lay.prev is not None:
                     done = lay.xf_len - lay.xf
                     x = np.clip((done + np.arange(frames)) / lay.xf_len, 0.0, 1.0)[:, None]
-                    sig = lay.prev[idx % len(lay.prev)].astype(np.float32) * (1.0 - x) + sig * x
+                    sig = _read(lay.prev, idx, warp) * (1.0 - x) + sig * x
                     lay.xf = max(0, lay.xf - frames)
                     if lay.xf == 0:
                         lay.prev = None
@@ -477,7 +697,8 @@ class Bed:
                 "updated": self.clock(), "playing": self.proc is not None,
                 "master": round(self.master, 3), "chord": self.chord,
                 "levels": {k: round(v, 3) for k, v in self.levels.items()},
-                "decks": [{"part": d.part, "family": d.family, "bpm": d.bpm,
+                "style": settings(self.load_config())["style"],
+                "decks": [{"part": d.part, "style": d.style, "family": d.family, "bpm": d.bpm,
                            "weight": round(d.weight, 3),
                            "layers": {n: round(l.gain, 3) for n, l in d.layers.items()}}
                           for d in self.decks.values()]}, indent=None, newline=False)

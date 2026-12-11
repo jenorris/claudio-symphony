@@ -199,9 +199,88 @@ class MixerTests(unittest.TestCase):
 
 class SettingsTests(unittest.TestCase):
     def test_off_by_default_and_clamped(self):
-        self.assertEqual(bed.settings({}), {"enabled": False, "gain": 0.8})
-        self.assertEqual(bed.settings({"bed": {"enabled": 1, "gain": 7}}), {"enabled": True, "gain": 1.0})
-        self.assertEqual(bed.settings({"bed": {"gain": "loud"}})["gain"], 0.8)
+        self.assertEqual(bed.settings({}), {"enabled": False, "gain": 0.5, "style": "ambient"})
+        self.assertEqual(bed.settings({"bed": {"enabled": 1, "gain": 7, "style": "jazz"}}),
+                         {"enabled": True, "gain": 1.0, "style": "ambient"})
+        self.assertEqual(bed.settings({"bed": {"style": "auto"}})["style"], "auto")
+        self.assertEqual(bed.settings({"bed": {"gain": "loud"}})["gain"], 0.5)
+
+
+class LofiTests(unittest.TestCase):
+    def test_auto_plays_lofi_evenings_and_nights(self):
+        self.assertEqual({p: bed.style_for(p, "auto") for p in daypart.PROFILES},
+                         {"morning": "ambient", "midday": "ambient", "afternoon": "ambient",
+                          "evening": "lofi", "night": "lofi"})
+        self.assertEqual(bed.style_for("night", "ambient"), "ambient")
+        self.assertEqual(bed.style_for("morning", "lofi"), "lofi")
+        self.assertEqual(bed.deck_bpm("night", "lofi"), 72)
+        self.assertEqual(bed.deck_bpm("night", "ambient"), 60)
+
+    def test_jazz_voicings(self):
+        key = 9                                                     # A
+        def intervals(chord):
+            notes = bed.lofi_chord(chord, key)
+            self.assertEqual(notes, sorted(notes))
+            self.assertLessEqual(notes[-1] - notes[0], 12)
+            return sorted((m - chord[0]) % 12 for m in notes)
+        self.assertEqual(intervals((9, (1, 4, 9))), [2, 4, 7, 11])     # Amaj9 (no root)
+        self.assertEqual(intervals((11, (2, 6, 11))), [2, 3, 7, 10])   # Bm9
+        self.assertEqual(intervals((4, (4, 8, 11))), [2, 4, 7, 10])    # E9: the V is dominant
+
+    def test_the_drums_stop_while_you_are_waited_on(self):
+        self.assertGreater(bed.levels(0.6)["beat"], 0.5)
+        self.assertEqual(bed.levels(0.6, waiting=1)["beat"], 0.0)
+        self.assertEqual(bed.levels(0.0)["beat"], 0.0)
+        self.assertGreater(bed.levels(0.0, quiet_s=3600)["dust"], 0.0)  # dust never stops
+
+    def test_lofi_stems_loop_and_swing(self):
+        for layer in bed.STYLE_LAYERS["lofi"]:
+            chord = None if layer in bed.CHORDLESS else A
+            stem = bed.render_stem("keys", layer, chord, 78, "lofi", 9)
+            self.assertEqual(len(stem), bed.loop_frames(78))
+            self.assertAlmostEqual(float(np.abs(stem).max()), bed.STEM_PEAK, places=3)
+            if layer != "dust":                                     # noise is discontinuous anyway
+                inner = float(np.abs(np.diff(stem, axis=0)).max())
+                self.assertLessEqual(float(np.abs(stem[0] - stem[-1]).max()), inner, layer)
+        six = bed.loop_frames(78) // bed.BEATS // 4
+        self.assertEqual(bed._swung(2, six, 0.58), 2 * six)          # on-8ths stay put
+        self.assertEqual(bed._swung(1, six, 0.58), six + int(0.16 * six))   # off-16ths lean late
+
+    def test_the_lofi_tone_rolls_off_the_top(self):
+        for layer in ("pad", "motion"):
+            stem = bed.render_stem("keys", layer, A, 78, "lofi", 9)[:, 0].astype(np.float64)
+            spec = np.abs(np.fft.rfft(stem)) ** 2
+            f = np.fft.rfftfreq(len(stem), 1 / bed.SR)
+            self.assertLess(spec[f > 7000].sum() / spec.sum(), 0.005, layer)
+
+    def test_wobble_bends_pitch_by_a_few_cents(self):
+        w = bed._wobble(0, bed.SR * 3)
+        slope = np.abs(np.diff(w)).max()                           # frames per frame
+        cents = 1200 * np.log2(1 + slope)
+        self.assertTrue(3.0 < cents < 10.0, cents)
+        stem = np.tile(np.arange(100, dtype=np.float32)[:, None], (1, 2))
+        out = bed._read(stem, np.arange(10), np.full(10, 0.5))
+        self.assertTrue(np.allclose(out[:, 0], np.arange(10) + 0.5))
+
+
+class StyleMixerTests(MixerTests):
+    def test_auto_at_night_plays_lofi_with_drums(self):
+        self.cfg["bed"]["style"] = "auto"
+        self.t[0] = time.mktime((2026, 4, 10, 23, 0, 0, 0, 0, -1))
+        self.settle()
+        (deck,) = self.bed.decks.values()
+        self.assertEqual((deck.style, deck.bpm), ("lofi", 72))
+        self.assertGreater(deck.layers["beat"].gain, 0.1)
+
+    def test_switching_style_crossfades_decks(self):
+        self.settle()
+        self.cfg["bed"]["style"] = "lofi"
+        self.settle(2.0)
+        styles = {d.style: d for d in self.bed.decks.values()}
+        self.assertEqual(set(styles), {"ambient", "lofi"})
+        self.assertLess(styles["ambient"].target, styles["ambient"].weight)
+        self.settle(60.0)
+        self.assertEqual({d.style for d in self.bed.decks.values()}, {"lofi"})
 
 
 if __name__ == "__main__":
