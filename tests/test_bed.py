@@ -322,6 +322,65 @@ class VillageTests(unittest.TestCase):
         self.assertEqual(bed.levels(0.8, waiting=1)["beat"], 0.0)
 
 
+class PulseTests(unittest.TestCase):
+    def test_the_cell_and_its_twin_repeat_every_bar(self):
+        n = bed.loop_frames(104)
+        bar = 16 * (n // bed.BEATS // 4)
+        for layer in ("motion", "phase"):
+            stem = bed.render_stem("wood", layer, A, 104, "pulse", 9)
+            self.assertLess(float(np.abs(stem[bar:2 * bar] - stem[2 * bar:3 * bar]).max()), 0.02, layer)
+            inner = float(np.abs(np.diff(stem, axis=0)).max())
+            self.assertLessEqual(float(np.abs(stem[0] - stem[-1]).max()), inner, layer)
+
+    def test_the_rhythm_is_fixed_per_family_and_pitches_follow_the_chord(self):
+        onsets, order = bed.pulse_cell("wood")
+        self.assertEqual((onsets[0], len(onsets)), (0, bed.PULSE["onsets"]))
+        self.assertEqual(bed.pulse_cell("wood"), (onsets, order))
+        pa, pe = bed.pulse_pitches(A, 9), bed.pulse_pitches(E, 9)
+        self.assertEqual(len(pa), 5)
+        self.assertNotEqual(pa, pe)
+        self.assertTrue(all(64 <= m <= 79 for m in pa + pe))
+
+    def test_the_twin_drifts_a_16th_at_a_time_and_comes_home(self):
+        hold, glide = bed.PULSE["hold_loops"], bed.PULSE["glide_loops"]
+        cycle = hold + glide
+        self.assertEqual(bed.phase_at(0), (0, 0.0))
+        self.assertEqual(bed.phase_at(hold - 0.01), (0, 0.0))            # locked
+        k, x = bed.phase_at(hold + glide / 2)
+        self.assertEqual(k, 0); self.assertAlmostEqual(x, 0.5)           # mid-glide
+        self.assertEqual(bed.phase_at(cycle), (1, 0.0))                  # next 16th
+        self.assertEqual(bed.phase_at(cycle * bed.PULSE["cell16"]), (0, 0.0))   # full circle
+        stem = np.tile(np.arange(64, dtype=np.float32)[:, None], (1, 2))
+        out = bed._phase_read(stem, np.arange(4), 4, (2, 0.0))
+        self.assertTrue(np.array_equal(out[:, 0], np.arange(8, 12)))     # integer: no pitch bend
+
+    def test_focus_needs_a_long_busy_stretch_and_a_calm_spell_to_leave(self):
+        st, t = {}, 0.0
+        for _ in range(19):                                              # 19 busy minutes
+            t += 60; st = bed.focus_step(st, 0.6, t)
+        self.assertFalse(st["focus"])
+        t += 60; st = bed.focus_step(st, 0.1, t)                         # a short lull ...
+        t += 60; st = bed.focus_step(st, 0.6, t)                         # ... does not reset it
+        t += 60; st = bed.focus_step(st, 0.6, t)
+        self.assertTrue(st["focus"])
+        t += 1; st = bed.focus_step(st, 0.1, t)                          # the calm starts here
+        t += 290; st = bed.focus_step(st, 0.1, t)
+        self.assertTrue(st["focus"])                                     # under 5 min calm: stays
+        t += 20; st = bed.focus_step(st, 0.1, t)
+        self.assertFalse(st["focus"])
+        st2, t = {}, 0.0
+        for _ in range(10):
+            t += 60; st2 = bed.focus_step(st2, 0.6, t)
+        t += 1; st2 = bed.focus_step(st2, 0.1, t)                        # a lull starts
+        t += 200; st2 = bed.focus_step(st2, 0.1, t)                      # past the grace: resets
+        self.assertIsNone(st2["busy_since"])
+
+    def test_only_auto_uses_focus(self):
+        self.assertEqual(bed.style_for("evening", "auto", focus=True), "pulse")
+        self.assertEqual(bed.style_for("evening", "lofi", focus=True), "lofi")
+        self.assertEqual(bed.deck_bpm("night", "pulse"), 92)
+
+
 class StyleMixerTests(MixerTests):
     def test_auto_in_the_morning_plays_village(self):
         self.cfg["bed"]["style"] = "auto"
@@ -330,6 +389,20 @@ class StyleMixerTests(MixerTests):
         (deck,) = self.bed.decks.values()
         self.assertEqual((deck.style, deck.bpm), ("village", 96))
         self.assertIn(deck.family, ("bells", "air"))
+
+    def test_a_long_busy_stretch_crossfades_auto_into_pulse_and_back(self):
+        self.cfg["bed"]["style"] = "auto"
+        self.sig["intensity"] = 0.7
+        self.settle(10.0)
+        self.assertEqual({d.style for d in self.bed.decks.values()}, {"ambient"})
+        self.t[0] += 1250
+        self.settle(60.0)
+        self.assertEqual({d.style for d in self.bed.decks.values()}, {"pulse"})
+        (deck,) = self.bed.decks.values()
+        self.assertGreater(deck.layers["phase"].gain, 0.1)
+        self.sig["intensity"] = 0.05
+        self.settle(400.0)
+        self.assertEqual({d.style for d in self.bed.decks.values()}, {"ambient"})
 
     def test_auto_at_night_plays_lofi_with_drums(self):
         self.cfg["bed"]["style"] = "auto"

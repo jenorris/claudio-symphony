@@ -96,8 +96,9 @@ Quantization
 Backing bed — an always-playing track that follows the work (needs SoX `play`)
   bed on|off                       Start or stop the bed (the receiver picks it up in ~1 s)
   bed gain <0..1>                  Bed level under the master volume (default 0.5)
-  bed style <name>                 ambient, lofi, village, or auto (village mornings,
-                                   ambient afternoons, lofi evenings and nights)
+  bed style <name>                 ambient, lofi, village, pulse, or auto (village mornings,
+                                   ambient afternoons, lofi evenings and nights; pulse
+                                   takes over after 20 busy minutes)
   bed status                       What it plays: chord, families and day blend, layer levels
 
 Daylight — the day parts follow the sun (computed locally; nothing leaves the machine)
@@ -1243,7 +1244,7 @@ def cmd_bed(args):
         return
     if sub == "style" and len(args) > 1:
         if args[1] not in bed_mod.STYLES:
-            print("usage: claudio bed style ambient|lofi|village|auto"); return
+            print("usage: claudio bed style ambient|lofi|village|pulse|auto"); return
         config_store.update(lambda c: c.setdefault("bed", {}).update(style=args[1]))
         print(f"bed style {args[1]}")
         return
@@ -1253,6 +1254,13 @@ def cmd_bed(args):
     st = bed_mod.status()
     print(f"bed:      {'on' if s['enabled'] else 'off'}  gain {s['gain']}  style {s['style']}"
           f"  {'playing' if st.get('playing') else 'not playing'}")
+    f = st.get("focus") or {}
+    if s["style"] == "auto":
+        if f.get("focus"):
+            print("focus:    on (pulse until the room calms)")
+        elif f.get("busy_since"):
+            mins = (time.time() - f["busy_since"]) / 60
+            print(f"focus:    busy for {mins:.0f} min (pulse after 20)")
     if st.get("chord"):
         root, pcs = st["chord"]
         print(f"chord:    root pc {root}  pcs {pcs}")

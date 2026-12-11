@@ -29,9 +29,13 @@ Styles (config bed.style):
            stabs on 2 and 4), a hummable melody in the family's lead
            instrument (glockenspiel, ocarina, marimba, harp, toy piano),
            glockenspiel twinkles and a soft shaker with a woodblock
+  pulse    minimalist, for deep focus: a one-bar mallet cell and its twin,
+           which slowly drifts out of phase with it a 16th at a time (live,
+           in the mixer), over pulsing 8th-note chords and a long bass
   auto     village in the morning and at midday, ambient in the
            afternoon, lofi in the evening and at night; the day blend
-           crossfades one into the next
+           crossfades one into the next. Focus mode: after a long busy
+           stretch auto crossfades into pulse, and back when it calms
 
 The drums are an attention cue of their own: they come in as the work picks
 up and stop while a session waits on you.
@@ -72,20 +76,24 @@ SR = synth.SR
 BEATS = 16                      # one loop = 4 bars of 4 beats
 LAYERS = ("pad", "bass", "motion", "sparkle")          # the ambient style
 STYLE_LAYERS = {"ambient": LAYERS, "lofi": ("pad", "bass", "motion", "beat", "dust"),
-                "village": ("pad", "bass", "motion", "sparkle", "beat")}
-ALL_LAYERS = ("pad", "bass", "motion", "sparkle", "beat", "dust")
+                "village": ("pad", "bass", "motion", "sparkle", "beat"),
+                "pulse": ("pad", "bass", "motion", "phase")}
+ALL_LAYERS = ("pad", "bass", "motion", "sparkle", "beat", "dust", "phase")
 CHORDLESS = frozenset({"beat", "dust"})                 # same stem under every chord
-STYLES = ("ambient", "lofi", "village", "auto")
+STYLES = ("ambient", "lofi", "village", "pulse", "auto")
 # Level match between styles at the same bed gain. Measured equal within
 # about 0.5 dB (busy: ambient -23.6, lofi -24 dBFS RMS at gain 0.6), so both
 # are 1.0; the trim stays so a new style can be matched without touching gain.
-STYLE_TRIM = {"ambient": 1.0, "lofi": 1.0, "village": 1.35}   # village: plucked, gappy, ~2.6 dB lower RMS
+STYLE_TRIM = {"ambient": 1.0, "lofi": 1.0, "village": 1.35,   # village: plucked, gappy, ~2.6 dB lower RMS
+              "pulse": 0.8}    # pulse: measured 1.7 dB hot; focus music sits just under the rest
 AUTO_STYLE = {"morning": "village", "midday": "village", "afternoon": "ambient",
               "evening": "lofi", "night": "lofi"}
 BLOCK = 2048                    # frames per mix block (46 ms)
 CONTROL_EVERY = 8               # blocks between control ticks (~0.37 s)
-CHORD_XF_S = {"pad": 2.5, "bass": 0.4, "motion": 0.25, "sparkle": 1.5, "beat": 0.05, "dust": 0.05}
-LAYER_MIX = {"pad": 0.55, "bass": 0.5, "motion": 0.42, "sparkle": 0.3, "beat": 0.5, "dust": 0.14}
+CHORD_XF_S = {"pad": 2.5, "bass": 0.4, "motion": 0.25, "sparkle": 1.5, "beat": 0.05, "dust": 0.05,
+              "phase": 0.25}
+LAYER_MIX = {"pad": 0.55, "bass": 0.5, "motion": 0.42, "sparkle": 0.3, "beat": 0.5, "dust": 0.14,
+             "phase": 0.36}
 TAU_UP_S, TAU_DOWN_S = 3.0, 6.0     # layer level smoothing
 TAU_DECK_S = 8.0                    # day-blend weight smoothing
 TAU_MASTER_S = 0.4                  # master (mute, volume) smoothing
@@ -124,6 +132,7 @@ PLUCKS = {
     "toypiano": ((1.0, 1.0, 0.7), (2.0, 0.35, 0.4), (3.0, 0.2, 0.25), (5.4, 0.12, 0.08)),
     "glock":   ((1.0, 1.0, 1.0), (2.76, 0.35, 0.45), (5.4, 0.15, 0.2)),
     "pizz":    ((1.0, 1.0, 0.28), (2.0, 0.45, 0.16), (3.0, 0.22, 0.1)),
+    "vibes":   ((1.0, 1.0, 1.5), (4.0, 0.12, 0.25)),
 }
 
 # Village: tempo per day part, a hint of swing, and the lead instrument each
@@ -153,9 +162,50 @@ def settings(cfg=None):
     return out
 
 
-def style_for(part, style):
-    """The style a day part plays: `style`, or, for auto, AUTO_STYLE."""
-    return AUTO_STYLE.get(part, "ambient") if style == "auto" else style
+# Pulse: tempo per day part, the cell, the phasing schedule, and the voice the
+# drifting twin plays on, by family. The leading voice is always marimba.
+PULSE = {
+    "bpm": {"morning": 104, "midday": 108, "afternoon": 104, "evening": 96, "night": 92},
+    "cell16": 16,           # one bar of 16ths; the twin drifts by one 16th at a time
+    "onsets": 10,           # notes in the cell
+    "hold_loops": 3,        # loops locked at each offset ...
+    "glide_loops": 1,       # ... then a crossfade to the next 16th
+    "phase": {"wood": "marimba", "bells": "vibes", "keys": "vibes", "strings": "harp",
+              "air": "flute", "sparse": "sine"},
+}
+# Focus mode (auto): a long busy stretch brings in pulse; a calm spell lets it go.
+FOCUS = {"busy_at": 0.4, "calm_at": 0.25, "enter_s": 1200.0, "leave_s": 300.0, "calm_grace_s": 180.0}
+
+
+def style_for(part, style, focus=False):
+    """The style a day part plays: `style`, or, for auto, AUTO_STYLE (pulse
+    while focus mode is on)."""
+    if style == "auto":
+        return "pulse" if focus else AUTO_STYLE.get(part, "ambient")
+    return style
+
+
+def focus_step(state, intensity, now):
+    """Advance focus mode. `state` = {"focus", "busy_since", "calm_since"}.
+    Focus starts after FOCUS enter_s of intensity >= busy_at (dips below
+    calm_at shorter than calm_grace_s do not reset the stretch) and ends
+    after leave_s below calm_at. Returns the new state."""
+    st = dict(state or {})
+    st.setdefault("focus", False)
+    i = float(intensity)
+    if i >= FOCUS["busy_at"]:
+        st["calm_since"] = None
+        st["busy_since"] = st.get("busy_since") or now
+    elif i < FOCUS["calm_at"]:
+        st["calm_since"] = st.get("calm_since") or now
+        calm = now - st["calm_since"]
+        if not st["focus"] and calm >= FOCUS["calm_grace_s"]:
+            st["busy_since"] = None
+        if st["focus"] and calm >= FOCUS["leave_s"]:
+            st["focus"], st["busy_since"] = False, None
+    if not st["focus"] and st.get("busy_since") and now - st["busy_since"] >= FOCUS["enter_s"]:
+        st["focus"] = True
+    return st
 
 
 def deck_bpm(part, style):
@@ -163,6 +213,8 @@ def deck_bpm(part, style):
         return LOFI["bpm"][part]
     if style == "village":
         return VILLAGE["bpm"][part]
+    if style == "pulse":
+        return PULSE["bpm"][part]
     return daypart.PROFILES[part]["bed_bpm"]
 
 
@@ -201,6 +253,7 @@ def levels(intensity=0.0, quiet_s=0.0, waiting=0, tense=False, beat_floor=0.0):
         # swell with the work, and always stop while a session waits on you
         "beat": 0.0 if wait else max(beat_floor * max(ebb, 0.7), _smoothstep(0.1, 0.4, i) * ebb),
         "dust": 0.5 * max(ebb, 0.6),
+        "phase": _smoothstep(0.15, 0.45, i) * ebb * (0.35 if wait else 1.0),
     }
 
 
@@ -291,7 +344,7 @@ def _pluck(midi, kind, length_s):
             out += amp * np.sin(2 * np.pi * f * ratio * t) * np.exp(-t / dec)
     att = int(0.06 * SR) if kind == "flute" else int(0.004 * SR)
     out[:att] *= np.linspace(0.0, 1.0, att)
-    if kind == "ep":
+    if kind in ("ep", "vibes"):
         out *= 1.0 + 0.18 * np.sin(2 * np.pi * 5.0 * t)
     return out
 
@@ -314,6 +367,8 @@ def render_stem(family, layer, chord, bpm, style="ambient", key_pc=9):
         return _render_lofi(family, layer, chord, bpm, key_pc)
     if style == "village":
         return _render_village(family, layer, chord, bpm, key_pc)
+    if style == "pulse":
+        return _render_pulse(family, layer, chord, bpm, key_pc)
     fam = FAMILY.get(family, FAMILY["keys"])
     n = loop_frames(bpm)
     beat = n // BEATS
@@ -613,6 +668,81 @@ def _render_village(family, layer, chord, bpm, key_pc):
     return (stereo * (STEM_PEAK / peak)).astype(np.float32)
 
 
+def pulse_cell(family, seed_extra=0):
+    """The cell's rhythm: PULSE onsets 16th slots of one bar, always on the
+    downbeat, fixed per family so phasing keeps its shape across chords."""
+    rng = np.random.default_rng(zlib.crc32(repr(("pulse-cell", family, seed_extra)).encode()))
+    rest = sorted(int(x) for x in rng.choice(range(1, PULSE["cell16"]), size=PULSE["onsets"] - 1,
+                                             replace=False))
+    order = [int(x) for x in rng.integers(0, 5, size=PULSE["onsets"])]
+    return [0] + rest, order
+
+
+def pulse_pitches(chord, key_pc):
+    """Five pitches the cell walks: the chord's tones plus its 9th and 6th,
+    in the key's scale where possible, MIDI 64-79."""
+    root, pcs = chord
+    want = list(pcs) + [(root + 2) % 12, (root + 9) % 12]
+    pool = sorted({m for pc in want for m in _in_range(pc, 64, 79)})
+    step = max(1, len(pool) // 5)
+    return pool[::step][:5] if len(pool) >= 5 else (pool * 5)[:5]
+
+
+def phase_at(loops):
+    """(16th offset, glide 0..1) of the drifting twin `loops` loops in: hold
+    each offset for hold_loops, then crossfade to the next over glide_loops."""
+    hold, glide = PULSE["hold_loops"], PULSE["glide_loops"]
+    cycle = hold + glide
+    k = int(loops // cycle)
+    within = loops - k * cycle
+    x = 0.0 if within < hold else _smoothstep(0.0, 1.0, (within - hold) / glide)
+    return k % PULSE["cell16"], x
+
+
+def _render_pulse(family, layer, chord, bpm, key_pc):
+    n = loop_frames(bpm)
+    beat = n // BEATS
+    six = beat // 4
+    eighth = beat // 2
+    bars = BEATS // 4
+    buf = np.zeros(n)
+    if layer in ("motion", "phase"):
+        onsets, order = pulse_cell(family)
+        pitches = pulse_pitches(chord, key_pc)
+        voice = "marimba" if layer == "motion" else PULSE["phase"].get(family, "vibes")
+        shift = 0 if layer == "motion" else 12 if voice in ("marimba", "sine", "flute") else 0
+        for bar in range(bars):
+            for j, slot in enumerate(onsets):
+                m = pitches[order[j]] + shift
+                vel = 1.0 if slot % 4 == 0 else 0.78
+                _place(buf, bar * 16 * six + slot * six, _pluck(m, voice, 0.9) * vel)
+        wet, decay = (0.22, 1.8) if layer == "motion" else (0.3, 2.2)
+    elif layer == "pad":                               # pulsing 8th-note chords that breathe
+        voices = sorted(next(m for m in range(55, 67) if m % 12 == pc) for pc in chord[1])
+        for i in range(bars * 8):
+            breath = 0.55 + 0.45 * math.sin(math.pi * (i % 16) / 16.0)   # swell over 2 bars
+            for j, m in enumerate(voices):
+                _place(buf, i * eighth + j * int(0.003 * SR), _pluck(m, "ep", 0.5) * breath * 0.6)
+        buf /= len(voices)
+        wet, decay = 0.3, 2.0
+    else:                                              # a long bass note per 2 bars, swelling
+        root = _in_range(chord[0], 36, 47)[0]
+        t = np.arange(2 * 4 * beat) / SR
+        f = synth.freq(root)
+        tone = (np.sin(2 * np.pi * f * t) + 0.3 * np.sin(2 * np.pi * 3 * f * t)
+                + 0.12 * np.sin(2 * np.pi * 5 * f * t))
+        env = np.sin(np.pi * np.clip(t / t[-1], 0, 1)) ** 1.5
+        for half in range(2):
+            _place(buf, half * 8 * beat, tone * env)
+        wet, decay = 0.25, 2.5
+    stereo = _circular_reverb(buf, wet, decay)
+    pan = {"pad": 0.0, "bass": 0.0, "motion": -0.35, "phase": 0.35}[layer]
+    stereo[:, 0] *= math.cos((pan + 1) * math.pi / 4) * math.sqrt(2)
+    stereo[:, 1] *= math.sin((pan + 1) * math.pi / 4) * math.sqrt(2)
+    peak = float(np.max(np.abs(stereo))) or 1.0
+    return (stereo * (STEM_PEAK / peak)).astype(np.float32)
+
+
 # ---------------- the mixer ----------------
 
 class _Layer:
@@ -658,6 +788,16 @@ def _read(stem, idx, warp=None):
     return a * (1.0 - fr) + b * fr
 
 
+def _phase_read(stem, idx, six, ph):
+    """The drifting twin: the stem read k 16ths ahead, crossfading to k+1
+    during a glide. Integer offsets, so the pitch never bends."""
+    k, x = ph
+    a = _read(stem, idx + k * six)
+    if x <= 0.0:
+        return a
+    return a * (1.0 - x) + _read(stem, idx + (k + 1) * six) * x
+
+
 def _ramp(cur, target, dt, tau_up, tau_down):
     tau = tau_up if target > cur else tau_down
     return cur + (target - cur) * (1.0 - math.exp(-dt / max(1e-3, tau)))
@@ -696,6 +836,7 @@ class Bed:
         self.chord = None
         self.levels = {k: 0.0 for k in ALL_LAYERS}
         self.key_pc = 9
+        self.focus = {"focus": False, "busy_since": None, "calm_since": None}
         self.stop_flag = False
         self.retry_at = 0.0
 
@@ -750,7 +891,10 @@ class Bed:
         if not on and self.master < 1e-3:
             return False                                  # idle: no decks, no player
         fams, overrides = self._families()
-        wanted = {(part, style_for(part, s["style"])): w
+        sig = self.signals() or {}
+        self.focus = focus_step(self.focus, sig.get("intensity", 0.0), now)
+        focus = self.focus["focus"] and s["style"] == "auto"
+        wanted = {(part, style_for(part, s["style"], focus)): w
                   for part, w in daypart.blend(now).items()}
         for (part, style) in wanted:
             if (part, style) not in self.decks:
@@ -765,14 +909,13 @@ class Bed:
             self.key_pc = (9 + conductor.fold_offset(room_state.root_offset(cfg))) % 12
         except Exception as e:
             self.log(f"bed: chord: {e}")
-        sig = self.signals() or {}
         self.levels = levels(sig.get("intensity", 0.0), sig.get("quiet_s", 0.0),
                              sig.get("waiting", 0), sig.get("tense", False))
         for deck in self.decks.values():
             deck.weight = _ramp(deck.weight, deck.target, dt, TAU_DECK_S, TAU_DECK_S)
             for name, lay in deck.layers.items():
                 key = (deck.family, name, None if name in CHORDLESS else self.chord, deck.bpm,
-                       deck.style, self.key_pc if deck.style in ("lofi", "village") else 9)
+                       deck.style, self.key_pc if deck.style in ("lofi", "village", "pulse") else 9)
                 if key != lay.key:
                     stem = self._want(key)
                     if stem is not None:
@@ -800,6 +943,8 @@ class Bed:
         for deck in self.decks.values():
             idx = (self.pos + np.arange(frames)) % deck.n
             wob = _wobble(self.pos, frames) if deck.style == "lofi" else None
+            ph = phase_at(self.pos / deck.n) if deck.style == "pulse" else None
+            six = deck.n // BEATS // 4
             for name, lay in deck.layers.items():
                 # equal-power: two unrelated decks at 0.5 each keep the level
                 g = lay.gain * math.sqrt(max(0.0, deck.weight)) * STYLE_TRIM.get(deck.style, 1.0)
@@ -807,11 +952,16 @@ class Bed:
                     lay.xf = 0
                     continue
                 warp = wob if (wob is not None and name not in CHORDLESS) else None
-                sig = _read(lay.stem, idx, warp)
+                if ph is not None and name == "phase":
+                    sig = _phase_read(lay.stem, idx, six, ph)
+                else:
+                    sig = _read(lay.stem, idx, warp)
                 if lay.xf > 0 and lay.prev is not None:
                     done = lay.xf_len - lay.xf
                     x = np.clip((done + np.arange(frames)) / lay.xf_len, 0.0, 1.0)[:, None]
-                    sig = _read(lay.prev, idx, warp) * (1.0 - x) + sig * x
+                    old = (_phase_read(lay.prev, idx, six, ph) if ph is not None and name == "phase"
+                           else _read(lay.prev, idx, warp))
+                    sig = old * (1.0 - x) + sig * x
                     lay.xf = max(0, lay.xf - frames)
                     if lay.xf == 0:
                         lay.prev = None
@@ -857,6 +1007,7 @@ class Bed:
                 "master": round(self.master, 3), "chord": self.chord,
                 "levels": {k: round(v, 3) for k, v in self.levels.items()},
                 "style": settings(self.load_config())["style"],
+                "focus": self.focus,
                 "decks": [{"part": d.part, "style": d.style, "family": d.family, "bpm": d.bpm,
                            "weight": round(d.weight, 3),
                            "layers": {n: round(l.gain, 3) for n, l in d.layers.items()}}

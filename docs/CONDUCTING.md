@@ -288,7 +288,7 @@ Each family renders four seamless loops for the live chord. A loop is 4 bars (16
 
 ### Styles
 
-`bed.style` picks the sound: `ambient` (the layers above), `lofi`, `village`, or `auto`. Auto follows the day:
+`bed.style` picks the sound: `ambient` (the layers above), `lofi`, `village`, `pulse`, or `auto`. Auto follows the day, and switches to pulse for deep focus (see [Focus mode](#focus-mode)):
 
 | Part | Auto style |
 |---|---|
@@ -334,6 +334,35 @@ Village is cozy and bouncy, in the spirit of small-town game music, but every no
 | Melody instrument by family | bells → glockenspiel, air → flute (ocarina-like), wood → marimba, strings → harp, keys and sparse → toy piano |
 | Level | plucked and gappy, so its trim is 1.35 (+2.6 dB) to sit level with ambient |
 
+Pulse is minimalist music for deep focus, in the tradition of phase music: no tune to follow, a steady shimmer that rewards and then fades from attention. A one-bar marimba cell plays against its **twin**, the same cell on a second instrument, which the mixer slowly drifts out of phase, one 16th note at a time, so the interlocking pattern keeps changing without anything new being added.
+
+| Layer | What it plays |
+|---|---|
+| motion | the cell: 10 notes in 16 sixteenths, always on the downbeat, on marimba, panned left |
+| phase | the twin: the same cell on the family's instrument (vibraphone for bells and keys, harp for strings, flute for air, an octave-up marimba for wood, sine for sparse), panned right, drifting live |
+| pad | the chord pulsing in 8th notes, breathing louder and softer over 2 bars |
+| bass | one long swelling root note per 2 bars |
+
+| Pulse setting (`bed.PULSE`) | Value |
+|---|---|
+| Tempo | morning 104, midday 108, afternoon 104, evening 96, night 92 bpm |
+| The cell | its rhythm is fixed per family, so the phasing keeps its shape when the chord changes; its five pitches are the chord tones plus the 9th and 6th, MIDI 64–79 |
+| Phasing | the twin holds each offset for 3 loops (about 28 s), then crossfades to the next 16th over 1 loop; after 16 steps (about 10 minutes) it is back in unison. The offsets are whole 16ths, read at integer positions, so the pitch never bends |
+| Level | trim 0.8: it measured 1.7 dB hotter than ambient, and focus music should sit just under the rest |
+
+### Focus mode
+
+In `auto`, a long busy stretch turns the bed into pulse wherever the day is, and a calm spell turns it back (`bed.FOCUS`, `focus_step`):
+
+| Rule | Value |
+|---|---|
+| Busy | room intensity at or above 0.4 |
+| Pulse comes in | after 20 minutes busy; lulls under 0.25 shorter than 3 minutes do not reset the count |
+| Pulse goes out | after 5 minutes under 0.25 |
+| The change | the same deck crossfade as a style switch (about 8 s) |
+
+`claudio bed status` shows how long the room has been busy and whether focus is on. Choosing a style by hand turns focus mode off.
+
 ### The attention track
 
 `bed.levels` turns four signals into a target level for each layer. Levels then move with a 3 s attack and a 6 s release.
@@ -367,7 +396,7 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 |---|---|---|
 | `enabled` | `false` | play the bed (`claudio bed on` / `off`) |
 | `gain` | 0.5 | bed level under the master volume (`claudio bed gain 0.6`) |
-| `style` | `ambient` | `ambient`, `lofi`, `village` or `auto` (`claudio bed style auto`) |
+| `style` | `ambient` | `ambient`, `lofi`, `village`, `pulse` or `auto` (`claudio bed style auto`) |
 
 `claudio bed status` shows the style, the chord, each deck's style, family, tempo and blend weight, and each layer's level.
 
@@ -391,6 +420,10 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 | Village with the trim (1.35) | calm −35.7, working −26.8, busy −23.8, waiting −26.9, long quiet −35.5 |
 | Auto at 13:58, mid-blend (village wood into ambient strings) | busy −23.3 |
 | Village render time, all five layers of one family | 0.12–0.19 s |
+| Pulse cell periodicity | the cell and its twin repeat exactly every bar (largest difference 0.000 and 0.011); a loop is 4 bars plus a 37-frame remainder (0.8 ms) |
+| Pulse before the trim, gain 0.6 | busy −22.0 against ambient's −23.7 |
+| Pulse with the trim (0.8) | calm −34.3, working −26.8, busy −23.9, waiting −28.1, long quiet −34.3 |
+| Pulse render time, all four layers of one family | 0.55–0.58 s |
 
 ## Paging
 
