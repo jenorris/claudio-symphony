@@ -265,7 +265,15 @@ Each family renders four seamless loops for the live chord. A loop is 4 bars (16
 
 ### Styles
 
-`bed.style` picks the sound: `ambient` (the layers above), `lofi`, or `auto`, which plays lofi in the evening and at night and ambient during the day. In `auto` the day blend crossfades one style into the other around 18:00 and 06:00. Switching style by hand crossfades too: the old deck fades out over about 8 s while the new one fades in.
+`bed.style` picks the sound: `ambient` (the layers above), `lofi`, `village`, or `auto`. Auto follows the day:
+
+| Part | Auto style |
+|---|---|
+| morning, midday | village |
+| afternoon | ambient |
+| evening, night | lofi |
+
+The day blend crossfades one style into the next around 06:00, 14:00 and 18:00. Switching style by hand crossfades too: the old deck fades out over about 8 s while the new one fades in.
 
 Lofi keeps the same harmony and attention track, with different layers:
 
@@ -286,6 +294,23 @@ Lofi keeps the same harmony and attention track, with different layers:
 | Tape | gentle saturation baked into the stems (each layer is brought to 0.6 peak first, so it only rounds the peaks); a live wobble of about ±6 cents at 0.45 Hz with a slower flutter, applied in the mixer to pad, bass and motion |
 | Level | a per-style trim exists for matching; lofi and ambient measure within 0.6 dB, so both are 1.0 |
 
+Village is cozy and bouncy, in the spirit of small-town game music, but every note is generated:
+
+| Layer | What it plays |
+|---|---|
+| bass | "oom": pizzicato root on beat 1 and fifth on beat 3 of every bar |
+| pad | "pah": a pizzicato chord on beats 2 and 4 |
+| motion | a hummable melody: a one-bar phrase, its echo with a new ending, a contrasting bar, and a landing on the chord root; major pentatonic in the key (MIDI 67–88), chord tones on the strong beats |
+| sparkle | two glockenspiel notes in bars 2 and 4 |
+| beat | a soft shaker on 8ths (off-beats accented, the "ch-CHK" bounce) and a woodblock on 2 and 4 |
+
+| Village setting (`bed.VILLAGE`) | Value |
+|---|---|
+| Tempo | morning 96, midday 100, afternoon 94, evening 88, night 80 bpm |
+| Swing | off-8ths at 53% of the beat (a lilt, not a shuffle), ±4 ms drift |
+| Melody instrument by family | bells → glockenspiel, air → flute (ocarina-like), wood → marimba, strings → harp, keys and sparse → toy piano |
+| Level | plucked and gappy, so its trim is 1.35 (+2.6 dB) to sit level with ambient |
+
 ### The attention track
 
 `bed.levels` turns four signals into a target level for each layer. Levels then move with a 3 s attack and a 6 s release.
@@ -297,7 +322,7 @@ Lofi keeps the same harmony and attention track, with different layers:
 | waiting | sessions waiting on you (the pager) | motion × 0.35, bass × 0.7, pad × 0.8, so the page is heard |
 | tension | conductor (failures) | the sparkle rests; the conductor already holds the dominant chord |
 
-In lofi the drums follow the same track: they enter from intensity 0.1 and reach full level by 0.4, ebb with a long quiet, and **stop while a session waits on you**, so silence in the groove means "your move". The vinyl dust never stops.
+In lofi and village the drums (village: the shaker and woodblock) follow the same track: they enter from intensity 0.1 and reach full level by 0.4, ebb with a long quiet, and **stop while a session waits on you**, so silence in the groove means "your move". The vinyl dust never stops.
 
 ### The day
 
@@ -319,7 +344,7 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 |---|---|---|
 | `enabled` | `false` | play the bed (`claudio bed on` / `off`) |
 | `gain` | 0.5 | bed level under the master volume (`claudio bed gain 0.6`) |
-| `style` | `ambient` | `ambient`, `lofi` or `auto` (`claudio bed style auto`) |
+| `style` | `ambient` | `ambient`, `lofi`, `village` or `auto` (`claudio bed style auto`) |
 
 `claudio bed status` shows the style, the chord, each deck's style, family, tempo and blend weight, and each layer's level.
 
@@ -339,6 +364,10 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 | Lofi level, night, gain 0.6 (trim 1.0) | calm −34.2, working −26.6, busy −24.2, waiting −27.8, long quiet −33.2 dBFS RMS; ambient busy is −23.6 |
 | Auto at 17:58, mid-blend (ambient strings into lofi keys) | busy −23.8 with equal-power weights (linear weights dipped 2–3 dB) |
 | Lofi drums through the attention track | 0.39 working, 0.50 busy, 0.08 a few seconds into the wait, 0.00 by the long quiet |
+| Village before the trim, 08:30, gain 0.6 | busy −26.3 against ambient's −23.7 |
+| Village with the trim (1.35) | calm −35.7, working −26.8, busy −23.8, waiting −26.9, long quiet −35.5 |
+| Auto at 13:58, mid-blend (village wood into ambient strings) | busy −23.3 |
+| Village render time, all five layers of one family | 0.12–0.19 s |
 
 ## Paging
 

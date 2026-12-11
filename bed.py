@@ -25,8 +25,13 @@ Styles (config bed.style):
            a sparse melody in the family's instrument, swung boom-bap drums
            (`beat`) and vinyl dust (`dust`), all low-passed and saturated,
            with a slow tape wobble applied live
-  auto     lofi in the evening and at night, ambient in the day; the day
-           blend crossfades one into the other
+  village  a cozy, bouncy band: oom-pah pizzicato (bass on 1 and 3, chord
+           stabs on 2 and 4), a hummable melody in the family's lead
+           instrument (glockenspiel, ocarina, marimba, harp, toy piano),
+           glockenspiel twinkles and a soft shaker with a woodblock
+  auto     village in the morning and at midday, ambient in the
+           afternoon, lofi in the evening and at night; the day blend
+           crossfades one into the next
 
 The drums are an attention cue of their own: they come in as the work picks
 up and stop while a session waits on you.
@@ -66,15 +71,16 @@ import synth
 SR = synth.SR
 BEATS = 16                      # one loop = 4 bars of 4 beats
 LAYERS = ("pad", "bass", "motion", "sparkle")          # the ambient style
-STYLE_LAYERS = {"ambient": LAYERS, "lofi": ("pad", "bass", "motion", "beat", "dust")}
+STYLE_LAYERS = {"ambient": LAYERS, "lofi": ("pad", "bass", "motion", "beat", "dust"),
+                "village": ("pad", "bass", "motion", "sparkle", "beat")}
 ALL_LAYERS = ("pad", "bass", "motion", "sparkle", "beat", "dust")
 CHORDLESS = frozenset({"beat", "dust"})                 # same stem under every chord
-STYLES = ("ambient", "lofi", "auto")
+STYLES = ("ambient", "lofi", "village", "auto")
 # Level match between styles at the same bed gain. Measured equal within
 # about 0.5 dB (busy: ambient -23.6, lofi -24 dBFS RMS at gain 0.6), so both
 # are 1.0; the trim stays so a new style can be matched without touching gain.
-STYLE_TRIM = {"ambient": 1.0, "lofi": 1.0}
-AUTO_STYLE = {"morning": "ambient", "midday": "ambient", "afternoon": "ambient",
+STYLE_TRIM = {"ambient": 1.0, "lofi": 1.0, "village": 1.35}   # village: plucked, gappy, ~2.6 dB lower RMS
+AUTO_STYLE = {"morning": "village", "midday": "village", "afternoon": "ambient",
               "evening": "lofi", "night": "lofi"}
 BLOCK = 2048                    # frames per mix block (46 ms)
 CONTROL_EVERY = 8               # blocks between control ticks (~0.37 s)
@@ -115,7 +121,21 @@ PLUCKS = {
     "ep":      ((1.0, 1.0, 1.3), (2.0, 0.28, 0.7), (7.0, 0.04, 0.12)),
     "flute":   ((1.0, 1.0, 0.9), (2.0, 0.18, 0.7), (3.0, 0.08, 0.5)),
     "sine":    ((1.0, 1.0, 1.8),),
+    "toypiano": ((1.0, 1.0, 0.7), (2.0, 0.35, 0.4), (3.0, 0.2, 0.25), (5.4, 0.12, 0.08)),
+    "glock":   ((1.0, 1.0, 1.0), (2.76, 0.35, 0.45), (5.4, 0.15, 0.2)),
+    "pizz":    ((1.0, 1.0, 0.28), (2.0, 0.45, 0.16), (3.0, 0.22, 0.1)),
 }
+
+# Village: tempo per day part, a hint of swing, and the lead instrument each
+# family plays the melody on.
+VILLAGE = {
+    "bpm": {"morning": 96, "midday": 100, "afternoon": 94, "evening": 88, "night": 80},
+    "swing": 0.53,
+    "lead": {"wood": "marimba", "bells": "glock", "strings": "harp", "keys": "toypiano",
+             "air": "flute", "sparse": "toypiano"},
+}
+# Melody rhythm cells: 8th-note onsets within one bar (0..7).
+VILLAGE_CELLS = ((0, 2, 4, 6), (0, 1, 2, 4, 6), (0, 3, 4, 6), (0, 2, 3, 4), (0, 2, 4, 5, 6), (0, 4, 6))
 
 
 def settings(cfg=None):
@@ -139,7 +159,11 @@ def style_for(part, style):
 
 
 def deck_bpm(part, style):
-    return LOFI["bpm"][part] if style == "lofi" else daypart.PROFILES[part]["bed_bpm"]
+    if style == "lofi":
+        return LOFI["bpm"][part]
+    if style == "village":
+        return VILLAGE["bpm"][part]
+    return daypart.PROFILES[part]["bed_bpm"]
 
 
 # ---------------- the attention track (pure) ----------------
@@ -283,6 +307,8 @@ def render_stem(family, layer, chord, bpm, style="ambient", key_pc=9):
     `family`'s colour at `bpm`, in `style`."""
     if style == "lofi":
         return _render_lofi(family, layer, chord, bpm, key_pc)
+    if style == "village":
+        return _render_village(family, layer, chord, bpm, key_pc)
     fam = FAMILY.get(family, FAMILY["keys"])
     n = loop_frames(bpm)
     beat = n // BEATS
@@ -467,6 +493,121 @@ def _render_lofi(family, layer, chord, bpm, key_pc):
     return (stereo * (STEM_PEAK / peak)).astype(np.float32)
 
 
+def village_melody(chord, key_pc, seed):
+    """One loop of melody as [(8th-note index 0..31, MIDI, length in 8ths)]:
+    a phrase, its echo with a new ending, a contrasting bar, and a landing on
+    the chord root. Notes come from the key's major pentatonic (68-88);
+    strong beats land on chord tones."""
+    root, pcs = chord
+    rng = np.random.default_rng(seed)
+    pent = [m for m in range(67, 89) if (m - key_pc) % 12 in (0, 2, 4, 7, 9)]
+    tones = [m for m in pent if m % 12 in pcs] or pent
+    cell_a = VILLAGE_CELLS[int(rng.integers(len(VILLAGE_CELLS)))]
+    cell_b = VILLAGE_CELLS[int(rng.integers(len(VILLAGE_CELLS)))]
+    i = pent.index(min(tones, key=lambda m: abs(m - 76)))
+    notes = []
+
+    def walk(bar, cell, end_on=None):
+        nonlocal i
+        out = []
+        for k, step in enumerate(cell):
+            i = int(np.clip(i + rng.choice([-2, -1, 1, 1, 2]), 0, len(pent) - 1))
+            m = pent[i]
+            if step in (0, 4):                         # strong beats: a chord tone
+                m = min(tones, key=lambda t: (abs(t - m), t))
+                i = pent.index(m)
+            if end_on is not None and k == len(cell) - 1:
+                m = end_on
+            nxt = cell[k + 1] if k + 1 < len(cell) else 8
+            out.append((bar * 8 + step, m, nxt - step))
+        return out
+
+    start = i
+    a = walk(0, cell_a)
+    notes += a
+    i = start
+    echo = walk(1, cell_a)
+    notes += echo
+    notes += walk(2, cell_b)
+    home = min((t for t in tones if t % 12 == root), key=lambda t: abs(t - 76), default=tones[0])
+    notes += walk(3, (0, 2, 4), end_on=home)
+    return notes
+
+
+def _shaker(rng):
+    t = np.arange(int(0.09 * SR)) / SR
+    n = rng.standard_normal(t.size)
+    hp = n - synth.lowpass_fft(n, 6000, 2)
+    env = np.minimum(1.0, t / 0.008) * np.exp(-t / 0.035)
+    return hp * env
+
+
+def _woodblock():
+    t = np.arange(int(0.08 * SR)) / SR
+    return (np.sin(2 * np.pi * 1050 * t) + 0.5 * np.sin(2 * np.pi * 1720 * t)) * np.exp(-t / 0.025)
+
+
+def _render_village(family, layer, chord, bpm, key_pc):
+    n = loop_frames(bpm)
+    beat = n // BEATS
+    six = beat // 4
+    eighth = beat // 2
+    sw = VILLAGE["swing"]
+    seed = zlib.crc32(repr(("village", family, layer, chord, bpm, key_pc)).encode())
+    rng = np.random.default_rng(seed)
+    human = int(0.004 * SR)
+    buf = np.zeros(n)
+    bars = BEATS // 4
+
+    def at8(index):                                   # 8th-note index across the loop
+        bar, step = divmod(index, 8)                  # off-8ths land at `sw` of the beat
+        late = int((sw - 0.5) * beat) if step % 2 else 0
+        return bar * 16 * six + step * eighth + late + int(rng.integers(-human, human + 1))
+
+    if layer == "pad":                                # "pah": pizzicato chord on 2 and 4
+        root, pcs = chord
+        voices = sorted(next(m for m in range(60, 72) if m % 12 == pc) for pc in pcs)
+        for bar in range(bars):
+            for b in (1, 3):
+                for j, m in enumerate(voices):
+                    _place(buf, at8(bar * 8 + b * 2) + j * int(0.004 * SR), _pluck(m, "pizz", 0.6) * 0.8)
+        buf /= len(voices)
+        wet, decay = 0.2, 1.6
+    elif layer == "bass":                             # "oom": root and fifth on 1 and 3
+        root = _in_range(chord[0], 40, 51)[0]
+        for bar in range(bars):
+            _place(buf, at8(bar * 8), _pluck(root, "pizz", 0.9))
+            _place(buf, at8(bar * 8 + 4), _pluck(root + 7 if root + 7 <= 55 else root - 5, "pizz", 0.8) * 0.8)
+        wet, decay = 0.15, 1.2
+    elif layer == "motion":                           # the melody
+        lead = VILLAGE["lead"].get(family, "toypiano")
+        for index, m, length in village_melody(chord, key_pc, seed):
+            dur = max(0.35, length * eighth / SR * 1.4)
+            _place(buf, at8(index), _pluck(m, lead, dur) * rng.uniform(0.8, 1.0))
+        wet, decay = 0.25, 2.0
+    elif layer == "sparkle":                          # glockenspiel twinkles in bars 2 and 4
+        root, pcs = chord
+        high = sorted(m for pc in pcs for m in _in_range(pc, 81, 93))
+        for bar in (1, 3):
+            for step in sorted(rng.choice(range(1, 8), size=2, replace=False)):
+                _place(buf, at8(bar * 8 + int(step)), _pluck(int(rng.choice(high)), "glock", 1.2) * 0.7)
+        wet, decay = 0.35, 2.5
+    else:                                             # shaker 8ths, woodblock on 2 and 4
+        block = _woodblock()
+        for index in range(bars * 8):
+            accent = 0.75 if index % 2 else 0.45       # the bounce: "ch-CHK"
+            _place(buf, at8(index), _shaker(rng) * accent)
+            if index % 8 in (2, 6):
+                _place(buf, at8(index), block * 0.3)
+        wet, decay = 0.12, 0.9
+    stereo = _circular_reverb(buf, wet, decay)
+    pan = {"pad": -0.2, "bass": 0.0, "motion": 0.15, "sparkle": 0.35, "beat": 0.1}[layer]
+    stereo[:, 0] *= math.cos((pan + 1) * math.pi / 4) * math.sqrt(2)
+    stereo[:, 1] *= math.sin((pan + 1) * math.pi / 4) * math.sqrt(2)
+    peak = float(np.max(np.abs(stereo))) or 1.0
+    return (stereo * (STEM_PEAK / peak)).astype(np.float32)
+
+
 # ---------------- the mixer ----------------
 
 class _Layer:
@@ -626,7 +767,7 @@ class Bed:
             deck.weight = _ramp(deck.weight, deck.target, dt, TAU_DECK_S, TAU_DECK_S)
             for name, lay in deck.layers.items():
                 key = (deck.family, name, None if name in CHORDLESS else self.chord, deck.bpm,
-                       deck.style, self.key_pc if deck.style == "lofi" else 9)
+                       deck.style, self.key_pc if deck.style in ("lofi", "village") else 9)
                 if key != lay.key:
                     stem = self._want(key)
                     if stem is not None:

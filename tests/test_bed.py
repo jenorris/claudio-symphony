@@ -209,7 +209,7 @@ class SettingsTests(unittest.TestCase):
 class LofiTests(unittest.TestCase):
     def test_auto_plays_lofi_evenings_and_nights(self):
         self.assertEqual({p: bed.style_for(p, "auto") for p in daypart.PROFILES},
-                         {"morning": "ambient", "midday": "ambient", "afternoon": "ambient",
+                         {"morning": "village", "midday": "village", "afternoon": "ambient",
                           "evening": "lofi", "night": "lofi"})
         self.assertEqual(bed.style_for("night", "ambient"), "ambient")
         self.assertEqual(bed.style_for("morning", "lofi"), "lofi")
@@ -285,7 +285,44 @@ class LofiTests(unittest.TestCase):
         self.assertTrue(np.allclose(out[:, 0], np.arange(10) + 0.5))
 
 
+class VillageTests(unittest.TestCase):
+    def test_melody_phrase_echo_contrast_and_landing(self):
+        for chord in (A, E, (11, (2, 6, 11))):
+            mel = bed.village_melody(chord, 9, 3)
+            pent = {(9 + i) % 12 for i in (0, 2, 4, 7, 9)}
+            self.assertTrue(all(m % 12 in pent and 67 <= m <= 88 for _, m, _ in mel))
+            strong = [m for i, m, _ in mel if i % 4 == 0 and i < 24]
+            self.assertTrue(all(m % 12 in chord[1] for m in strong), chord)
+            bar = lambda b: [i - b * 8 for i, _, _ in mel if b * 8 <= i < b * 8 + 8]
+            self.assertEqual(bar(0), bar(1))                  # the echo keeps the rhythm
+            self.assertEqual(mel[-1][1] % 12, chord[0])       # and the loop lands home
+            self.assertTrue(all(length >= 1 for _, _, length in mel))
+
+    def test_oom_pah_and_the_family_lead(self):
+        self.assertEqual(bed.VILLAGE["lead"]["bells"], "glock")
+        self.assertEqual(bed.VILLAGE["lead"]["air"], "flute")
+        self.assertEqual(bed.deck_bpm("midday", "village"), 100)
+        for layer in bed.STYLE_LAYERS["village"]:
+            chord = None if layer in bed.CHORDLESS else A
+            stem = bed.render_stem("bells", layer, chord, 96, "village", 9)
+            self.assertEqual(len(stem), bed.loop_frames(96))
+            inner = float(np.abs(np.diff(stem, axis=0)).max())
+            self.assertLessEqual(float(np.abs(stem[0] - stem[-1]).max()), inner, layer)
+
+    def test_the_shaker_stops_while_you_are_waited_on(self):
+        self.assertIn("beat", bed.STYLE_LAYERS["village"])
+        self.assertEqual(bed.levels(0.8, waiting=1)["beat"], 0.0)
+
+
 class StyleMixerTests(MixerTests):
+    def test_auto_in_the_morning_plays_village(self):
+        self.cfg["bed"]["style"] = "auto"
+        self.t[0] = time.mktime((2026, 4, 10, 8, 30, 0, 0, 0, -1))
+        self.settle()
+        (deck,) = self.bed.decks.values()
+        self.assertEqual((deck.style, deck.bpm), ("village", 96))
+        self.assertIn(deck.family, ("bells", "air"))
+
     def test_auto_at_night_plays_lofi_with_drums(self):
         self.cfg["bed"]["style"] = "auto"
         self.t[0] = time.mktime((2026, 4, 10, 23, 0, 0, 0, 0, -1))
