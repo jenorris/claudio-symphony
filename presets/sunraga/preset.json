@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "sunraga",
-  "description": "A santoor shimmering in morning light, struck strings raining bright major sunlight. Struck-string santoor courses, bright and shimmering with fast metallic mallet flutter and many-string resonance — the low course grounds the raga, mid and high courses rain and ornament the melody, a single-string ping glints, top strings cascade in bright droplets, a bowed swell blooms the sympathetic strings into a lush wash, and a rolling tremolo cloud glitters like sun on water. A Lydian, additive and clean, radiant and cascading, devotional joy, never heavy, never dreary.",
+  "description": "A santoor shimmering in morning light, struck strings raining bright major sunlight. Struck-string santoor courses, bright and shimmering with fast metallic mallet flutter and many-string resonance — the low course holds the tonic, mid and high courses rain and ornament the melody, a single-string ping glints, top strings cascade in bright droplets, a bowed swell blooms the sympathetic strings into a lush wash, and a rolling tremolo cloud glitters like sun on water. A Lydian, additive and clean, radiant and cascading, devotional joy, never heavy, never dreary.",
   "drone": null,
   "master_gain": 0.45,
   "drone_gain": 0.0,
