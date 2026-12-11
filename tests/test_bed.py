@@ -253,6 +253,28 @@ class LofiTests(unittest.TestCase):
             f = np.fft.rfftfreq(len(stem), 1 / bed.SR)
             self.assertLess(spec[f > 7000].sum() / spec.sum(), 0.005, layer)
 
+    def test_tape_saturation_warms_but_never_fuzzes(self):
+        # A regression guard: the reverb's gain once drove the saturator at
+        # 13-40x full scale, clipping the lofi chords into guitar-like fuzz.
+        seen = []
+        real = bed._tone
+
+        def spy(stereo, cutoff, drive):
+            x = stereo.copy()
+            for c in range(x.shape[1]):
+                x[:, c] = bed.synth.lowpass_fft(x[:, c], cutoff, 2)
+            y = real(stereo, cutoff, drive)
+            lin = x * (np.vdot(y, x) / np.vdot(x, x))
+            seen.append(10 * np.log10(np.sum((y - lin) ** 2) / np.sum(lin ** 2)))
+            return y
+
+        with mock.patch.object(bed, "_tone", side_effect=spy):
+            for layer in ("pad", "bass", "motion", "beat"):
+                bed.render_stem("keys", layer, None if layer == "beat" else A, 72, "lofi", 9)
+        self.assertEqual(len(seen), 4)
+        for d in seen:
+            self.assertLess(d, -20.0)                     # under 10% distortion energy
+
     def test_wobble_bends_pitch_by_a_few_cents(self):
         w = bed._wobble(0, bed.SR * 3)
         slope = np.abs(np.diff(w)).max()                           # frames per frame

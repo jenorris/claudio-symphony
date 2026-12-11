@@ -70,9 +70,10 @@ STYLE_LAYERS = {"ambient": LAYERS, "lofi": ("pad", "bass", "motion", "beat", "du
 ALL_LAYERS = ("pad", "bass", "motion", "sparkle", "beat", "dust")
 CHORDLESS = frozenset({"beat", "dust"})                 # same stem under every chord
 STYLES = ("ambient", "lofi", "auto")
-# Level match: saturated lofi stems are denser than ambient ones at the same
-# peak (measured about 9.5 dB louder), so each style has a trim.
-STYLE_TRIM = {"ambient": 1.0, "lofi": 0.35}
+# Level match between styles at the same bed gain. Measured equal within
+# about 0.5 dB (busy: ambient -23.6, lofi -24 dBFS RMS at gain 0.6), so both
+# are 1.0; the trim stays so a new style can be matched without touching gain.
+STYLE_TRIM = {"ambient": 1.0, "lofi": 1.0}
 AUTO_STYLE = {"morning": "ambient", "midday": "ambient", "afternoon": "ambient",
               "evening": "lofi", "night": "lofi"}
 BLOCK = 2048                    # frames per mix block (46 ms)
@@ -374,11 +375,18 @@ def _upright(midi, length_s=1.4):
     return sig
 
 
+TONE_IN_PEAK = 0.6      # level into the saturator: tanh(0.6 x 1.5) only rounds the peaks
+
+
 def _tone(stereo, cutoff, drive):
-    """Lofi tone: circular low-pass, then tape-ish saturation."""
+    """Lofi tone: circular low-pass, then gentle tape-ish saturation. The
+    signal is brought to TONE_IN_PEAK first: the reverb's gain varies by
+    layer (peaks of 4x-40x full scale), and driving that straight into the
+    saturator clipped it into fuzz."""
     for c in range(stereo.shape[1]):
         stereo[:, c] = synth.lowpass_fft(stereo[:, c], cutoff, 2)
-    return np.tanh(stereo * drive) / drive
+    peak = float(np.max(np.abs(stereo))) or 1.0
+    return np.tanh(stereo * (TONE_IN_PEAK / peak) * drive) / drive
 
 
 def _render_lofi(family, layer, chord, bpm, key_pc):

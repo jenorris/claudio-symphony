@@ -283,8 +283,8 @@ Lofi keeps the same harmony and attention track, with different layers:
 | Swing | off 16ths land at 58% instead of 50%, plus ±6 ms of random drift |
 | Tempo | morning 84, midday 86, afternoon 82, evening 78, night 72 bpm |
 | Muffled top | circular low-pass at 3.4 kHz on the music and 5.2 kHz on the drums |
-| Tape | soft saturation baked into the stems; a live wobble of about ±6 cents at 0.45 Hz with a slower flutter, applied in the mixer to pad, bass and motion |
-| Level | lofi stems are denser, so a style trim (× 0.35) puts them level with ambient |
+| Tape | gentle saturation baked into the stems (each layer is brought to 0.6 peak first, so it only rounds the peaks); a live wobble of about ±6 cents at 0.45 Hz with a slower flutter, applied in the mixer to pad, bass and motion |
+| Level | a per-style trim exists for matching; lofi and ambient measure within 0.6 dB, so both are 1.0 |
 
 ### The attention track
 
@@ -334,9 +334,10 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 | Loop seam (jump at the wrap vs the largest step inside the loop) | 0.00–0.67 of the inner step for every family and layer: the wrap is never the largest step, so it cannot click |
 | 3-minute offline preview, evening (keys), level by phase | calm −31.8 dBFS RMS; working −23.2; busy −21.2; waiting on you −24.0; long quiet −30.9 |
 | Late-morning preview at 10:55 | bells 0.64 and wood 0.36, mid-blend toward midday |
-| Lofi before the style trim, night, gain 0.6 | busy −13.9 dBFS RMS against ambient's −23.6 at the same gain: about 9.5 dB hotter |
-| Lofi after the trim (× 0.35) | calm −33.2, working −25.0, busy −22.7, waiting −26.1, long quiet −32.3 |
-| Auto at 17:58, mid-blend (ambient strings into lofi keys) | busy −25.9 with linear weights; −22.9 with equal-power weights |
+| Lofi saturator input, first build | peaks of 13–40× full scale (the reverb's gain), so the chords, bass and melody hard-clipped into fuzz that sounded like a guitar feeding back: distortion −0.5 to −1.6 dB relative to the clean signal |
+| Lofi saturator input, fixed (0.6 peak) | distortion −28 to −29 dB on every layer; a test caps it at −20 dB |
+| Lofi level, night, gain 0.6 (trim 1.0) | calm −34.2, working −26.6, busy −24.2, waiting −27.8, long quiet −33.2 dBFS RMS; ambient busy is −23.6 |
+| Auto at 17:58, mid-blend (ambient strings into lofi keys) | busy −23.8 with equal-power weights (linear weights dipped 2–3 dB) |
 | Lofi drums through the attention track | 0.39 working, 0.50 busy, 0.08 a few seconds into the wait, 0.00 by the long quiet |
 
 ## Paging
