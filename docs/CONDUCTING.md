@@ -261,6 +261,7 @@ flowchart LR
     R --> K
     L --> M["Mixer<br/>46 ms blocks"]
     K --> M
+    W["Weather (optional)<br/>rain · snow · temperature"] --> M
     M --> P["One SoX player"]
 ```
 
@@ -388,6 +389,23 @@ Around each day-part boundary (sunrise, golden hour and the rest; see [Following
 | evening | 70 bpm | 13.7 s |
 | night | 60 bpm | 16.0 s |
 
+### Weather
+
+With weather on (`claudio weather on`; off by default) the bed takes on the conditions outside. Every 30 minutes the receiver asks [Open-Meteo](https://open-meteo.com) (free, no key, no account) for the current conditions at the daylight location, rounded to 0.1° (about 10 km). That request is the only network call Claudio makes, and it carries nothing else.
+
+`weather.mood` turns the answer into four numbers, and the bed eases toward them with a 150 s time constant, so a shower arrives over about ten minutes rather than at the half hour:
+
+| Mood | From | What the bed does |
+|---|---|---|
+| wet 0–1 | drizzle 0.35–0.65, rain and showers 0.5–1.0 (WMO codes) | a `rain` texture: a band of hiss with a slow swell, fine patter and a few heavier drops; the drums soften (× 1 − 0.45 wet) |
+| snow 0–1 | snow 0.4–1.0, snow grains 0.3 | a `snow` texture: sparse high chimes on the key's root, 2nd and 5th (safe over every chord of the key) in a long reverb, over a faint hush; the drums and motion soften |
+| storm 0–1 | thunderstorm codes | the rain at full |
+| temp −1…1 | −10 °C and below reads fully cold, 26 °C and above fully warm, 8 °C neutral | **temperature as timbre**: a live tilt around 700 Hz. Cold lifts the highs 3 dB and thins the lows 2 dB, so winter air sounds crisp and glassy; warm does the reverse, round and dark. A 1.2 dB trim keeps the level even |
+
+Rain and snow sit over every style and both decks of a day blend (one of each, not one per deck), and they ebb with a long quiet like the vinyl dust (never below 0.6). Temperature changes slowly, so it works as a season more than an event: a December evening in New Hampshire plays brighter than a July one.
+
+Offline, with no location, or with an answer more than three hours old, the mood is neutral and the bed plays as it would without weather. `claudio weather` shows the conditions, the mood, and what the bed is hearing now; `claudio weather check` fetches at once.
+
 ### Level and gating
 
 The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it out in about half a second and then closes the player. One SoX `play` process reads 16-bit stereo PCM from the mixer. If it dies, the mixer restarts it after 2 s; if it cannot start, the mixer retries every 30 s. Stems render on a separate thread (about 0.3 s for all four layers of a family), and the last 20 are cached as float16 (about 2.4 MB each).
@@ -397,6 +415,7 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 | `enabled` | `false` | play the bed (`claudio bed on` / `off`) |
 | `gain` | 0.5 | bed level under the master volume (`claudio bed gain 0.6`) |
 | `style` | `ambient` | `ambient`, `lofi`, `village`, `pulse` or `auto` (`claudio bed style auto`) |
+| `weather.enabled` | `false` | rain, snow and temperature (`claudio weather on`; see [Weather](#weather)) |
 
 `claudio bed status` shows the style, the chord, each deck's style, family, tempo and blend weight, and each layer's level.
 
@@ -424,6 +443,13 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 | Pulse before the trim, gain 0.6 | busy −22.0 against ambient's −23.7 |
 | Pulse with the trim (0.8) | calm −34.3, working −26.8, busy −23.9, waiting −28.1, long quiet −34.3 |
 | Pulse render time, all four layers of one family | 0.55–0.58 s |
+| Weather render time | rain 0.15 s (20 s loop), snow 0.26 s (36 s loop) |
+| Weather loop seams | the wrap step is below the 99th-percentile inner step for both textures |
+| Lofi at night, gain 0.6, busy: dry / rain (wet 0.75) / snow (0.7) | −23.9 / −24.0 / −23.8 dBFS RMS: the texture replaces what the softer drums give up |
+| Rain and snow alone at busy, same settings | −35.5 and −36.1 dBFS, about 12 dB under the music |
+| Temperature tilt before the trim, busy | cold −24.7, warm −22.4 against dry −23.9 (the bed's energy sits below the pivot) |
+| Temperature tilt with the 1.2 dB trim | cold −23.5, warm −23.5 |
+| Tilt cost | 0.1 ms per 46 ms block |
 
 ## Paging
 
@@ -540,6 +566,7 @@ Net: about +6 dB on turns and alerts, and +8 to +10 dB on tool events.
 | `orchestra.py` | `ATTACK_S`, `RELEASE_S`, `RATE_FULL` | how fast the band swells and settles |
 | `config.json` | `bed.enabled`, `bed.gain` | the backing bed (see [The bed](#the-bed)) |
 | `bed.py` | `levels`, `LAYER_MIX`, `FAMILY`, `EBB_*` | how the bed answers the attention track, and each family's colour |
+| `weather.py`, `bed.py` | `CODES`, `TEMP_MID_C`, `TEMP_SPAN_C`; `TILT`, `WX_TAU_S` | how conditions become a mood, and how far and fast the bed follows it |
 | `config.json` | `otel.working.page_*` | when and how insistently a waiting session pages (see [Paging](#paging)) |
 | `daypart.py` | `PARTS`, `PROFILES` | the hours, and each part's colour |
 | `room_state.py` | `NOTE_MAKEUP` | the global level lift for voice notes |

@@ -377,6 +377,7 @@ claudio otel  (one long-lived process on 127.0.0.1:4319)
        │  ├─ pages you (a short rising figure) while a session waits on a prompt or question
        │  ├─ optional backing bed (`claudio bed on`): generated chord layers that swell with the work
        │  ├─ the day follows the sun: styles and colours turn at sunrise and golden hour (`claudio daylight`)
+       │  ├─ optional weather (`claudio weather on`): rain and snow textures; cold sounds crisp, warm round
        │  ├─ rate-limits per voice, banks "pressure" for the next note
        │  ├─ picks a pitch: conductor motif or cadence, harmony, else a Markov walk on the chord
        │  └─ launches the detected player detached (afplay / ffplay / … via `audio.py`)
@@ -384,7 +385,7 @@ claudio otel  (one long-lived process on 127.0.0.1:4319)
    (your speakers)
 ```
 
-The receiver is the only always-on process. It keeps no state beyond tiny per-voice timestamp files and a stats file. `drone.py` runs only when a preset has a drone bed, and it exits after 10 minutes of silence. Pure Python, one dependency.
+The receiver is the only always-on process. With weather on, it is also the only thing that talks to the network: one request to Open-Meteo every 30 minutes with a location rounded to about 10 km. It keeps no state beyond tiny per-voice timestamp files and a stats file. `drone.py` runs only when a preset has a drone bed, and it exits after 10 minutes of silence. Pure Python, one dependency.
 
 ---
 

@@ -107,6 +107,12 @@ Daylight — the day parts follow the sun (computed locally; nothing leaves the 
   daylight <lat> <lon>             Set your location (default: your time zone's reference city)
   daylight zone                    Forget a set location; use the time zone's city again
 
+Weather — the bed takes on the weather (off by default; asks Open-Meteo every 30 min
+with the daylight location rounded to ~10 km, nothing else)
+  weather on|off                   Rain and snow textures, temperature as timbre
+  weather                          Current conditions and the mood the bed is easing toward
+  weather check                    Fetch now and show what came back
+
 Session replay — re-run a captured session as music
   replay list                      Captured sessions with event counts + density (alias: session-replay)
   replay <id|latest> [--preset X] [--tempo 1] [--loop] [--render]
@@ -1320,6 +1326,52 @@ def cmd_daylight(args):
     print(f"now:      {daypart.part(now)}  blend {daypart.blend(now)}")
 
 
+def cmd_weather(args):
+    """Weather for the bed (weather.py)."""
+    import weather as wx
+    sub = args[0] if args else "status"
+    if sub in ("on", "off"):
+        config_store.update(lambda c: c.setdefault("weather", {}).update(enabled=sub == "on"))
+        print(f"weather {sub}  (the receiver picks it up within a second)")
+        if sub == "on":
+            loc = wx.location()
+            print(f"  location sent: {loc[0]:.1f}, {loc[1]:.1f} (rounded) to api.open-meteo.com"
+                  if loc else "  no location: set one with claudio daylight <lat> <lon>")
+        return
+    cfg = config_store.load()
+    loc = wx.location(cfg)
+    if sub == "check":
+        if not loc:
+            print("no location: set one with claudio daylight <lat> <lon>"); return
+        try:
+            obs = wx.fetch(*loc)
+        except Exception as e:
+            print(f"fetch failed: {e}"); return
+        stateio.save_json(wx.CACHE_FILE, {"fetched": time.time(), "loc": list(loc), "obs": obs,
+                                          "error": None})
+        st = {"fetched": time.time(), "obs": obs}
+    elif sub == "status":
+        st = wx.cached()
+    else:
+        print("usage: claudio weather [on|off|check]"); return
+    print(f"weather:  {'on' if wx.settings(cfg)['enabled'] else 'off'}"
+          f"  location {f'{loc[0]:.1f}, {loc[1]:.1f}' if loc else 'unknown'}")
+    obs = st.get("obs")
+    if obs:
+        age = (time.time() - float(st.get("fetched") or 0)) / 60
+        print(f"now:      {wx.describe(obs.get('weather_code'))}, {obs.get('temperature_2m')} C"
+              f"  ({age:.0f} min ago)")
+        m = wx.mood(obs)
+        print("mood:     " + "  ".join(f"{k} {v:+.2f}" if k == "temp" else f"{k} {v:.2f}"
+                                       for k, v in m.items()))
+    if st.get("error"):
+        print(f"last error: {st['error']}")
+    import bed as bed_mod
+    eased = bed_mod.status().get("weather")
+    if eased:
+        print("bed hears: " + "  ".join(f"{k} {v:.2f}" for k, v in eased.items()))
+
+
 def _print_quant():
     q = quant_mod.quant_settings()
     state = "ON" if q["enabled"] else "off"
@@ -1883,6 +1935,7 @@ def main(argv):
     elif cmd in ("replay", "session-replay"): cmd_replay(args)
     elif cmd == "bed":                  cmd_bed(args)
     elif cmd == "daylight":             cmd_daylight(args)
+    elif cmd == "weather":              cmd_weather(args)
     elif cmd == "quant":                cmd_quant(args)
     elif cmd == "tempo":                cmd_tempo(args)
     elif cmd == "grid":                 cmd_grid(args)

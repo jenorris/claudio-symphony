@@ -40,6 +40,12 @@ Styles (config bed.style):
 The drums are an attention cue of their own: they come in as the work picks
 up and stop while a session waits on you.
 
+Weather (weather.py, off by default) lays two textures over any style and
+tints the whole bed: `rain` (a generated hiss and patter; the drums soften),
+`snow` (sparse high chimes on the key's root, 2nd and 5th; the drums and
+motion soften), and temperature as timbre, a live tilt EQ (cold: crisp and
+bright; warm: round and dark). The mood eases over minutes, never jumps.
+
 Stems loop seamlessly by construction: every partial and LFO is tuned to a
 whole number of cycles per loop (the pitch error is under 0.05 Hz), note
 tails wrap into the loop head, and the reverb is a circular convolution.
@@ -71,6 +77,7 @@ import room_state
 import rooms as rooms_mod
 import stateio
 import synth
+import weather as weather_mod
 
 SR = synth.SR
 BEATS = 16                      # one loop = 4 bars of 4 beats
@@ -79,6 +86,7 @@ STYLE_LAYERS = {"ambient": LAYERS, "lofi": ("pad", "bass", "motion", "beat", "du
                 "village": ("pad", "bass", "motion", "sparkle", "beat"),
                 "pulse": ("pad", "bass", "motion", "phase")}
 ALL_LAYERS = ("pad", "bass", "motion", "sparkle", "beat", "dust", "phase")
+WEATHER_LAYERS = ("rain", "snow")                       # over every style, one of each
 CHORDLESS = frozenset({"beat", "dust"})                 # same stem under every chord
 STYLES = ("ambient", "lofi", "village", "pulse", "auto")
 # Level match between styles at the same bed gain. Measured equal within
@@ -93,7 +101,14 @@ CONTROL_EVERY = 8               # blocks between control ticks (~0.37 s)
 CHORD_XF_S = {"pad": 2.5, "bass": 0.4, "motion": 0.25, "sparkle": 1.5, "beat": 0.05, "dust": 0.05,
               "phase": 0.25}
 LAYER_MIX = {"pad": 0.55, "bass": 0.5, "motion": 0.42, "sparkle": 0.3, "beat": 0.5, "dust": 0.14,
-             "phase": 0.36}
+             "phase": 0.36, "rain": 0.9, "snow": 0.6}
+WX_TAU_S = 150.0                    # weather mood smoothing (~10 min to settle)
+WX_LOOP_S = {"rain": 20.0, "snow": 36.0}
+WX_XF_S = 3.0                       # snow follows a key change this fast
+# Temperature as timbre: a tilt around `pivot_hz`. temp -1 (cold) lifts the
+# highs by high_db and thins the lows by low_db; +1 (warm) the reverse.
+# trim_db keeps the level even (the bed's energy sits below the pivot).
+TILT = {"pivot_hz": 700.0, "low_db": 2.0, "high_db": 3.0, "trim_db": 1.2, "taps": 96}
 TAU_UP_S, TAU_DOWN_S = 3.0, 6.0     # layer level smoothing
 TAU_DECK_S = 8.0                    # day-blend weight smoothing
 TAU_MASTER_S = 0.4                  # master (mute, volume) smoothing
@@ -233,18 +248,23 @@ def _smoothstep(e0, e1, x):
 BEAT_FLOOR = {"lofi": 0.45}     # a steady groove whenever lofi plays (0 = drums follow the work only)
 
 
-def levels(intensity=0.0, quiet_s=0.0, waiting=0, tense=False, beat_floor=0.0):
+def levels(intensity=0.0, quiet_s=0.0, waiting=0, tense=False, beat_floor=0.0, wx=None):
     """Target level of each layer (before LAYER_MIX) from the attention
     signals. The pad is the floor; bass, motion, the drums and sparkle
     enter as the room works harder. While a session waits on you the drums
     stop and the motion and bass lean back, so the page is heard; while
     things go wrong the sparkle rests. A long quiet ebbs everything toward
-    EBB_FLOOR; the vinyl dust stays, softly."""
+    EBB_FLOOR; the vinyl dust stays, softly. Weather (`wx`, weather.mood):
+    rain and snow textures, under which the drums (and, in snow, the
+    motion) soften."""
     i = max(0.0, min(1.0, float(intensity)))
     q = max(0.0, float(quiet_s) - EBB_AFTER_S)
     ebb = max(EBB_FLOOR, 1.0 - (q / EBB_OVER_S) * (1.0 - EBB_FLOOR))
     wait = waiting > 0
-    return {
+    wx = wx or {}
+    wet, snow, storm = (max(0.0, min(1.0, float(wx.get(k, 0.0)))) for k in ("wet", "snow", "storm"))
+    calm = max(0.0, 1.0 - 0.45 * wet - 0.35 * snow)
+    out = {
         "pad": (0.6 + 0.4 * i) * ebb * (0.8 if wait else 1.0),
         "bass": _smoothstep(0.05, 0.3, i) * ebb * (0.7 if wait else 1.0),
         "motion": _smoothstep(0.25, 0.55, i) * (0.35 if wait else 1.0),
@@ -254,7 +274,12 @@ def levels(intensity=0.0, quiet_s=0.0, waiting=0, tense=False, beat_floor=0.0):
         "beat": 0.0 if wait else max(beat_floor * max(ebb, 0.7), _smoothstep(0.1, 0.4, i) * ebb),
         "dust": 0.5 * max(ebb, 0.6),
         "phase": _smoothstep(0.15, 0.45, i) * ebb * (0.35 if wait else 1.0),
+        "rain": min(1.0, 0.75 * wet + 0.25 * storm) * max(ebb, 0.6),
+        "snow": snow * max(ebb, 0.6),
     }
+    out["beat"] *= calm
+    out["motion"] *= 1.0 - 0.25 * snow
+    return out
 
 
 # ---------------- harmony (what the bed plays now) ----------------
@@ -743,6 +768,81 @@ def _render_pulse(family, layer, chord, bpm, key_pc):
     return (stereo * (STEM_PEAK / peak)).astype(np.float32)
 
 
+# ---------------- weather stems ----------------
+
+def render_weather(layer, key_pc=9):
+    """A seamless weather loop (stereo, STEM_PEAK): `rain` is a band of hiss
+    with a slow swell, fine patter and a few heavier drops; `snow` is sparse
+    high chimes on the key's root, 2nd and 5th (safe over every chord of the
+    key) in a long reverb, over a faint high hush."""
+    n = int(WX_LOOP_S[layer] * SR)
+    rng = np.random.default_rng(zlib.crc32(f"{layer}:{key_pc}".encode()))
+    t = np.arange(n) / SR
+    if layer == "rain":
+        out = np.zeros((n, 2))
+        swell = 1.0 + 0.25 * np.sin(2 * np.pi * _cyc(0.07, n) * t)
+        for c in range(2):
+            x = rng.standard_normal(n)
+            band = synth.lowpass_fft(x, 4500.0, 1) - synth.lowpass_fft(x, 400.0, 2)
+            out[:, c] = 0.35 * band * swell
+        for _ in range(int(30 * WX_LOOP_S[layer])):           # patter
+            f = rng.uniform(2000.0, 6000.0)
+            d = rng.uniform(0.006, 0.015)
+            tt = np.arange(int(d * 5 * SR)) / SR
+            drop = np.sin(2 * np.pi * f * tt) * np.exp(-tt / d) * rng.lognormal(-1.2, 0.5)
+            pan = rng.uniform(-0.8, 0.8)
+            start = int(rng.integers(0, n))
+            for c, g in ((0, 1.0 - max(0.0, pan)), (1, 1.0 + min(0.0, pan))):
+                _place(out[:, c], start, drop * g)
+        for _ in range(int(1.5 * WX_LOOP_S[layer])):          # heavier drops
+            f = rng.uniform(700.0, 1400.0)
+            tt = np.arange(int(0.15 * SR)) / SR
+            drop = np.sin(2 * np.pi * f * (1.0 - 0.6 * tt) * tt) * np.exp(-tt / 0.03) * 0.5
+            pan = rng.uniform(-0.6, 0.6)
+            start = int(rng.integers(0, n))
+            for c, g in ((0, 1.0 - max(0.0, pan)), (1, 1.0 + min(0.0, pan))):
+                _place(out[:, c], start, drop * g)
+        for c in range(2):
+            out[:, c] = synth.lowpass_fft(out[:, c], 7000.0, 2)
+    elif layer == "snow":
+        mono = np.zeros(n)
+        steps = (0, 2, 7)
+        for _ in range(int(WX_LOOP_S[layer] / 2.6)):
+            midi = 84 + (key_pc + int(rng.choice(steps))) % 12 + 12 * int(rng.integers(0, 2))
+            f = synth.freq(midi)
+            tt = np.arange(int(3.5 * SR)) / SR
+            bell = (np.sin(2 * np.pi * f * tt) + 0.25 * np.sin(2 * np.pi * f * 2.76 * tt)
+                    * np.exp(-tt / 0.4)) * np.exp(-tt / 1.1)
+            att = int(0.012 * SR)
+            bell[:att] *= np.linspace(0.0, 1.0, att)
+            _place(mono, int(rng.integers(0, n)), bell * rng.uniform(0.35, 1.0))
+        out = _circular_reverb(mono, 0.55, 5.0)
+        hush = rng.standard_normal((n, 2))
+        for c in range(2):
+            h = hush[:, c] - synth.lowpass_fft(hush[:, c], 5000.0, 2)
+            out[:, c] += 0.02 * h * (1.0 + 0.4 * np.sin(2 * np.pi * _cyc(0.05, n) * t + c))
+    else:
+        raise ValueError(f"unknown weather layer {layer!r}")
+    peak = float(np.max(np.abs(out))) or 1.0
+    return (out * (STEM_PEAK / peak)).astype(np.float32)
+
+
+def tilt_kernel(pivot_hz=None, taps=None):
+    """A one-pole low-pass as a short FIR (it splits the bed at the pivot)."""
+    pivot_hz = pivot_hz or TILT["pivot_hz"]
+    taps = taps or TILT["taps"]
+    a = math.exp(-2 * math.pi * pivot_hz / SR)
+    h = (1 - a) * a ** np.arange(taps)
+    return (h / h.sum()).astype(np.float32)
+
+
+def tilt_gains(temp):
+    """(low, high) linear gains for temp -1 (cold) .. 1 (warm)."""
+    t = max(-1.0, min(1.0, float(temp)))
+    trim = -TILT["trim_db"] * t
+    return 10 ** ((TILT["low_db"] * t + trim) / 20), 10 ** ((-TILT["high_db"] * t + trim) / 20)
+
+
 # ---------------- the mixer ----------------
 
 class _Layer:
@@ -817,7 +917,7 @@ class Bed:
     render thread fills the stem cache; signals() is read once per tick."""
 
     def __init__(self, signals=None, *, load_config=config_store.load,
-                 player=open_player, clock=time.time, log=None, names=None):
+                 player=open_player, clock=time.time, log=None, names=None, weather=None):
         self.signals = signals or (lambda: {})
         self.load_config = load_config
         self.player = player
@@ -834,7 +934,12 @@ class Bed:
         self.proc = None
         self.pos = 0
         self.chord = None
-        self.levels = {k: 0.0 for k in ALL_LAYERS}
+        self.levels = {k: 0.0 for k in ALL_LAYERS + WEATHER_LAYERS}
+        self.weather = weather if weather is not None else weather_mod.Weather(log=self.log)
+        self.wx = dict(weather_mod.NEUTRAL)          # the eased weather mood
+        self.wx_layers = {name: _Layer() for name in WEATHER_LAYERS}
+        self.tilt_h = tilt_kernel()
+        self.tilt_hist = np.zeros((len(self.tilt_h) - 1, 2), dtype=np.float32)
         self.key_pc = 9
         self.focus = {"focus": False, "busy_since": None, "calm_since": None}
         self.stop_flag = False
@@ -861,7 +966,7 @@ class Bed:
             except queue.Empty:
                 return
             try:
-                stem = render_stem(*key)
+                stem = render_weather(*key[1:]) if key[0] == "weather" else render_stem(*key)
             except Exception as e:
                 self.log(f"bed: render {key}: {e}")
                 stem = None
@@ -909,8 +1014,15 @@ class Bed:
             self.key_pc = (9 + conductor.fold_offset(room_state.root_offset(cfg))) % 12
         except Exception as e:
             self.log(f"bed: chord: {e}")
+        try:
+            mood = self.weather.mood(cfg, now)
+        except Exception as e:
+            self.log(f"bed: weather: {e}")
+            mood = weather_mod.NEUTRAL
+        for k in self.wx:
+            self.wx[k] = _ramp(self.wx[k], float(mood.get(k, 0.0)), dt, WX_TAU_S, WX_TAU_S)
         self.levels = levels(sig.get("intensity", 0.0), sig.get("quiet_s", 0.0),
-                             sig.get("waiting", 0), sig.get("tense", False))
+                             sig.get("waiting", 0), sig.get("tense", False), wx=self.wx)
         for deck in self.decks.values():
             deck.weight = _ramp(deck.weight, deck.target, dt, TAU_DECK_S, TAU_DECK_S)
             for name, lay in deck.layers.items():
@@ -927,9 +1039,21 @@ class Bed:
                 if name == "beat" and BEAT_FLOOR.get(deck.style):
                     level = levels(sig.get("intensity", 0.0), sig.get("quiet_s", 0.0),
                                    sig.get("waiting", 0), sig.get("tense", False),
-                                   BEAT_FLOOR[deck.style])["beat"]
+                                   BEAT_FLOOR[deck.style], wx=self.wx)["beat"]
                 target = level * LAYER_MIX[name]
                 lay.gain = _ramp(lay.gain, target, dt, TAU_UP_S, TAU_DOWN_S)
+        for name, lay in self.wx_layers.items():
+            target = self.levels[name] * LAYER_MIX[name]
+            if target > 1e-3 or lay.stem is not None:
+                key = ("weather", name, self.key_pc if name == "snow" else 0)
+                if key != lay.key:
+                    stem = self._want(key)
+                    if stem is not None:
+                        lay.prev = lay.stem
+                        lay.stem, lay.key = stem, key
+                        lay.xf_len = int(WX_XF_S * SR)
+                        lay.xf = lay.xf_len if lay.prev is not None else 0
+            lay.gain = _ramp(lay.gain, target, dt, TAU_UP_S, TAU_DOWN_S)
         return True
 
     # ----- audio -----
@@ -966,9 +1090,36 @@ class Bed:
                     if lay.xf == 0:
                         lay.prev = None
                 out += sig * g
+        for lay in self.wx_layers.values():
+            if lay.stem is None or lay.gain < 1e-4:
+                lay.xf = 0
+                continue
+            idx = self.pos + np.arange(frames)
+            sig = _read(lay.stem, idx)
+            if lay.xf > 0 and lay.prev is not None:
+                x = np.clip((lay.xf_len - lay.xf + np.arange(frames)) / lay.xf_len, 0.0, 1.0)[:, None]
+                sig = _read(lay.prev, idx) * (1.0 - x) + sig * x
+                lay.xf = max(0, lay.xf - frames)
+                if lay.xf == 0:
+                    lay.prev = None
+            out += sig * lay.gain
+        out = self._tilt(out)
         out *= np.linspace(m0, self.master, frames, dtype=np.float32)[:, None]
         self.pos += frames
         return np.tanh(out * 1.1) / 1.1
+
+    def _tilt(self, out):
+        """Temperature as timbre: split at the pivot, lift one side."""
+        hist, k = self.tilt_hist, len(self.tilt_hist)
+        self.tilt_hist = np.concatenate([hist, out])[-k:]
+        if abs(self.wx.get("temp", 0.0)) < 0.005:
+            return out
+        gl, gh = tilt_gains(self.wx["temp"])
+        res = np.empty_like(out)
+        for c in range(out.shape[1]):
+            low = np.convolve(np.concatenate([hist[:, c], out[:, c]]), self.tilt_h, "valid")
+            res[:, c] = low * gl + (out[:, c] - low) * gh
+        return res
 
     def _write(self, block):
         if self.proc is None:
@@ -1008,6 +1159,7 @@ class Bed:
                 "levels": {k: round(v, 3) for k, v in self.levels.items()},
                 "style": settings(self.load_config())["style"],
                 "focus": self.focus,
+                "weather": {k: round(v, 3) for k, v in self.wx.items()},
                 "decks": [{"part": d.part, "style": d.style, "family": d.family, "bpm": d.bpm,
                            "weight": round(d.weight, 3),
                            "layers": {n: round(l.gain, 3) for n, l in d.layers.items()}}
