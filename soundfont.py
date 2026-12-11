@@ -48,8 +48,11 @@ PROGRAMS = {
     "toypiano": 8, "glock": 9, "pizz": 45, "vibes": 11, "nylon": 24,
     "upright": 32, "sine_bass": 32, "pad": 89, "strings": 49, "bowed_bass": 43,
 }
-# Percussion -> (kit program, key)
-DRUMS = {"brush_tap": (40, 38), "brush_swirl": (40, 40), "side_stick": (40, 37)}
+# Percussion -> (kit program, key). One kit per layer: cafe the Brush kit,
+# lofi the Jazz kit (soft, roomy, under the lofi tone), village Standard 1.
+DRUMS = {"brush_tap": (40, 38), "brush_swirl": (40, 40), "side_stick": (40, 37),
+         "jazz_kick": (32, 36), "jazz_snare": (32, 38), "jazz_hat": (32, 42),
+         "shaker": (0, 82), "woodblock": (0, 76)}
 
 _avail = [0.0, None]
 last_error = None            # the last render that fell back to the additive instruments

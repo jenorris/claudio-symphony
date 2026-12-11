@@ -59,8 +59,8 @@ All layers of a deck share one sample clock, so a chord change crossfades
 without losing the beat.
 
 Instruments are built in (additive synthesis) unless FluidSynth and a
-SoundFont are installed (soundfont.py), in which case the pitched layers,
-and the cafe brushes, play on real sampled instruments.
+SoundFont are installed (soundfont.py), in which case the pitched layers
+and the drums play on real sampled instruments and kits.
 
 Off by default: config.json {"bed": {"enabled": true, "gain": 0.5, "style": "auto"}}, or
 `claudio bed on`. Mute, master volume and the room key apply. Needs numpy
@@ -115,6 +115,10 @@ STYLE_TRIM = {"ambient": 1.0, "lofi": 1.12, "village": 1.35,   # village: plucke
 # these: village -25.6, cafe -28.0, ambient -26.6, lofi -24.4, pulse -24.3
 # (target -24.2, the additive styles' level).
 SOUNDFONT_TRIM = {"village": 1.17, "cafe": 1.55, "ambient": 1.32}
+# Per layer, so the kits sit where the built-in drums were balanced: the
+# Jazz kit stem is 2.4 dB denser than the built-in lofi drums, the bank's
+# shaker 3.2 dB thinner than the built-in one.
+SOUNDFONT_LAYER_TRIM = {("lofi", "beat"): 0.76, ("village", "beat"): 1.44}
 AUTO_STYLE = {"morning": "village", "midday": "cafe", "afternoon": "ambient",
               "evening": "lofi", "night": "lofi"}
 BLOCK = 2048                    # frames per mix block (46 ms)
@@ -662,7 +666,7 @@ def render_stem(family, layer, song, bpm, style="ambient", key_pc=9, seed=0, sf=
     """One seamless stereo loop (float32, peak STEM_PEAK) of `layer` for
     `song` (a song, a single chord, or None for chordless layers) in
     `family`'s colour at `bpm`, in `style`. `seed` picks the melody. With
-    `sf`, pitched notes (and the cafe brushes) play through the SoundFont;
+    `sf`, pitched notes and the drums play through the SoundFont;
     if FluidSynth fails, the additive instruments play instead."""
     global _collect
     if sf:
@@ -835,6 +839,7 @@ def _render_lofi(family, layer, song, bpm, key_pc, seed=0):
 
     if layer == "beat":
         kick, hat = _kick(), None
+        sf = _collect is not None                     # the bank's Jazz kit, under the same tone
         for bar in range(bars):
             kicks = {0: 1.0, 10: 0.8}
             if bar % 2 == 1:
@@ -845,13 +850,23 @@ def _render_lofi(family, layer, song, bpm, key_pc, seed=0):
             if bar == bars - 1:
                 snares[15] = 0.3
             for step, vel in kicks.items():
-                _place(buf, at(bar, step), kick * vel)
+                if sf:
+                    _note(buf, at(bar, step), 0, "jazz_kick", 0.3, vel)
+                else:
+                    _place(buf, at(bar, step), kick * vel)
             for step, vel in snares.items():
-                _place(buf, at(bar, step), _snare(rng) * vel * 0.8)
+                if sf:
+                    _note(buf, at(bar, step), 0, "jazz_snare", 0.3, vel * 0.8)
+                else:
+                    _place(buf, at(bar, step), _snare(rng) * vel * 0.8)
             for step in range(16):
                 if step % 2 == 0 or rng.random() < 0.3:
                     vel = (0.55 if step % 4 == 0 else 0.4) if step % 2 == 0 else 0.18
-                    _place(buf, at(bar, step), _hat(rng) * vel)
+                    if sf:
+                        _note(buf, at(bar, step), 0, "jazz_hat", 0.15, vel)
+                    else:
+                        _place(buf, at(bar, step), _hat(rng) * vel)
+        _flush(buf)
         stereo = _circular_reverb(buf, 0.12, 0.9)
         stereo = _tone(stereo, LOFI["drum_cutoff_hz"], LOFI["drive"])
     elif layer == "dust":
@@ -960,11 +975,18 @@ def _render_village(family, layer, song, bpm, key_pc, seed=0):
         wet, decay = 0.35, 2.5
     else:                                             # shaker 8ths, woodblock on 2 and 4
         block = _woodblock()
+        sf = _collect is not None                     # the bank's shaker and wood block
         for index in range(bars * 8):
             accent = 0.75 if index % 2 else 0.45       # the bounce: "ch-CHK"
-            _place(buf, at8(index), _shaker(rng) * accent)
+            if sf:
+                _note(buf, at8(index), 0, "shaker", 0.1, accent)
+            else:
+                _place(buf, at8(index), _shaker(rng) * accent)
             if index % 8 in (2, 6):
-                _place(buf, at8(index), block * 0.3)
+                if sf:
+                    _note(buf, at8(index), 0, "woodblock", 0.1, 0.3)
+                else:
+                    _place(buf, at8(index), block * 0.3)
         wet, decay = 0.12, 0.9
     _flush(buf)
     stereo = _circular_reverb(buf, wet, decay)
@@ -1511,7 +1533,8 @@ class Bed:
             for name, lay in deck.layers.items():
                 # equal-power: two unrelated decks at 0.5 each keep the level
                 g = (lay.gain * math.sqrt(max(0.0, deck.weight)) * STYLE_TRIM.get(deck.style, 1.0)
-                     * (SOUNDFONT_TRIM.get(deck.style, 1.0) if lay.key and lay.key[-1] else 1.0))
+                     * (SOUNDFONT_TRIM.get(deck.style, 1.0) * SOUNDFONT_LAYER_TRIM.get((deck.style, name), 1.0)
+                        if lay.key and lay.key[-1] else 1.0))
                 if lay.stem is None or g < 1e-4:
                     lay.xf = 0
                     continue

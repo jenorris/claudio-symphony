@@ -476,11 +476,11 @@ It is on whenever it is installed (`claudio bed soundfont off` returns to the bu
 | pad (ambient) | Warm Pad | pad (cafe) | Slow Strings |
 | sine (sparse) | New Age pad | pulse bass | Contrabass |
 
-Percussion stays built in (the lofi boom-bap, village shaker and woodblock, vinyl dust and weather), except cafe, whose brushes and cross-stick come from the bank's brush kit.
+The drums come from the bank's kits too, one kit per style, playing the same patterns: cafe the Brush kit (taps, swirls, a cross-stick on the clave), lofi the Jazz kit (kick, snare, hats with ghost notes, under the lofi low-pass and saturation, so it sounds like a dusty sampled kit), village Standard 1's shaker and wood block. The vinyl dust and the weather stay built in.
 
 **Seamless loops from a sampler.** The notes are written three times round; the middle pass is the loop, so tails ring in from the first pass and pickups lean in from the third. FluidSynth places events on 64-sample blocks, so each pass lands a few dozen frames differently (inaudible, but it broke a hard seam in the spike): the loop head is crossfaded over 50 ms from the take that really follows the loop end.
 
-**Level.** Sampled instruments carry less energy per peak than the additive ones, so `SOUNDFONT_TRIM` lifts village (1.17), cafe (1.55) and ambient (1.32) back to the additive level; lofi and pulse already matched.
+**Level.** Sampled instruments carry less energy per peak than the additive ones, so `SOUNDFONT_TRIM` lifts village (1.17), cafe (1.55) and ambient (1.32) back to the additive level; lofi and pulse already matched. `SOUNDFONT_LAYER_TRIM` keeps the drums where the built-in ones were balanced: the Jazz kit stem is 2.4 dB denser than the built-in lofi drums (× 0.76), the bank's shaker 3.2 dB thinner (× 1.44).
 
 ### Level and gating
 
@@ -523,6 +523,7 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 | SoundFont render time per layer, 16-bar song | 0.9–2.6 s (fluidsynth, three passes, dry) |
 | SoundFont loop seams | at or below the neighbouring step on every layer of every style |
 | SoundFont busy level, gain 0.6 | before trims: village −25.6, cafe −28.0, ambient −26.6, lofi −24.4, pulse −24.3; after: −24.2 to −24.4 |
+| SoundFont drums | seamless; busy with the kits and layer trims: village −24.0, lofi −24.5 dBFS |
 | Busy level with songs, gain 0.6 | ambient −24.2, cafe −24.2, village −24.6; lofi −25.2 and pulse −26.8 before their new trims (1.12 and 1.1), −24.2 and −24.1 after |
 | Cafe render time, all five layers of one family | 0.02–0.06 s each |
 | Cafe, midday, gain 0.6 | calm −32.5, working −25.6, busy −23.4, waiting −26.7, long quiet −32.4 dBFS RMS; ambient busy at midday is −23.5 |

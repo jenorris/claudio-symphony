@@ -106,15 +106,21 @@ class RenderRoutingTests(unittest.TestCase):
         self.assertAlmostEqual(float(np.abs(stem).max()), bed.STEM_PEAK, places=3)
         self.assertIsNone(bed._collect)
 
-    def test_cafe_brushes_use_the_kit_and_other_drums_stay_built_in(self):
+    def test_each_style_plays_its_own_kit(self):
+        kits = {}
+        for style, bpm in (("cafe", 120), ("lofi", 80), ("village", 96)):
+            got = []
+            with mock.patch.object(soundfont, "render", lambda notes, n: got.extend(notes) or np.zeros(n)):
+                bed.render_stem("keys", "beat", None, bpm, style, 9, 0, True)
+            kits[style] = {k for *_, k in got}
+            self.assertEqual(len({soundfont.DRUMS[k][0] for k in kits[style]}), 1, style)   # one kit a layer
+        self.assertEqual(kits["cafe"], {"brush_tap", "brush_swirl", "side_stick"})
+        self.assertEqual(kits["lofi"], {"jazz_kick", "jazz_snare", "jazz_hat"})
+        self.assertEqual(kits["village"], {"shaker", "woodblock"})
         got = []
         with mock.patch.object(soundfont, "render", lambda notes, n: got.extend(notes) or np.zeros(n)):
-            bed.render_stem("keys", "beat", None, 120, "cafe", 9, 0, True)
-            before = len(got)
-            lofi = bed.render_stem("keys", "beat", None, 80, "lofi", 9, 0, True)
-        self.assertEqual({k for *_, k in got[:before]}, {"brush_tap", "brush_swirl", "side_stick"})
-        self.assertEqual(len(got), before)                                  # lofi drums: no notes sent
-        self.assertTrue(np.array_equal(lofi, bed.render_stem("keys", "beat", None, 80, "lofi", 9, 0, False)))
+            bed.render_stem("keys", "dust", None, 80, "lofi", 9, 0, True)
+        self.assertEqual(got, [])                                            # the vinyl stays built in
 
     def test_a_failed_render_falls_back_to_the_built_in_instruments(self):
         def boom(notes, n):
