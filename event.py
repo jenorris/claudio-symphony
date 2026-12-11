@@ -470,13 +470,24 @@ def _motif_pcs(override_pcs):
     """Pitch classes a tool motif walks: a scale override as is, but over a
     bare chord (3-4 notes) a five-note scale so motifs keep their shape: the
     A major pentatonic when the chord lives in A major, else the A minor
-    pentatonic (so Am, F, C and G never meet a C♯ or an F♯)."""
+    pentatonic (so Am, F, C and G never meet a C♯ or an F♯), and in an
+    A-minor progression always the minor pentatonic."""
     if override_pcs is None:
         return None
     if len(override_pcs) >= 5:
         return list(override_pcs)
-    name = "A_pent" if set(override_pcs) <= _A_MAJOR else "A_minor_pent"
-    return list(music.SCALES[name][0])
+    major = set(override_pcs) <= _A_MAJOR and not _minor_progression()
+    return list(music.SCALES["A_pent" if major else "A_minor_pent"][0])
+
+
+def _minor_progression():
+    """True while the chord cycle is in A minor (Am, not A): then even its
+    major V (E) takes the minor pentatonic, so the motif stays in the mode."""
+    try:
+        steps = room_state.effective().get("progression", {}).get("steps") or []
+    except Exception:
+        return False
+    return "Am" in steps and "A" not in steps
 
 
 def _steered_state(state, target, roots):

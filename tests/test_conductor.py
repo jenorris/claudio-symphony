@@ -478,5 +478,17 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(conductor.in_mode("A", None), "A")
 
 
+class MotifModeTests(unittest.TestCase):
+    def test_minor_progression_keeps_motifs_minor_over_its_major_v(self):
+        import event
+        from unittest import mock
+        e_major = [4, 8, 11]
+        with mock.patch.object(event, "_minor_progression", return_value=True):
+            self.assertEqual(sorted(event._motif_pcs(e_major)), sorted(event.music.SCALES["A_minor_pent"][0]))
+        with mock.patch.object(event, "_minor_progression", return_value=False):
+            self.assertEqual(sorted(event._motif_pcs(e_major)), sorted(event.music.SCALES["A_pent"][0]))
+            self.assertEqual(sorted(event._motif_pcs([5, 9, 0])), sorted(event.music.SCALES["A_minor_pent"][0]))
+
+
 if __name__ == "__main__":
     unittest.main()

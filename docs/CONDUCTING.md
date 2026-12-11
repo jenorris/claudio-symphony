@@ -456,7 +456,7 @@ With weather on (`claudio weather on`; off by default) the bed takes on the cond
 | Mood | From | What the bed does |
 |---|---|---|
 | wet 0–1 | drizzle 0.35–0.65, rain and showers 0.5–1.0 (WMO codes) | a `rain` texture: a band of hiss with a slow swell, fine patter and a few heavier drops; the drums soften (× 1 − 0.45 wet) |
-| snow 0–1 | snow 0.4–1.0, snow grains 0.3 | a `snow` texture: sparse high chimes on the key's root, 2nd and 5th (they do not follow the chords) in a long reverb, over a faint hush; the drums and motion soften |
+| snow 0–1 | snow 0.4–1.0, snow grains 0.3 | a `snow` texture: sparse high chimes on the key's 2nd and 5th (they do not follow the chords, so they avoid the root, a ♭6 over C♯m) in a long reverb, over a faint hush; the drums and motion soften |
 | storm 0–1 | thunderstorm codes | the rain at full |
 | temp −1…1 | −10 °C and below reads fully cold, 26 °C and above fully warm, 8 °C neutral | **temperature as timbre**: a live tilt around 700 Hz. Cold lifts the highs 3 dB and thins the lows 2 dB, so winter air sounds crisp and glassy; warm does the reverse, round and dark. A 1.2 dB trim keeps the level even |
 

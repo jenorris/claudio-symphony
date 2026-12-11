@@ -48,7 +48,7 @@ up and stop while a session waits on you.
 
 Weather (weather.py, off by default) lays two textures over any style and
 tints the whole bed: `rain` (a generated hiss and patter; the drums soften),
-`snow` (sparse high chimes on the key's root, 2nd and 5th; the drums and
+`snow` (sparse high chimes on the key's 2nd and 5th; the drums and
 motion soften), and temperature as timbre, a live tilt EQ (cold: crisp and
 bright; warm: round and dark). The mood eases over minutes, never jumps.
 
@@ -1521,8 +1521,9 @@ def _render_pulse(family, layer, song, bpm, key_pc):
 def render_weather(layer, key_pc=9):
     """A seamless weather loop (stereo, STEM_PEAK): `rain` is a band of hiss
     with a slow swell, fine patter and a few heavier drops; `snow` is sparse
-    high chimes on the key's root, 2nd and 5th (safe over every chord of the
-    key) in a long reverb, over a faint high hush."""
+    high chimes on the key's 2nd and 5th (a chord tone or a gentle tension
+    over every chord of the key, major or minor: never a ♭6 or ♭9) in a long
+    reverb, over a faint high hush."""
     n = int(WX_LOOP_S[layer] * SR)
     rng = np.random.default_rng(zlib.crc32(f"{layer}:{key_pc}".encode()))
     t = np.arange(n) / SR
@@ -1554,7 +1555,7 @@ def render_weather(layer, key_pc=9):
             out[:, c] = synth.lowpass_fft(out[:, c], 7000.0, 2)
     elif layer == "snow":
         mono = np.zeros(n)
-        steps = (0, 2, 7)
+        steps = (2, 7)                    # B and E in A: the root would be a ♭6 over C♯m
         for _ in range(int(WX_LOOP_S[layer] / 2.6)):
             midi = 84 + (key_pc + int(rng.choice(steps))) % 12 + 12 * int(rng.integers(0, 2))
             f = synth.freq(midi)
