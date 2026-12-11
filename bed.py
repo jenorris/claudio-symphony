@@ -83,6 +83,7 @@ import config_store
 import conductor
 import daypart
 import music
+import notemix
 import paths
 import room_state
 import soundfont
@@ -398,6 +399,9 @@ BRIDGES = {"pop": ("D", "E", "C#m", "F#m"), "doo_wop": ("D", "E", "C#m", "E"),
            "canon": ("D", "C#m", "Bm", "E"), "lofi": ("D", "C#m", "Bm", "E"),
            "andalusian": ("F", "G", "Am", "E")}
 LATENCY_FRAMES = 2 * 16384      # pipe + player buffer: how far the mixer runs ahead of the ear
+LIMIT_CEIL = 0.8                # the shared limiter: bed plus notes never peak above this ...
+LIMIT_ATTACK = 64               # ... reaching it within this many frames ...
+LIMIT_RELEASE_S = 0.4           # ... and letting go this slowly; tanh is the last safety
 MELODY_LAYER = {"village": "motion", "cafe": "sparkle", "lofi": "motion"}
 current = None                  # the receiver's playing Bed (room_state.chord asks it)
 
@@ -1380,6 +1384,10 @@ class Bed:
         self.chord = None
         self.pos_wall = clock()
         self.sf = False                 # pitched layers play through the SoundFont
+        self.notes = notemix.Voices()   # the receiver's notes, mixed in after the bed's master
+        self.notes_inline = False       # True once audio.play routes notes here
+        self.lim_g = 1.0
+        self.lim_tail = None
         self.levels = {k: 0.0 for k in ALL_LAYERS + WEATHER_LAYERS}
         self.weather = weather if weather is not None else weather_mod.Weather(log=self.log)
         self.wx = dict(weather_mod.NEUTRAL)          # the eased weather mood
@@ -1568,8 +1576,57 @@ class Bed:
             out += sig * lay.gain
         out = self._tilt(out)
         out *= np.linspace(m0, self.master, frames, dtype=np.float32)[:, None]
+        out += self.notes.render(self.pos, frames)
+        out = self._limit(out, dt)
         self.pos += frames
         return np.tanh(out * 1.1) / 1.1
+
+    def _limit(self, out, dt):
+        """One limiter for the bed and every note (before, each note was its
+        own process and the OS summed them with nothing to stop a pile-up
+        clipping). The mixer has the whole block before it is played, so the
+        gain looks ahead: the needed gain (LIMIT_CEIL / level) is taken as a
+        minimum over the next 2 x LIMIT_ATTACK frames, then averaged over the
+        last LIMIT_ATTACK frames (carried across blocks). Every frame of the
+        average saw the peak, so the peak stays under the ceiling, and every
+        change is a ramp, never a step. Release is LIMIT_RELEASE_S."""
+        n = len(out)
+        a = LIMIT_ATTACK
+        tail = getattr(self, "lim_tail", None)
+        if tail is None:
+            tail = self.lim_tail = np.ones(a - 1, dtype=np.float32)
+        level = np.max(np.abs(out), axis=1) if n else np.zeros(0, dtype=np.float32)
+        if n == 0 or (float(tail.min()) >= 0.9999 and self.lim_g >= 0.9999
+                      and float(level.max()) <= LIMIT_CEIL):
+            self.lim_g = 1.0
+            return out
+        need = np.minimum(1.0, LIMIT_CEIL / np.maximum(level, 1e-9)).astype(np.float32)
+        ahead = np.lib.stride_tricks.sliding_window_view(
+            np.concatenate([need, np.ones(2 * a - 1, dtype=np.float32)]), 2 * a).min(axis=1)
+        # Release: the reduction (1 - gain) holds its deepest value and decays
+        # by q per frame, d[i] = max(1 - ahead[i], d[i-1] q), seeded with the
+        # last block's; vectorised as q^i x a running max of (1 - ahead) q^-i.
+        q = math.exp(-1.0 / (LIMIT_RELEASE_S * SR))
+        i = np.arange(1, n + 1, dtype=np.float64)
+        d = q ** i * np.maximum(1.0 - self.lim_g, np.maximum.accumulate((1.0 - ahead) * q ** -i))
+        target = (1.0 - d).astype(np.float32)
+        hist = np.concatenate([tail, target])
+        c = np.concatenate([[0.0], np.cumsum(hist, dtype=np.float64)])
+        env = ((c[a:] - c[:-a]) / a).astype(np.float32)[-n:]
+        self.lim_tail = hist[-(a - 1):].copy()
+        self.lim_g = float(target[-1])
+        return out * env[:, None]
+
+    # ----- notes (audio.play routes the receiver's notes here) -----
+
+    def play_note(self, path, gain, rate=None, delay_s=0.0):
+        """Queue one note on the mixer; False if this mixer cannot play the
+        sample (the caller then spawns a player as before)."""
+        data = self.notes.sample(path)
+        if data is None:
+            return False
+        self.notes.add(data, gain, rate, self.pos + int(max(0.0, float(delay_s)) * SR))
+        return True
 
     def _tilt(self, out):
         """Temperature as timbre: split at the pivot, lift one side."""
@@ -1586,15 +1643,16 @@ class Bed:
 
     # ----- the song clock (the notes follow it) -----
 
-    def position(self, now=None):
-        """(deck, bar, beat) the listener hears now, on the leading deck, or
+    def position(self, now=None, ear=True):
+        """(deck, bar, beat) the listener hears now (`ear`), or that a note
+        queued now lands on (the mixer's write head), on the leading deck, or
         None. The mixer runs LATENCY_FRAMES ahead of the speakers."""
         decks = [d for d in list(self.decks.values()) if d.labels and d.weight > 0.05]
         if not decks:
             return None
         deck = max(decks, key=lambda d: d.weight)
         now = self.clock() if now is None else now
-        f = self.pos - LATENCY_FRAMES + (now - self.pos_wall) * SR
+        f = self.pos - (LATENCY_FRAMES if ear else 0) + (now - self.pos_wall) * SR
         bar_len = deck.n / 4.0
         p = f % (bar_len * len(deck.labels))
         bar = int(p // bar_len)
@@ -1605,7 +1663,7 @@ class Bed:
         not playing."""
         if self.proc is None or self.master < 0.02:
             return None
-        pos = self.position(now)
+        pos = self.position(now, ear=not self.notes_inline)
         if pos is None:
             return None
         deck, bar, beat = pos
@@ -1675,6 +1733,9 @@ class Bed:
                 "style": settings(self.load_config())["style"],
                 "focus": self.focus,
                 "soundfont": self.sf,
+                "notes": {"inline": self.notes_inline, "played": self.notes.played,
+                          "voices": len(self.notes.voices), "dropped": self.notes.dropped,
+                          "limiter": round(self.lim_g, 3)},
                 "weather": {k: round(v, 3) for k, v in self.wx.items()},
                 "decks": [{"part": d.part, "style": d.style, "family": d.family, "bpm": d.bpm,
                            "weight": round(d.weight, 3),
@@ -1690,10 +1751,12 @@ class Bed:
                 active = self.control(BLOCK * CONTROL_EVERY / SR)
                 self.write_status()
                 if not active:
-                    self._close()
                     self.decks.clear()
-                    time.sleep(1.0)
-                    continue
+                    if not self.notes.active():
+                        self._close()
+                        self.notes.wake.wait(1.0)     # a note wakes the mixer at once
+                        self.notes.wake.clear()
+                        continue
             tick += 1
             block = self.mix_block()
             if self.proc is None and self.clock() < self.retry_at:

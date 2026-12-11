@@ -595,7 +595,27 @@ def _start_bed(tracker):
 
     b = bed.Bed(signals, log=lambda msg: print(msg, flush=True))
     b.start()
+    _route_notes(b)
     return b
+
+
+def _route_notes(b):
+    """Play the receiver's notes on the bed's mixer (notemix.py) instead of a
+    process per note: one player, one clock, one limiter. Needs SoX `play`;
+    config.json {"audio": {"mixer": false}} keeps the old per-note players."""
+    import shutil
+    import audio
+    import config_store
+    a = config_store.load().get("audio")
+    if isinstance(a, dict) and a.get("mixer") is False:
+        print("notes: one player per note (audio.mixer off)", flush=True)
+        return
+    if not (shutil.which("play") or os.path.exists("/opt/homebrew/bin/play")):
+        print("notes: one player per note (SoX play not found)", flush=True)
+        return
+    b.notes_inline = True
+    audio.SINK = b
+    print("notes: in-process mixer", flush=True)
 
 
 def serve(port=None):

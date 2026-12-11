@@ -28,7 +28,7 @@ flowchart TD
     E --> G["6 · Pitch<br/>motif · cadence · harmony · walk"]
     F --> G
     G --> H["7 · Gain chain<br/>voice × master × event × role"]
-    H --> I["8 · Player<br/>afplay, rate-shifted"]
+    H --> I["8 · Mixer<br/>one player, one limiter"]
     K["Conductor tick<br/>every 2 s"] -.->|key, chords, grid| G
     T["Day part"] -.->|family| C
     T -.->|material, register| K
@@ -41,7 +41,7 @@ flowchart TD
 5. **Voice.** The lead plays the anchor preset's own event map. The other roles play one voice taken from another preset in the ensemble, or rest.
 6. **Pitch.** The conductor steers with a tool motif or a turn cadence. A role steers with harmony or a chord root. Otherwise the Markov walk picks a pitch. Every pitch stays on the live chord or scale.
 7. **Gain.** Several multipliers combine into one linear level (see [The gain chain](#the-gain-chain)).
-8. **Player.** `audio.py` starts the detected player detached. A semitone shift becomes a playback rate.
+8. **Mixer.** In the receiver, a note is a voice in the bed's mixer (`notemix.py`): the sample at its gain, a semitone shift as a varispeed rate (like `afplay -r`), echo taps as later voices. Bed and notes share one player and one limiter (see [Notes on the mixer](#notes-on-the-mixer)). A hook process or a CLI audition still starts a player per note (`audio.py`).
 
 ## The room
 
@@ -624,6 +624,27 @@ Each sample is measured once and the result is cached by path and modification t
 | `Notification`, `PermissionRequest` | 1.15 | — |
 | everything else (turns, prompts) | 1.0 | — |
 
+### Notes on the mixer
+
+Before, every note was its own `afplay` process: dozens overlapped at a busy moment, a shell sleep timed the quantised ones, and the operating system summed them with nothing to stop a pile-up clipping (review risk R16). Now the receiver's notes are voices in the bed's mixer:
+
+| | Per-note players (before) | In-process mixer (now) |
+|---|---|---|
+| Processes | one per note and echo tap | the bed's one SoX player |
+| Timing | a `sh -c sleep` trampoline | the sample clock: a note starts on its frame |
+| Pile-ups | summed by the OS, could clip | one look-ahead limiter: the sum never peaks above 0.8, gain changes are ramps over 64 frames, release 0.4 s; `tanh` is the last safety |
+| Latency | immediate | about 0.74 s (the player buffer that keeps the bed from crackling); OTLP exporters batch spans for seconds anyway |
+| Chords | the chord heard now | the chord at the frame the note lands on (`Bed.label_at`, write head) |
+
+Notes play with the bed off too: a note wakes the mixer at once, and the player stays open 20 s after the last one. Up to 64 voices play at once (the oldest is dropped beyond that), and decoded samples are cached up to 96 MB. A sample the mixer cannot read (not 44.1 kHz 16/24-bit PCM) plays on its own player as before. `config.json` `{"audio": {"mixer": false}}` (read when the receiver starts) or a missing SoX keeps the per-note players.
+
+| Check | Result |
+|---|---|
+| Limiter cost | 0.09 ms per 46 ms block |
+| 24 pitched voices | 0.76 ms per block |
+| A pile-up of eight loud notes | held at the ceiling after the first block; within a block the gain ramps (no step larger than 1/64) |
+| Live, first 45 s after restart | 14 notes through the mixer, no `afplay` children |
+
 ### Evidence: why it was too quiet
 
 Rendered samples, measured from the sample cache (median per preset):
@@ -666,6 +687,7 @@ Net: about +6 dB on turns and alerts, and +8 to +10 dB on tool events.
 | `config.json` | `otel.working.page_*` | when and how insistently a waiting session pages (see [Paging](#paging)) |
 | `daypart.py` | `PARTS`, `PROFILES` | the hours, and each part's colour |
 | `room_state.py` | `NOTE_MAKEUP`, `NOTE_LOUD_REF_DB`, `NOTE_PEAK_CEILING` | the global level lift for voice notes, and their headroom |
+| `bed.py`, `notemix.py`, `config.json` | `LIMIT_*`; `MAX_VOICES`, `CACHE_BYTES`; `audio.mixer` | the shared limiter, the note mixer's limits, and per-note players instead |
 
 > [!NOTE]
 > The receiver loads code at start. After you edit a module, restart it: `launchctl kickstart -k gui/$(id -u)/com.claudio-symphony.otel` (macOS login service) or `claudio otel start`.

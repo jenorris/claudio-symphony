@@ -583,6 +583,9 @@ def _spawn_one(path, gain, rate, delay_s, tag, block=False):
 # ----------------------------------------------------------------------------
 # PUBLIC API
 # ----------------------------------------------------------------------------
+SINK = None    # the receiver's in-process note mixer (bed.Bed), when it runs one
+
+
 def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
          rate_jitter=False, echo=None, tag="note", preview=False):
     """Drop-in replacement for the old event.play(): identical signature and
@@ -604,20 +607,43 @@ def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
         base_rate *= 1.0 + random.uniform(-0.004, 0.004)
     rate = max(0.25, min(4.0, base_rate)) if (shift_semitones or rate_jitter) else None
 
+    sink = SINK
+    if sink is not None and tag == "note":
+        try:
+            ok = sink.play_note(sample_path, v, rate, delay_s)
+        except Exception:
+            ok = False
+        if ok:
+            _rec_capture(sample_path, v, rate, delay_s, tag)
+            for eg, extra in _echo_taps(v, echo):
+                sink.play_note(sample_path, eg, rate, delay_s + extra)
+                _rec_capture(sample_path, eg, rate, delay_s + extra, tag)
+            return
+
     _spawn_one(sample_path, v, rate, delay_s, tag)
 
-    if echo and isinstance(echo, dict):
-        if not get_backend().can_overlap:
-            _log_once("noecho", f"{get_backend().name}: no overlap; echo taps skipped")
-            return
-        ms = max(40, min(2000, int(echo.get("ms", 320))))
-        fb = max(0.0, min(0.85, float(echo.get("feedback", 0.30))))
-        count = max(0, min(8, int(echo.get("count", 3))))
-        for i in range(1, count + 1):
-            eg = v * (fb ** i)
-            if eg < 0.005:
-                break
-            _spawn_one(sample_path, eg, rate, delay_s + (ms / 1000.0) * i, tag)
+    taps = _echo_taps(v, echo)
+    if taps and not get_backend().can_overlap:
+        _log_once("noecho", f"{get_backend().name}: no overlap; echo taps skipped")
+        return
+    for eg, extra in taps:
+        _spawn_one(sample_path, eg, rate, delay_s + extra, tag)
+
+
+def _echo_taps(v, echo):
+    """[(gain, extra delay s)] for an echo dict {ms, feedback, count}."""
+    if not (echo and isinstance(echo, dict)):
+        return []
+    ms = max(40, min(2000, int(echo.get("ms", 320))))
+    fb = max(0.0, min(0.85, float(echo.get("feedback", 0.30))))
+    count = max(0, min(8, int(echo.get("count", 3))))
+    out = []
+    for i in range(1, count + 1):
+        eg = v * (fb ** i)
+        if eg < 0.005:
+            break
+        out.append((eg, (ms / 1000.0) * i))
+    return out
 
 
 def _muted() -> bool:
