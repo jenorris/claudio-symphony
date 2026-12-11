@@ -53,9 +53,9 @@ TIMEOUT_S = 60.0
 
 # The bed's instrument names -> General MIDI programs (0-based)
 PROGRAMS = {
-    "marimba": 12, "bell": 8, "harp": 46, "ep": 4, "flute": 73, "sine": 88,
+    "marimba": 12, "bell": 8, "harp": 46, "ep": 4, "flute": 73, "sine": 73,
     "toypiano": 8, "glock": 9, "pizz": 45, "vibes": 11, "nylon": 24,
-    "upright": 32, "sine_bass": 32, "pad": 89, "strings": 49, "bowed_bass": 43,
+    "upright": 32, "sine_bass": 32, "pad": 48, "strings": 49, "bowed_bass": 43,
 }
 # Percussion -> (kit program, key). One kit per layer: cafe the Brush kit,
 # lofi the Jazz kit (soft, roomy, under the lofi tone), village Standard 1.

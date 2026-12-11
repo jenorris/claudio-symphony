@@ -137,7 +137,8 @@ class SongTests(unittest.TestCase):
 
     def test_seams_hold_for_whole_songs(self):
         song = bed.song_chords(bed.song_labels(("Bm", "E", "A", "F#m"), ("D", "C#m", "Bm", "E")))
-        for style, layers in (("ambient", ("pad", "motion")), ("lofi", ("pad", "motion")), ("cafe", ("pad",))):
+        for style, layers in (("ambient", ("pad", "motion")), ("lofi", ("pad", "motion")), ("cafe", ("pad", "sparkle")),
+                              ("village", ("motion",))):
             for layer in layers:
                 x = bed.render_stem("keys", layer, song, 84, style, 9, 5).astype(np.float64)
                 near = max(np.abs(np.diff(x[-9:], axis=0)).max(), np.abs(np.diff(x[:9], axis=0)).max())
@@ -432,17 +433,175 @@ class VillageTests(unittest.TestCase):
             bars = lambda lo, hi: [(i - lo * 8, m) for i, m, _ in mel if lo * 8 <= i < hi * 8]
             self.assertEqual(bars(0, 3), bars(4, 7))            # A again ...
             self.assertNotEqual(bars(0, 4), bars(4, 8))         # ... with a new ending
-            self.assertEqual(bars(4, 8), bars(12, 16))          # the last A repeats the second
+            self.assertEqual(bars(4, 7), bars(12, 15))          # the last A repeats the second ...
+            self.assertNotEqual(bars(4, 8), bars(12, 16))       # ... but ends home
             self.assertNotEqual(bars(8, 12), bars(0, 4))        # B contrasts
-            rhythm = lambda b: [i - b * 8 for i, _, _ in mel if b * 8 <= i < b * 8 + 8]
+            rhythm = lambda b: [i - b * 8 for i, _, ln in mel if b * 8 <= i < b * 8 + 8
+                                and not (i % 8 == 7 and ln >= 2)]   # a note tied over the bar line belongs to the next bar
             self.assertEqual(rhythm(0), rhythm(1))              # bar 2 sequences the motif
             for i, m, _ in mel:                                 # strong beats are chord tones
                 if i % 4 == 0:
                     self.assertIn(m % 12, bed.chord_at(song, i // 8, (i % 8) // 2)[1], (seed, i))
-            closed = [m for i, m, _ in mel if 7 * 8 <= i < 8 * 8][-1]
-            self.assertIn(closed % 12, {9, bed.chord_at(song, 7)[0]})   # A2 closes home
+            closed = [m for i, m, _ in mel if 15 * 8 <= i][-1]
+            self.assertIn(closed % 12, {9, bed.chord_at(song, 15)[0]})  # only A3 closes home
             self.assertGreater(min(m for i, m, _ in mel if 64 <= i < 88),   # the bridge sits higher
                                min(m for i, m, _ in mel if i < 24) - 1)
+
+    def test_the_melody_rests_every_eight_bars(self):
+        """A1's last bar keeps moving, A2 pauses on a non-final tone, B leans
+        back, and only A3 resolves - for every style and progression."""
+        def third_fifth(chord):
+            root, pcs = chord
+            return {pc for pc in pcs if pc != root}
+        for name in ("pop", "doo_wop", "canon", "lofi"):
+            song = bed.song_chords(bed.song_labels(tuple(bed.music.PROGRESSIONS[name]), bed.BRIDGES[name]))
+            early = name == "lofi"                    # its 4th bar is a vi turnaround
+            rest = 6 if early else 7                  # the bar A2 pauses in
+            for kind in ("village", "cafe", "lofi"):
+                for seed in range(8):
+                    mel = bed.song_melody(song, 9, seed, kind)
+                    tag = (name, kind, seed)
+                    self.assertTrue(all(ln <= 2 for i, _, ln in mel if 24 <= i < 32), tag)   # A1 moves on
+                    self.assertTrue(all(ln >= 1 for *_, ln in mel), tag)
+                    long_ = [(i // 8, m) for i, m, ln in mel if ln >= 5 and i < 64]
+                    self.assertTrue(long_, tag)
+                    bar, m = long_[-1]
+                    self.assertEqual(bar, rest, tag)                          # the first rest
+                    self.assertNotEqual(m % 12, 9, tag)                       # ... is not home
+                    self.assertIn(m % 12, third_fifth(bed.chord_at(song, bar, 1)), tag)
+                    last_b = [m for i, m, _ in mel if 88 <= i < 96][-1]
+                    self.assertNotEqual(last_b % 12, bed.chord_at(song, 11, 2)[0], tag)   # B leans back
+                    home_bar = rest + 8
+                    end = [m for i, m, ln in mel if i // 8 == home_bar and ln >= 5]
+                    self.assertTrue(end, tag)
+                    root, pcs = bed.chord_at(song, home_bar, 1)
+                    pool = {x % 12 for x in bed._melody_pool(kind, (root, pcs), 9)}
+                    want = 9 if 9 in pcs and 9 in pool else root if root in pool else None
+                    if want is not None:                                      # cafe's rootless pool may lack both
+                        self.assertEqual(end[-1] % 12, want, tag)
+                    ix = [i for i, _, _ in mel]
+                    self.assertEqual(ix, sorted(ix), tag)
+                    self.assertEqual(len(ix), len(set(ix)), tag)
+
+    def test_grace_notes_grow_on_each_return(self):
+        scale = {(9 + i) % 12 for i in (0, 2, 4, 5, 7, 9, 11)}
+        for name in ("pop", "doo_wop", "canon", "lofi"):
+            song = bed.song_chords(bed.song_labels(tuple(bed.music.PROGRESSIONS[name]), bed.BRIDGES[name]))
+            for kind in ("village", "cafe", "lofi"):
+                spec = bed.MELODY[kind]
+                for seed in range(12):
+                    tag = (name, kind, seed)
+                    mel = bed.song_melody(song, 9, seed, kind)
+                    g = bed.ornaments(mel, 9, seed, kind)
+                    self.assertEqual(g, bed.ornaments(mel, 9, seed, kind), tag)          # deterministic
+                    main = {i: m for i, m, _ in mel}
+                    prev = {mel[k][0]: mel[k - 1][1] for k in range(1, len(mel))}
+                    for i, (x, side) in g.items():
+                        self.assertIn(i, main, tag)
+                        self.assertTrue(spec["lo"] <= x <= spec["hi"], tag)
+                        self.assertNotEqual(x, main[i], tag)
+                        self.assertNotEqual(x, prev.get(i), tag)
+                        self.assertEqual(side, -1 if x < main[i] else 1, tag)
+                        if kind == "lofi":
+                            self.assertEqual(x, main[i] - 1, tag)                   # a slide from below
+                        else:
+                            self.assertIn(x % 12, scale, tag)
+                            between = [y for y in range(min(x, main[i]) + 1, max(x, main[i])) if y % 12 in scale]
+                            self.assertEqual(between, [], tag)                      # the next scale step
+                            self.assertLessEqual(abs(x - main[i]), 2, tag)
+                    count = lambda lo, hi: sum(lo <= i < hi for i in g)
+                    self.assertEqual(count(0, 32), 0, tag)                          # A1 is plain
+                    self.assertGreaterEqual(count(96, 128), count(32, 64), tag)     # A3 >= A2
+
+    def test_anticipations_tie_over_the_beat_the_same_in_every_a(self):
+        fired = 0
+        for name in ("pop", "doo_wop", "canon", "lofi"):
+            song = bed.song_chords(bed.song_labels(tuple(bed.music.PROGRESSIONS[name]), bed.BRIDGES[name]))
+            for kind in ("village", "cafe", "lofi"):
+                for seed in range(24):
+                    tag = (name, kind, seed)
+                    with mock.patch.object(bed, "_anticipate", lambda m, *a: m):
+                        plain = bed.song_melody(song, 9, seed, kind)
+                    mel = bed.song_melody(song, 9, seed, kind)
+                    self.assertEqual(len(mel), len(plain), tag)
+                    moved = [(p, q) for p, q in zip(plain, mel) if p[0] != q[0]]
+                    fired += bool(moved)
+                    for p, q in moved:
+                        self.assertEqual((q[0], q[1], q[2]), (p[0] - 1, p[1], p[2] + 1), tag)   # an 8th early, tied
+                        self.assertEqual(p[0] % 4, 0, tag)                                       # from a strong beat
+                        sec = p[0] - (0 if p[0] < 32 else 32 if p[0] < 64 else 96)
+                        self.assertIn(sec, (4, 12, 16, 20), tag)                                 # A's opening bars only
+                        self.assertNotIn(p[0], range(64, 96), tag)                               # never B
+                    a = lambda lo: [(i - lo, m, ln) for i, m, ln in mel if lo <= i < lo + 16]
+                    self.assertEqual(a(0), a(32), tag)                                           # A still repeats
+                    self.assertEqual(a(32), a(96), tag)
+                    ends = [i + ln for i, _, ln in mel]
+                    starts = [i for i, _, _ in mel]
+                    self.assertTrue(all(e <= s for e, s in zip(ends, starts[1:])), tag)         # no overlaps
+                    self.assertTrue(all(ln >= 1 for *_, ln in mel), tag)
+        self.assertGreater(fired, 0)
+
+    def test_turns_and_mordents(self):
+        scale = [m for m in range(50, 100) if m % 12 in {(9 + i) % 12 for i in (0, 2, 4, 5, 7, 9, 11)}]
+        seen = set()
+        for name in ("pop", "doo_wop", "canon", "lofi"):
+            song = bed.song_chords(bed.song_labels(tuple(bed.music.PROGRESSIONS[name]), bed.BRIDGES[name]))
+            for kind in ("village", "cafe", "lofi"):
+                spec = bed.MELODY[kind]
+                for seed in range(12):
+                    tag = (name, kind, seed)
+                    mel = bed.song_melody(song, 9, seed, kind)
+                    g = bed.ornaments(mel, 9, seed, kind)
+                    f = bed.figures(mel, 9, seed, kind, skip=g)
+                    self.assertEqual(f, bed.figures(mel, 9, seed, kind, skip=g), tag)   # deterministic
+                    self.assertFalse(set(f) & set(g), tag)                              # never on a grace
+                    self.assertFalse(any(i < 32 for i in f), tag)                       # A1 is plain
+                    final = [i for i, _, ln in mel if i >= 96 and ln >= 5][-1]
+                    self.assertNotIn(final, f, tag)                                     # the ending stays clean
+                    main = {i: (m, ln) for i, m, ln in mel}
+                    for i, fig in f.items():
+                        m, ln = main[i]
+                        seen.add(fig[0])
+                        up = next(x for x in scale if x > m)
+                        self.assertEqual(fig[1], up, tag)
+                        if fig[0] == "turn":
+                            self.assertGreaterEqual(ln, 4, tag)
+                            self.assertEqual(fig[2], next(x for x in reversed(scale) if x < m), tag)
+                        else:
+                            self.assertEqual(kind, "village", tag)
+                        self.assertTrue(all(spec["lo"] <= x <= spec["hi"] for x in fig[1:]), tag)
+        self.assertEqual(seen, {"turn", "mordent"})
+
+    def test_a_figure_never_overlaps_its_own_pitch(self):
+        for fig in (("turn", 78, 74), ("mordent", 78)):
+            for lead in ("vibes", "flute"):
+                for written, sounding in ((4 * 0.238, 4 * 0.238 * 1.2), (6 * 0.3, 6 * 0.3 * 1.4), (2 * 0.238, 0.5)):
+                    notes = bed.figure_notes(76, fig, written, sounding, lead)
+                    self.assertEqual(notes[0][:2], (0.0, 76))                          # starts as the main note
+                    self.assertEqual(notes[-1][1], 76)                                 # and ends on it
+                    for p in {x for _, x, *_ in notes}:
+                        spans = sorted((s, s + ln) for s, x, ln, *_ in notes if x == p)
+                        for (_, e), (s2, _) in zip(spans, spans[1:]):
+                            self.assertLessEqual(e, s2 + 1e-9, (fig, lead, written))
+                    self.assertTrue(all(ln > 0 for _, _, ln, *_ in notes))
+                    self.assertTrue(all(cut for *_, cut in notes[:-1]) and not notes[-1][-1])
+        buf = np.zeros(bed.SR * 2)
+        bed._figure(buf, 1000, 76, ("turn", 78, 74), 0.952, 1.14, "vibes", 1.0)
+        self.assertTrue(np.all(np.isfinite(buf)) and np.abs(buf).max() > 0)
+
+    def test_a_grace_ends_as_its_note_starts(self):
+        for lead in ("vibes", "flute", "glock"):
+            ms = bed.grace_ms(lead)
+            buf = np.zeros(bed.SR)
+            bed._grace(buf, 10_000, 76, lead, 1.0)
+            hit = np.nonzero(buf)[0]
+            self.assertGreater(len(hit), 0, lead)
+            self.assertLessEqual(hit.max(), 10_000, lead)
+            self.assertGreaterEqual(hit.min(), 10_000 - int(ms / 1000 * bed.SR), lead)
+            self.assertLess(abs(buf[hit.max()]), 0.05 * np.abs(buf).max(), lead)   # damped: no click
+        buf = np.zeros(bed.SR)
+        bed._grace(buf, 100, 76, "vibes", 1.0)                                       # before frame 0 ...
+        self.assertTrue(np.any(buf[-2000:]), "a grace before the loop start wraps to its end")
 
     def test_oom_pah_and_the_family_lead(self):
         self.assertEqual(bed.VILLAGE["lead"]["bells"], "glock")
@@ -463,10 +622,11 @@ class VillageTests(unittest.TestCase):
 class CafeTests(unittest.TestCase):
     def test_melody_moves_through_each_bars_colour_tones(self):
         song = bed.song_chords(bed.song_labels(*bed.song_plan("midday", "cafe", {}, 0)[:2]))
-        for seed in range(6):
+        for seed in range(40):                          # enough seeds to include anticipations
             mel = bed.song_melody(song, 9, seed, "cafe")
-            for i, m, _ in mel[:-1]:                    # the closing note may land on the tonic
-                colour = {x % 12 for x in bed.lofi_chord(bed.chord_at(song, i // 8, (i % 8) // 2), 9)}
+            for i, m, ln in mel[:-1]:                   # the closing note may land on the tonic
+                j = i + 1 if i % 4 == 3 and ln >= 2 else i     # an anticipation belongs to the chord it ties into
+                colour = {x % 12 for x in bed.lofi_chord(bed.chord_at(song, j // 8, (j % 8) // 2), 9)}
                 self.assertIn(m % 12, colour, (seed, i))
             off = [i for i, _, _ in mel if i % 2]
             self.assertGreaterEqual(len(off), 4, "bossa melodies sit off the beat")

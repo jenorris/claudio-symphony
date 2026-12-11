@@ -98,7 +98,7 @@ LAYERS = ("pad", "bass", "motion", "sparkle")          # the ambient style
 STYLE_LAYERS = {"ambient": LAYERS, "lofi": ("pad", "bass", "motion", "beat", "dust"),
                 "village": ("pad", "bass", "motion", "sparkle", "beat"),
                 "pulse": ("pad", "bass", "motion", "phase"),
-                "cafe": ("pad", "bass", "motion", "sparkle", "beat")}
+                "cafe": ("bass", "motion", "sparkle", "beat")}   # no pad: a bossa trio, guitar holds the chords
 ALL_LAYERS = ("pad", "bass", "motion", "sparkle", "beat", "dust", "phase")
 WEATHER_LAYERS = ("rain", "snow")                       # over every style, one of each
 CHORDLESS = frozenset({"beat", "dust"})                 # same stem under every chord
@@ -505,12 +505,18 @@ def _melody_pool(kind, chord, key_pc):
 
 
 def song_melody(song, key_pc, seed, kind):
-    """A 16-bar AABA melody as [(8th index 0..127, MIDI, length in 8ths)].
-    A: a one-bar motif, the motif again a step lower (a sequence), a freer
-    bar, and a cadence that ends open (the chord's 3rd or 5th); the second A
-    is the same phrase ending closed, on the tonic or the chord root. B: a
-    sparser, higher contrast that turns back. The last A repeats the second.
-    Strong beats land on chord tones."""
+    """A 16-bar AABA melody as [(8th index 0..127, MIDI, length in 8ths)],
+    phrased in two 8-bar periods so it rests twice, not four times.
+    A1: a one-bar motif, the motif again a step lower (a sequence), a freer
+    bar, and a bar that keeps moving (short notes) into a pickup to A2.
+    A2: the same three bars, then the first rest: a long note on the
+    chord's 5th or 3rd (never its root or the tonic), so it pauses without
+    ending. B: a sparser, higher contrast whose last note leans back (the
+    chord's 3rd or 5th). A3: A2 again, closing on the tonic (or the chord's
+    root) - the song's only resolution. When the section's third bar is the
+    tonic chord and its fourth is not (the lofi progression's vi
+    turnaround), the rests move to that third bar and the fourth becomes a
+    pickup. Strong beats land on chord tones; every note is in the pool."""
     spec = MELODY[kind]
     rng = np.random.default_rng(seed)
     cells = spec["cells"]
@@ -540,6 +546,25 @@ def song_melody(song, key_pc, seed, kind):
     def lengths(cell):
         return [((cell[k + 1] if k + 1 < len(cell) else 8) - x) for k, x in enumerate(cell)]
 
+    def pick(bar, step, pcs):
+        """Pool notes on the first pitch class in `pcs` the pool has, else
+        the chord tones."""
+        for pc in pcs:
+            hit = [x for x in pool(bar, step) if x % 12 == pc]
+            if hit:
+                return hit
+        return tones(bar, step)
+
+    def rest_pcs(bar, step):                    # a pause that is not an ending
+        root, pcs = chord_at(song, bar, step // 2)
+        third = (root + 4) % 12 if (root + 4) % 12 in pcs else (root + 3) % 12
+        return [pc for pc in ((root + 7) % 12, third) if pc in pcs and pc not in (root, key_pc)]
+
+    def home_pcs(bar, step):                    # the ending
+        root, pcs = chord_at(song, bar, step // 2)
+        third = (root + 4) % 12 if (root + 4) % 12 in pcs else (root + 3) % 12
+        return ([key_pc] if key_pc in pcs else []) + [root, third]
+
     def motif(bar, start):
         out, m = [], start
         for k, (step, ln) in enumerate(zip(cell_a, lengths(cell_a))):
@@ -547,37 +572,283 @@ def song_melody(song, key_pc, seed, kind):
             out.append((bar * 8 + step, m, ln))
         return out
 
-    def phrase(bar0, closed):
+    def body(bar0, bars=3):
+        """The A section's opening: motif, sequence, and (bars=3) the freer bar."""
         start = near(spec["center"], tones(bar0))
         notes = motif(bar0, start)
         notes += motif(bar0 + 1, move(start, -1, pool(bar0 + 1)))
-        m = notes[-1][1]
-        for k, (step, ln) in enumerate(zip(cell_b, lengths(cell_b))):
-            m = fit(move(m, contour[(k + 3) % 8], pool(bar0 + 2, step)), bar0 + 2, step)
-            notes.append(((bar0 + 2) * 8 + step, m, ln))
-        bar = bar0 + 3
-        root, pcs = chord_at(song, bar, 0)
-        if closed:
-            want = key_pc if key_pc in pcs else root
-        else:
-            want = (root + 4) % 12 if (root + 4) % 12 in pcs else (root + 3) % 12 if (root + 3) % 12 in pcs else (root + 7) % 12
-        land = [x for x in pool(bar) if x % 12 == want] or tones(bar)
-        notes.append((bar * 8, fit(move(m, -1, pool(bar)), bar, 0), 2 if closed else 2))
-        notes.append((bar * 8 + 2, near(notes[-1][1], land), 6 if closed else 5))
+        if bars == 3:
+            m = notes[-1][1]
+            for k, (step, ln) in enumerate(zip(cell_b, lengths(cell_b))):
+                m = fit(move(m, contour[(k + 3) % 8], pool(bar0 + 2, step)), bar0 + 2, step)
+                notes.append(((bar0 + 2) * 8 + step, m, ln))
         return notes
 
-    a1 = phrase(0, closed=False)
-    a2 = phrase(4, closed=True)
-    a2 = [(i + 32, m, ln) for i, m, ln in a1[:-2]] + a2[-2:]       # the same phrase, closed
+    def moving(bar, m, target):
+        """A bar of short notes (2 8ths at most) ending in an 8th-note pickup
+        a step from `target`, the next bar's first note."""
+        out = []
+        steps = [s for s in cell_a if s < 7]
+        way = 1 if m < spec["center"] else -1
+        for k, step in enumerate(steps):          # walk toward the target, then around it
+            if target != m:
+                way = 1 if target > m else -1
+            nxt_m = fit(move(m, way, pool(bar, step)), bar, step)
+            if nxt_m == m:                        # the range's edge: turn
+                way = -way
+                nxt_m = fit(move(m, way, pool(bar, step)), bar, step)
+            m = nxt_m
+            nxt = steps[k + 1] if k + 1 < len(steps) else 7
+            out.append((bar * 8 + step, m, min(2, nxt - step)))
+        p = fit(move(target, 1 if m >= target else -1, pool(bar, 7)), bar, 7)
+        out.append((bar * 8 + 7, p, 1))
+        return out
+
+    def cadence(bar, m, pcs):
+        """A long note from beat 2 near `m`, approached from `m`'s side on the
+        downbeat."""
+        land = near(m, pick(bar, 2, pcs))
+        a = fit(move(land, 1 if m >= land else -1, pool(bar)), bar, 0)   # from m's side
+        return [(bar * 8, a, 2), (bar * 8 + 2, land, 6)]
+
+    def shift(notes, by):
+        return [(i + by * 8, m, ln) for i, m, ln in notes]
+
+    early = chord_at(song, 2)[0] == key_pc and chord_at(song, 3)[0] != key_pc
+    rest_bar = 2 if early else 3                # in the section
+
     b = []
     m = move(near(spec["center"], tones(8)), 3, pool(8))
     for bar in range(8, 12):
         cell = cell_c if bar < 11 else (0, 4)
         for k, (step, ln) in enumerate(zip(cell, lengths(cell))):
             m = fit(move(m, contour[(bar + k) % 8], pool(bar, step)), bar, step)
+            if bar == 11 and step == 4:         # lean back toward A
+                m = near(m - 1, pick(bar, step, rest_pcs(bar, step)))
             b.append((bar * 8 + step, m, ln))
-    a3 = [(i + 64, m, ln) for i, m, ln in a2]
-    return a1 + a2 + b + a3
+
+    head = body(0, rest_bar)                    # A's bars before the rest
+    first = head[0][1]
+    a1 = body(0) + moving(3, body(0)[-1][1], first)
+
+    def a_section(bar0, pcs, target):
+        out = shift(head, bar0)
+        out += cadence(bar0 + rest_bar, out[-1][1], [pc for pc in pcs(bar0 + rest_bar, 2)])
+        if early:                               # the turnaround bar is a pickup
+            out += moving(bar0 + 3, out[-1][1], target)
+        return out
+
+    a2 = a_section(4, rest_pcs, b[0][1])
+    a3 = a_section(12, home_pcs, first)
+    return _anticipate(a1 + a2 + b + a3, rest_bar, seed, kind)
+
+
+# Anticipations: the chance that a strong-beat note in A's opening bars comes
+# an 8th early and ties over the beat. Cafe already sits off the beat.
+SYNCOPATION = {"village": 0.25, "cafe": 0.15, "lofi": 0.2}
+
+
+def _anticipate(mel, rest_bar, seed, kind):
+    """Push some beat-3 and bar-3 notes of A's opening bars an 8th early,
+    the same in all three A sections, so A still repeats itself. Only into
+    an empty 8th; the note before ends where the pushed note starts. The
+    motif's beat 3 moves in both motif bars or neither, so bar 2 still
+    sequences bar 1. Never the section's first note or a cadence note
+    (those come after the opening bars). Deterministic for a seed."""
+    rng = np.random.default_rng(seed ^ zlib.crc32(b"syncopation"))
+    rate = SYNCOPATION[kind]
+    starts = (0, 32, 96)                             # A1, A2, A3
+    at = {i for i, _, _ in mel}
+
+    def free(p):                                     # p and the 8th before it, in every A
+        return all(s + p in at and s + p - 1 not in at for s in starts)
+
+    groups = [(4, 12)] + ([(16,), (20,)] if rest_bar == 3 else [])
+    move = set()
+    for g in groups:
+        if all(free(p) for p in g) and rng.random() < rate:
+            move.update(s + p for s in starts for p in g)
+    if not move:
+        return mel
+    out = list(mel)
+    for k, (i, m, ln) in enumerate(mel):
+        if i in move:
+            out[k] = (i - 1, m, ln + 1)
+            pi, pm, pln = out[k - 1]
+            out[k - 1] = (pi, pm, pln - 1)
+    return out
+
+
+# Grace notes (acciaccaturas) on the song melody: how many per section, by
+# style. A1 stays plain so the tune is heard first; the decoration grows on
+# each return (A2 one or two, B at most one, A3 about one a bar).
+GRACE = {
+    "village": {"a2": (1, 2), "b": 0.5, "a3": 0.75, "below": 0.5},
+    "cafe":    {"a2": (1, 2), "b": 0.5, "a3": 0.75, "below": 0.6},
+    "lofi":    {"a2": (1, 1), "b": 0.0, "a3": 0.4,  "below": 1.0},   # a slide up from a semitone below
+}
+GRACE_MS = 70           # a grace note's length; it ends as its main note starts
+GRACE_MS_SLOW = 110     # for leads with a slow attack (flute)
+GRACE_VEL = 0.55        # times the main note's velocity
+
+
+def ornaments(mel, key_pc, seed, kind):
+    """Grace notes for `mel` (song_melody's output) as
+    {main note's 8th index: (MIDI, which side: -1 below / 1 above)}.
+    A neighbour one step away in the key's major scale (lofi: a semitone
+    below, a slide), never the main note's or the previous note's pitch,
+    and inside the style's range. Deterministic for a seed."""
+    spec, g = MELODY[kind], GRACE[kind]
+    rng = np.random.default_rng(seed ^ zlib.crc32(b"ornament"))
+    scale = {(key_pc + i) % 12 for i in (0, 2, 4, 5, 7, 9, 11)}
+    prev = {mel[k][0]: mel[k - 1][1] for k in range(1, len(mel))}
+    if mel:
+        prev[mel[0][0]] = mel[-1][1]                 # the loop: the last note comes before the first
+
+    def neighbour(index, m):
+        below = rng.random() < g["below"]
+        if kind == "lofi":
+            options = [m - 1]
+        else:
+            down = next((x for x in range(m - 1, m - 4, -1) if x % 12 in scale), None)
+            up = next((x for x in range(m + 1, m + 4) if x % 12 in scale), None)
+            options = [down, up] if below else [up, down]
+        for x in options:
+            if x is not None and spec["lo"] <= x <= spec["hi"] and x != prev.get(index):
+                return x, (-1 if x < m else 1)
+        return None
+
+    def candidates(lo, hi):                          # notes worth decorating: a quarter or longer
+        return [(i, m) for i, m, ln in mel if lo <= i < hi and ln >= 2]
+
+    out = {}
+
+    def add(i, m):
+        hit = neighbour(i, m)
+        if hit is not None:
+            out[i] = hit
+
+    a2 = candidates(32, 64)
+    n2 = int(rng.integers(g["a2"][0], g["a2"][1] + 1))
+    for k in sorted(rng.choice(len(a2), size=min(n2, len(a2)), replace=False)) if a2 else ():
+        add(*a2[k])
+    b = candidates(64, 96)
+    if b and rng.random() < g["b"]:
+        add(*b[int(rng.integers(len(b)))])
+    a3 = dict(candidates(96, 128))
+    for i in [i for i in out if 32 <= i < 64]:       # A3 keeps A2's graces ...
+        if i + 64 in a3:
+            add(i + 64, a3[i + 64])
+    for bar in range(12, 16):                        # ... and adds about one a bar
+        here = [(i, m) for i, m in a3.items() if i // 8 == bar and i not in out]
+        if here and not any(i // 8 == bar for i in out) and rng.random() < g["a3"]:
+            add(*here[int(rng.integers(len(here)))])
+    spare = [(i, m) for i, m in a3.items() if i not in out]
+    while sum(i >= 96 for i in out) < sum(32 <= i < 64 for i in out) and spare:   # never fewer than A2
+        add(*spare.pop(int(rng.integers(len(spare)))))
+    return out
+
+
+def grace_ms(lead):
+    return GRACE_MS_SLOW if lead == "flute" else GRACE_MS
+
+
+def _grace(buf, pos, m, lead, vel):
+    """A grace note ending as the main note at frame `pos` starts."""
+    ms = grace_ms(lead)
+    n = int(ms / 1000 * SR)
+    _note(buf, pos - n, m, lead, ms / 1000, vel * GRACE_VEL, damp_s=ms / 2000)
+
+
+# Turns and mordents. They re-strike the main pitch, so they replace the main
+# note with a figure whose notes of one pitch never overlap (on the additive
+# path two copies would sum at a random phase; on the SoundFont the earlier
+# note-off would cut the re-strike). Chance per section; A1 stays plain.
+FIGURES = {
+    "village": {"turn": 0.5, "mordent": 0.6},
+    "cafe":    {"turn": 0.5, "mordent": 0.0},
+    "lofi":    {"turn": 0.25, "mordent": 0.0},
+}
+FIGURE_MS = 85          # one quick note of a figure
+FIGURE_MS_SLOW = 110    # for leads with a slow attack (flute)
+CUT_FADE_S = 0.025      # a cut-short main note fades over this, so it does not click
+
+
+def figures(mel, key_pc, seed, kind, skip=()):
+    """Turns (notes of 4+ 8ths, in the note's second half) and, for village,
+    mordents (at the attack) on `mel`, as {main 8th index: ("turn", upper,
+    lower) or ("mordent", upper)}. Neighbours are the next steps of the key's
+    major scale, inside the style's range. Never on an index in `skip` (the
+    grace notes) or on A3's closing note. A3 keeps A2's figures where it
+    repeats A2. Deterministic for a seed."""
+    spec, f = MELODY[kind], FIGURES[kind]
+    rng = np.random.default_rng(seed ^ zlib.crc32(b"figure"))
+    scale = [m for m in range(spec["lo"] - 3, spec["hi"] + 4) if m % 12 in {(key_pc + i) % 12 for i in (0, 2, 4, 5, 7, 9, 11)}]
+    ends = [i for i, _, ln in mel if i >= 96 and ln >= 5]
+    final = ends[-1] if ends else None
+    lens = {i: (m, ln) for i, m, ln in mel}
+
+    def up(m):
+        return next(x for x in scale if x > m)
+
+    def down(m):
+        return next(x for x in reversed(scale) if x < m)
+
+    def fits(*xs):
+        return all(spec["lo"] <= x <= spec["hi"] for x in xs)
+
+    out = {}
+
+    def turn_ok(i):
+        m, ln = lens[i]
+        return ln >= 4 and i not in skip and i != final and i not in out and fits(up(m), down(m))
+
+    def mordent_ok(i):
+        m, ln = lens[i]
+        return ln >= 2 and i not in skip and i != final and i not in out and fits(up(m))
+
+    def one(lo, hi, ok, chance):
+        cands = [i for i in lens if lo <= i < hi and ok(i)]
+        if cands and rng.random() < chance:
+            return cands[int(rng.integers(len(cands)))]
+        return None
+
+    for name, ok in (("turn", turn_ok), ("mordent", mordent_ok)):
+        if not f[name]:
+            continue
+        a2 = one(32, 64, ok, f[name])
+        b = one(64, 96, ok, f[name]) if name == "turn" else None
+        a3 = [a2 + 64] if a2 is not None and a2 + 64 in lens and ok(a2 + 64) else []
+        extra = one(96, 128, lambda i: ok(i) and i not in a3, f[name])
+        for i in [a2, b, *a3, extra]:
+            if i is not None:
+                m = lens[i][0]
+                out[i] = ("turn", up(m), down(m)) if name == "turn" else ("mordent", up(m))
+    return out
+
+
+def figure_ms(lead):
+    return FIGURE_MS_SLOW if lead == "flute" else FIGURE_MS
+
+
+def figure_notes(m, fig, written_s, sounding_s, lead):
+    """A figure on main note `m` as [(start s, MIDI, length s, velocity
+    scale, cut)]: `cut` notes end early and fade. `written_s` is the note's
+    written length, `sounding_s` how long the main note would ring."""
+    t = figure_ms(lead) / 1000
+    if fig[0] == "turn":
+        _, hi, lo = fig
+        s = max(t, min(written_s / 2, written_s - 4 * t))
+        return [(0.0, m, s, 1.0, True), (s, hi, t, 0.7, True), (s + t, m, t, 0.75, True),
+                (s + 2 * t, lo, t, 0.7, True), (s + 3 * t, m, max(t, sounding_s - s - 3 * t), 0.8, False)]
+    _, hi = fig
+    return [(0.0, m, t, 1.0, True), (t, hi, t, 0.75, True), (2 * t, m, max(t, sounding_s - 2 * t), 0.85, False)]
+
+
+def _figure(buf, pos, m, fig, written_s, sounding_s, lead, vel):
+    for start, x, length, scale, cut in figure_notes(m, fig, written_s, sounding_s, lead):
+        _note(buf, pos + int(start * SR), x, lead, length, vel * scale,
+              damp_s=max(0.0, length - CUT_FADE_S) if cut else None)
 
 
 # ---------------- stems (pure numpy) ----------------
@@ -902,10 +1173,19 @@ def _render_lofi(family, layer, song, bpm, key_pc, seed=0):
                 if bar % 4 == 3:                 # a pickup into the next phrase
                     _note(buf, at(bar, 14), root + 12, "upright", 0.6, 0.5)
         else:                                    # the song's melody, sparse and swung
-            for index, m, length in song_melody(song, key_pc, seed, "lofi"):
+            mel = song_melody(song, key_pc, seed, "lofi")
+            graces = ornaments(mel, key_pc, seed, "lofi")
+            figs = figures(mel, key_pc, seed, "lofi", skip=graces)
+            for index, m, length in mel:
                 bar, step8 = divmod(index, 8)
-                _note(buf, at(bar, step8 * 2), m, fam["pluck"], max(0.8, length * beat / 2 / SR * 1.3),
-                      rng.uniform(0.75, 0.95))
+                pos, vel = at(bar, step8 * 2), rng.uniform(0.75, 0.95)
+                dur = max(0.8, length * beat / 2 / SR * 1.3)
+                if index in figs:
+                    _figure(buf, pos, m, figs[index], length * beat / 2 / SR, dur, fam["pluck"], vel)
+                else:
+                    _note(buf, pos, m, fam["pluck"], dur, vel)
+                if index in graces:
+                    _grace(buf, pos, graces[index][0], fam["pluck"], vel)
         _flush(buf)
         stereo = _circular_reverb(buf, 0.25, 2.5)
         stereo = _tone(stereo, LOFI["cutoff_hz"], LOFI["drive"])
@@ -967,9 +1247,18 @@ def _render_village(family, layer, song, bpm, key_pc, seed=0):
         wet, decay = 0.15, 1.2
     elif layer == "motion":                           # the melody
         lead = VILLAGE["lead"].get(family, "toypiano")
-        for index, m, length in song_melody(song, key_pc, seed, "village"):
+        mel = song_melody(song, key_pc, seed, "village")
+        graces = ornaments(mel, key_pc, seed, "village")
+        figs = figures(mel, key_pc, seed, "village", skip=graces)
+        for index, m, length in mel:
             dur = max(0.35, length * eighth / SR * 1.4)
-            _note(buf, at8(index), m, lead, dur, rng.uniform(0.8, 1.0))
+            pos, vel = at8(index), rng.uniform(0.8, 1.0)
+            if index in figs:
+                _figure(buf, pos, m, figs[index], length * eighth / SR, dur, lead, vel)
+            else:
+                _note(buf, pos, m, lead, dur, vel)
+            if index in graces:
+                _grace(buf, pos, graces[index][0], lead, vel)
         wet, decay = 0.25, 2.0
     elif layer == "sparkle":                          # glockenspiel twinkles in every other bar
         for bar in range(1, bars, 2):
@@ -1069,9 +1358,18 @@ def _render_cafe(family, layer, song, bpm, key_pc, seed=0):
         wet, decay = 0.2, 1.5
     elif layer == "sparkle":                          # the melody
         lead = CAFE["lead"].get(family, "vibes")
-        for index, m, length in song_melody(song, key_pc, seed, "cafe"):
+        mel = song_melody(song, key_pc, seed, "cafe")
+        graces = ornaments(mel, key_pc, seed, "cafe")
+        figs = figures(mel, key_pc, seed, "cafe", skip=graces)
+        for index, m, length in mel:
             dur = max(0.5, length * eighth / SR * 1.2)
-            _note(buf, at8(index), m, lead, dur, rng.uniform(0.8, 1.0))
+            pos, vel = at8(index), rng.uniform(0.8, 1.0)
+            if index in figs:
+                _figure(buf, pos, m, figs[index], length * eighth / SR, dur, lead, vel)
+            else:
+                _note(buf, pos, m, lead, dur, vel)
+            if index in graces:
+                _grace(buf, pos, graces[index][0], lead, vel)
         wet, decay = 0.3, 2.2
     elif _collect is not None:                        # the bank's brush kit
         for q in range(bars * 4):
