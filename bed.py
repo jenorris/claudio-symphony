@@ -417,6 +417,8 @@ BRIDGES = {"pop": ("F#m", "C#m", "D", "E"), "doo_wop": ("D", "E", "C#m", "E"),
            "canon": ("D", "C#m", "Bm", "E"), "lofi": ("D", "E", "C#m", "F#m"),
            "andalusian": ("C", "G", "Dm", "E")}
 LATENCY_FRAMES = 2 * 16384      # pipe + player buffer: how far the mixer runs ahead of the ear
+WATCHDOG_S = 0.5                # how often the watchdog checks the output device and the pipe
+WRITE_STALL_S = 3.0             # a pipe write blocked this long (normal: < 1 s) means the player is stuck
 LIMIT_CEIL = 0.8                # the shared limiter: bed plus notes never peak above this ...
 LIMIT_ATTACK = 64               # ... reaching it within this many frames ...
 LIMIT_RELEASE_S = 0.4           # ... and letting go this slowly; tanh is the last safety
@@ -1738,6 +1740,8 @@ class Bed:
         self.retry_at = 0.0
         self.device = device            # () -> default output device id, or None
         self.proc_device = None         # the device the player started on
+        self.writing_since = None       # monotonic time a pipe write began, while it blocks
+        self.switching = False          # the watchdog killed the player for a device change
 
     # ----- stems -----
 
@@ -2020,12 +2024,18 @@ class Bed:
                 self.log(f"bed: cannot start player: {e}")
                 self.retry_at = self.clock() + 30.0
                 return
+        proc = self.proc
         try:
-            self.proc.stdin.write((block * 32767).astype(np.int16).tobytes())
-        except (BrokenPipeError, OSError, ValueError):
-            self.log("bed: player died; restarting")
+            self.writing_since = time.monotonic()
+            proc.stdin.write((block * 32767).astype(np.int16).tobytes())
+        except (BrokenPipeError, OSError, ValueError, AttributeError):
+            switching, self.switching = self.switching, False
+            self.log("bed: player restarting on the new output device" if switching
+                     else "bed: player died; restarting")
             self._close()
-            self.retry_at = self.clock() + 2.0
+            self.retry_at = self.clock() + (0.0 if switching else 2.0)
+        finally:
+            self.writing_since = None
 
     def _close(self):
         if self.proc is not None:
@@ -2102,10 +2112,49 @@ class Bed:
                 continue
             self._write(block)              # blocks while the device drains: the clock
 
+    def watchdog_step(self, now=None):
+        """Unstick the mixer. When the output device changes (a dock or
+        headphones unplugged), SoX can stop reading its pipe, and the mixer
+        then blocks in _write forever, so its own device check never runs and
+        everything goes silent. From another thread: kill the player when the
+        default device changes or a write has blocked for WRITE_STALL_S; the
+        blocked write fails and the mixer starts a player on the new device.
+        Returns the reason it acted, or None."""
+        proc = self.proc
+        if proc is None:
+            return None
+        now = time.monotonic() if now is None else now
+        since = self.writing_since
+        dev = self.device()
+        reason = None
+        if dev is not None and self.proc_device is not None and dev != self.proc_device:
+            reason = f"output device changed ({self.proc_device} -> {dev})"
+        elif since is not None and now - since > WRITE_STALL_S:
+            reason = f"player stalled for {now - since:.1f} s"
+        if reason is None:
+            return None
+        self.log(f"bed: {reason}; restarting the player")
+        self.switching = True
+        try:
+            proc.kill()           # a player stuck in CoreAudio ignores SIGTERM
+        except Exception:
+            pass
+        return reason
+
+    def _watchdog_loop(self):
+        while not self.stop_flag:
+            time.sleep(WATCHDOG_S)
+            try:
+                self.watchdog_step()
+            except Exception as e:
+                self.log(f"bed: watchdog: {e}")
+
     def start(self):
         global current
         current = self
         threading.Thread(target=self._render_loop, name="claudio-bed-render",
+                         daemon=True).start()
+        threading.Thread(target=self._watchdog_loop, name="claudio-bed-watchdog",
                          daemon=True).start()
         t = threading.Thread(target=self.run, name="claudio-bed", daemon=True)
         t.start()

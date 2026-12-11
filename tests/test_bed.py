@@ -321,6 +321,53 @@ class DeviceTests(MixerBase):
         self.settle(3.0)
         self.assertEqual(len(self.procs), 1)
 
+    def _stuck_player(self):
+        """A player whose pipe stops draining, as SoX does when its device vanishes."""
+        import threading
+
+        class Stuck(FakeProc):
+            def __init__(self):
+                super().__init__()
+                self.gone = threading.Event()
+
+            def write(self, b):
+                self.gone.wait(5.0)
+                raise BrokenPipeError
+
+            def kill(self):
+                self.gone.set()
+        p = Stuck()
+        self.procs.append(p)
+        return p
+
+    def test_watchdog_unblocks_a_write_stuck_on_a_vanished_device(self):
+        import threading
+        dev = [98]
+        self.bed.device = lambda: dev[0]
+        self.bed.player = self._stuck_player
+        block = np.zeros((bed.BLOCK, 2))
+        writer = threading.Thread(target=self.bed._write, args=(block,))
+        writer.start()
+        time.sleep(0.05)
+        self.assertTrue(writer.is_alive())                    # the mixer is blocked
+        self.assertIsNone(self.bed.watchdog_step())           # same device, not stalled yet
+        dev[0] = 61                                           # unplugged from the dock
+        self.assertIn("output device changed", self.bed.watchdog_step())
+        writer.join(2.0)
+        self.assertFalse(writer.is_alive())
+        self.assertIsNone(self.bed.proc)
+        self.assertLessEqual(self.bed.retry_at, self.t[0])    # restart at once, not after a pause
+        self.bed.player = lambda: (self.procs.append(FakeProc()) or self.procs[-1])
+        self.bed._write(block)
+        self.assertEqual(self.bed.proc_device, 61)
+
+    def test_watchdog_kills_a_player_that_stalls_on_the_same_device(self):
+        self.bed.device = lambda: 98
+        self.settle(1.0)
+        self.bed.writing_since = 100.0
+        self.assertIsNone(self.bed.watchdog_step(now=100.0 + bed.WRITE_STALL_S - 0.1))
+        self.assertIn("stalled", self.bed.watchdog_step(now=100.0 + bed.WRITE_STALL_S + 0.1))
+
     def test_the_real_query_answers_on_macos(self):
         dev = bed.output_device()
         self.assertTrue(dev is None or isinstance(dev, int))
