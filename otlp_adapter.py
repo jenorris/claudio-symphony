@@ -516,9 +516,11 @@ def write_status(receiver):
 
 def _nudge(gain, seconds, step=0):
     """All sessions went quiet: swell a drone sample (see working.py). Each
-    later swell in the same quiet stretch sits a fourth lower."""
+    later swell in the same quiet stretch alternates tonic and dominant."""
     import nudge
-    nudge.play_nudge(gain, seconds, shift=0 if step % 2 == 0 else -5)   # tonic, dominant, tonic, …
+    import live
+    with live.context(event="nudge"):
+        nudge.play_nudge(gain, seconds, shift=0 if step % 2 == 0 else -5)   # tonic, dominant, tonic, …
 
 
 def make_conductor():
@@ -565,6 +567,33 @@ def _start_bed(tracker):
     return b
 
 
+CONSOLE_PORT = 8788
+
+
+def console_settings(raw):
+    c = raw.get("console") if isinstance(raw.get("console"), dict) else {}
+    try:
+        port = int(c.get("port", CONSOLE_PORT))
+    except (TypeError, ValueError):
+        port = CONSOLE_PORT
+    return {"enabled": bool(c.get("enabled", True)), "port": port}
+
+
+def _start_console(raw):
+    """The status page, score view and room visual, with their live stream,
+    served from this process (webui.py). config.json {"console": {"enabled":
+    false}} turns it off; {"port": N} moves it."""
+    s = console_settings(raw)
+    if not s["enabled"]:
+        return None
+    try:
+        import webui
+        return webui.serve_in_receiver(s["port"], log=lambda m: print(m, flush=True))
+    except Exception as e:
+        print(f"console unavailable: {e}", flush=True)
+        return None
+
+
 def _route_notes(b):
     """Play the receiver's notes on the bed's mixer (notemix.py) instead of a
     process per note: one player, one clock, one limiter. Needs SoX `play`;
@@ -602,6 +631,7 @@ def serve(port=None):
     import orchestra
     orchestra.current = orchestra.Orchestra()
     _start_bed(tracker)
+    _start_console(config_store.load())
     receiver = Receiver(cfg, event.handle_span, tracker=tracker,
                         tempo=tempo.TempoTracker(paths.STATE_DIR / "tempo.json"),
                         conductor=cond)

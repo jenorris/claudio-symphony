@@ -136,3 +136,16 @@ $("next-room").addEventListener("click", () => post("/api/room/next", {}));
 
 refresh();
 setInterval(refresh, 1000);
+
+// ---- views: #status, #score, #room ----
+function showView() {
+  const name = (location.hash || "#status").slice(1);
+  const known = ["status", "score", "room"].includes(name) ? name : "status";
+  for (const v of ["status", "score", "room"]) $(`view-${v}`).hidden = v !== known;
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.view === known));
+  document.body.classList.toggle("wide", known !== "status");
+  document.body.dataset.view = known;
+  window.dispatchEvent(new CustomEvent("viewchange", { detail: known }));
+}
+window.addEventListener("hashchange", showView);
+showView();

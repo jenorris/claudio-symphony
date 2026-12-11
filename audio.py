@@ -582,7 +582,7 @@ def play(sample_path, gain_linear, shift_semitones=0, delay_s=0.0,
             ok = False
         if ok:
             for eg, extra in _echo_taps(v, echo):
-                sink.play_note(sample_path, eg, rate, delay_s + extra)
+                sink.play_note(sample_path, eg, rate, delay_s + extra, echo=True)
             return
 
     _spawn_one(sample_path, v, rate, delay_s, tag)

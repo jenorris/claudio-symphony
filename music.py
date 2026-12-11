@@ -61,3 +61,34 @@ def expand_pcs_to_midis(pitch_classes, low=57, high=88):
 
 def mapping_event_name(event_name):
     return "PostToolUse" if event_name == "PostToolUseFailure" else event_name
+
+
+# ---------- naming (spelled for the key) ----------
+
+SHARPS = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+FLATS = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"]
+FLAT_KEYS = {5, 10, 3, 8, 1, 6}      # F, B♭, E♭, A♭, D♭, G♭ major: spell with flats
+QUALITIES = {(0, 4, 7): "", (0, 3, 7): "m", (0, 3, 6): "°", (0, 4, 8): "+",
+             (0, 5, 7): "sus4", (0, 2, 7): "sus2"}
+
+def note_name(pc, key_pc=9):
+    return (FLATS if key_pc % 12 in FLAT_KEYS else SHARPS)[pc % 12]
+
+
+def chord_name(chord, key_pc=9):
+    """bed.json's [root_pc, [pcs]] -> "F♯m". None when there is no chord."""
+    try:
+        root, pcs = int(chord[0]), [int(p) for p in chord[1]]
+    except (TypeError, ValueError, IndexError):
+        return None
+    shape = tuple(sorted({(p - root) % 12 for p in pcs}))
+    q = QUALITIES.get(shape)
+    return note_name(root, key_pc) + (q if q is not None else "")
+
+
+MAJOR_FIFTHS = {0: 0, 7: 1, 2: 2, 9: 3, 4: 4, 11: 5, 6: 6, 5: -1, 10: -2, 3: -3, 8: -4, 1: -5}
+
+
+def key_signature(tonic_pc, minor=False):
+    """Sharps (+) or flats (-) in the key signature: A major +3, A minor 0."""
+    return MAJOR_FIFTHS[((tonic_pc + 3) % 12) if minor else tonic_pc % 12]

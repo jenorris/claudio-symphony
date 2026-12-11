@@ -80,7 +80,7 @@ class RoutingTests(unittest.TestCase):
         got = []
 
         class Sink:
-            def play_note(self, path, gain, rate, delay_s):
+            def play_note(self, path, gain, rate, delay_s, echo=False):
                 got.append((round(gain, 3), rate, round(delay_s, 3)))
                 return True
         with mock.patch.object(audio, "SINK", Sink()), mock.patch.object(audio, "_spawn_one") as spawn, \
@@ -93,7 +93,7 @@ class RoutingTests(unittest.TestCase):
 
     def test_a_sample_the_mixer_cannot_play_falls_back(self):
         class Sink:
-            def play_note(self, *a):
+            def play_note(self, *a, **kw):
                 return False
         with mock.patch.object(audio, "SINK", Sink()), mock.patch.object(audio, "_spawn_one") as spawn, \
                 mock.patch.object(audio, "_muted", return_value=False):

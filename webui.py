@@ -16,7 +16,7 @@ Origins, and requires a per-start random cookie on every /api/ call.
 Run:  python3 webui.py [--port 8788] [--open]
   or: claudio web
 """
-import sys, json, time, secrets, urllib.parse
+import os, sys, json, time, secrets, urllib.parse
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
@@ -51,7 +51,12 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
-STATIC = {"status.css": "text/css; charset=utf-8", "status.js": "text/javascript; charset=utf-8"}
+STATIC = {"status.css": "text/css; charset=utf-8", "status.js": "text/javascript; charset=utf-8",
+          "live.js": "text/javascript; charset=utf-8", "score.js": "text/javascript; charset=utf-8",
+          "room.js": "text/javascript; charset=utf-8"}
+IN_RECEIVER = False                  # True when the receiver hosts this server: the live stream works
+TOKEN_FILE = STATE / "console.token"
+STREAM_PING_S = 15.0
 
 
 # ---------- helpers ----------
@@ -87,11 +92,6 @@ def clamp(x, lo, hi):
 
 # ---------- music naming ----------
 
-SHARPS = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
-FLATS = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"]
-FLAT_KEYS = {5, 10, 3, 8, 1, 6}      # F, B♭, E♭, A♭, D♭, G♭ major: spell with flats
-QUALITIES = {(0, 4, 7): "", (0, 3, 7): "m", (0, 3, 6): "°", (0, 4, 8): "+",
-             (0, 5, 7): "sus4", (0, 2, 7): "sus2"}
 SCALE_LABELS = {
     "A_major": "major (Ionian)", "A_pent": "major pentatonic", "A_lydian": "Lydian",
     "A_lydian_pent": "Lydian pentatonic", "A_dorian": "Dorian", "A_aeolian": "natural minor (Aeolian)",
@@ -99,18 +99,9 @@ SCALE_LABELS = {
     "A_hijaz": "Hijaz (Phrygian dominant)",
 }
 
-def note_name(pc, key_pc=9):
-    return (FLATS if key_pc % 12 in FLAT_KEYS else SHARPS)[pc % 12]
+note_name = music.note_name
+chord_name = music.chord_name
 
-def chord_name(chord, key_pc=9):
-    """bed.json's [root_pc, [pcs]] -> "F♯m". None when there is no chord."""
-    try:
-        root, pcs = int(chord[0]), [int(p) for p in chord[1]]
-    except (TypeError, ValueError, IndexError):
-        return None
-    shape = tuple(sorted({(p - root) % 12 for p in pcs}))
-    q = QUALITIES.get(shape)
-    return note_name(root, key_pc) + (q if q is not None else "")
 
 
 # ---------- the status document ----------
@@ -325,7 +316,15 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return False
 
+    def _path(self):
+        """The request path, with the versioned /api/v1/ prefix folded onto /api/."""
+        path = urllib.parse.urlparse(self.path).path
+        return "/api/" + path[len("/api/v1/"):] if path.startswith("/api/v1/") else path
+
     def _authorized(self):
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Bearer ") and secrets.compare_digest(auth[7:].strip(), AUTH_TOKEN):
+            return True
         try:
             value = SimpleCookie(self.headers.get("Cookie", "")).get(AUTH_COOKIE)
             return value is not None and secrets.compare_digest(value.value, AUTH_TOKEN)
@@ -347,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(403, {"error": "cross-origin requests are not allowed"})
 
     def do_GET(self):
-        path = urllib.parse.urlparse(self.path).path
+        path = self._path()
         if not self._valid_host():
             return self._send(421, {"error": "invalid Host header"})
         if path in ("/", "/index.html"):
@@ -363,13 +362,60 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error": "authorization required"})
             if path == "/api/status":
                 try:
-                    return self._send(200, status())
+                    return self._send(200, status() | {"live": IN_RECEIVER})
                 except Exception:
                     return self._send(500, {"error": "could not read state"})
+            if path == "/api/song":
+                return self._send(200, song_now())
+            if path == "/api/stream":
+                if not IN_RECEIVER:
+                    return self._send(503, {"error": "the live stream runs in the receiver: claudio otel start"})
+                return self._stream()
         return self._send(404, {"error": "not found"})
 
+    def _stream(self):
+        """Server-sent events from live.BUS until the client goes away. Opens
+        with `hello` (server time and the current song and wait list), then
+        every event as `event: <kind>` / `data: <json>`, with a ping comment
+        when idle so proxies and the browser keep the connection."""
+        import live
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "keep-alive")
+        for name, value in SECURITY_HEADERS.items():
+            self.send_header(name, value)
+        self.end_headers()
+        seq = live.BUS.last
+        try:
+            last_id = int(self.headers.get("Last-Event-ID") or 0)
+            if 0 < last_id <= seq:
+                seq = last_id
+        except ValueError:
+            pass
+
+        def send(kind, data, eid=None):
+            msg = (f"id: {eid}\n" if eid else "") + f"event: {kind}\ndata: {json.dumps(data)}\n\n"
+            self.wfile.write(msg.encode())
+            self.wfile.flush()
+        try:
+            wait = live.BUS.latest.get("wait")
+            send("hello", {"now": time.time(), "song": song_now(),
+                           "waiting": wait["waiting"] if wait else []})
+            while True:
+                events = live.BUS.since(seq, timeout=STREAM_PING_S)
+                if not events:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                    continue
+                for ev in events:
+                    seq = ev["seq"]
+                    send(ev["kind"], {k: v for k, v in ev.items() if k not in ("seq", "kind")}, seq)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+
     def do_POST(self):
-        path = urllib.parse.urlparse(self.path).path
+        path = self._path()
         if not self._valid_host():
             return self._send(421, {"error": "invalid Host header"})
         if not self._authorized():
@@ -391,6 +437,52 @@ class Handler(BaseHTTPRequestHandler):
         if out is None:
             return self._send(404, {"error": "not found"})
         return self._send(200, out)
+
+
+def song_now():
+    """The bed's song as the score view draws it, or {"playing": False}."""
+    try:
+        import bed
+        b = bed.current
+        if IN_RECEIVER and b is not None:
+            return b.song_snapshot()
+    except Exception:
+        pass
+    return {"playing": False}
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True            # streams end with the receiver
+
+
+def serve_in_receiver(port=8788, log=print):
+    """Host the console inside the receiver, so the live stream sees the
+    mixer. Writes the per-start bearer token to TOKEN_FILE (mode 600) for
+    non-browser clients. Retries the port every 30 s if something holds it."""
+    import threading
+    global IN_RECEIVER
+    IN_RECEIVER = True
+    try:
+        TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(AUTH_TOKEN)
+    except OSError as e:
+        log(f"console: cannot write token: {e}")
+
+    def run():
+        while True:
+            try:
+                srv = _Server(("127.0.0.1", int(port)), Handler)
+            except OSError as e:
+                log(f"console: port {port} busy ({e.strerror}); retrying in 30 s")
+                time.sleep(30)
+                continue
+            log(f"console on http://127.0.0.1:{srv.server_port}/")
+            srv.serve_forever()
+    t = threading.Thread(target=run, name="claudio-console", daemon=True)
+    t.start()
+    return t
 
 
 def main():

@@ -1594,10 +1594,27 @@ def cmd_status_line(args):
 
 # ---------- web UI ----------
 
+def _console_up(port):
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
 def cmd_web(args):
-    """Open the local status page (pure-stdlib server, loopback only)."""
+    """Open the console. The receiver serves it (with the live score and room
+    views); without a receiver, run a status-only server here."""
+    import otlp_adapter
     web = str(HERE / "webui.py")
-    port = "8788"; do_open = True
+    port = str(otlp_adapter.console_settings(load_config())["port"]); do_open = True
+    if "--port" not in args and otel_pid() and _console_up(port):
+        url = f"http://127.0.0.1:{port}/"
+        print(f"console → {url}")
+        if "--no-open" not in args:
+            audio.open_url(url)
+        return
     rest = []
     for i, a in enumerate(args):
         if a == "--port" and i + 1 < len(args): port = args[i + 1]

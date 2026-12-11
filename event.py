@@ -35,6 +35,7 @@ import session_names  # noqa: E402
 import rooms as rooms_mod  # noqa: E402
 import room_state  # noqa: E402  (mute, volume, key, harmony, quant: one resolver)
 import orchestra  # noqa: E402  (room mode: sessions as players in one band)
+import live  # noqa: E402  (tags notes for the console's live stream)
 PRESETS = paths.BUILTIN_PRESETS_DIR
 STATE = paths.STATE_DIR
 LOGS = paths.LOG_DIR
@@ -864,6 +865,12 @@ def handle(payload):
 
 def handle_span(span, extra_delay_s=0.0, answer_to=None):
     """Play one normalized event. Every adapter ends here."""
+    with live.context(session=session_names.slug(span.session) if span.session else None,
+                      event=spans.label(span), tool=span.tool):
+        return _handle_span(span, extra_delay_s, answer_to)
+
+
+def _handle_span(span, extra_delay_s=0.0, answer_to=None):
     event = spans.label(span)
     slot = spans.slot(span)
     tool = span.tool
@@ -896,6 +903,7 @@ def handle_span(span, extra_delay_s=0.0, answer_to=None):
         log(f"[{preset_name}] no samples yet — started a background render; silent this round")
         return
 
+    live.tag(role=role, preset=preset_name)
     log(f"[{preset_name}/{source}] event={event} tool={tool} session={session[:8]}"
         + (f" role={role}" if role else "")
         + (f" gap=+{extra_delay_s:.2f}s" if extra_delay_s else "")
@@ -1035,6 +1043,12 @@ def event_gain(event_name, cfg=None):
     return conductor.event_loudness(event_name)
 
 def play_echo(span, gain_scale):
+    with live.context(session=session_names.slug(span.session) if span.session else None,
+                      event="echo", tool=span.tool):
+        return _play_echo(span, gain_scale)
+
+
+def _play_echo(span, gain_scale):
     """Quiet replay of a session's last event while it is still working (see
     working.py). Same preset and voice as the real event, scaled down, with no
     session-record or counter side effects: an echo is not activity."""
@@ -1066,6 +1080,12 @@ PAGE_SPAN = 15          # semitones a pitched alert voice needs to carry a figur
 
 
 def play_page(span, gain_scale, waiting=1):
+    with live.context(session=session_names.slug(span.session) if span.session else None,
+                      event="page", tool=span.tool):
+        return _play_page(span, gain_scale, waiting)
+
+
+def _play_page(span, gain_scale, waiting=1):
     """Page the operator: a session is waiting on you. Plays the room's alert
     voice (the Notification mapping of the session's preset; the lead kit in
     a room) as a short rising figure over the live chord, plus a fourth note

@@ -81,6 +81,7 @@ import numpy as np
 
 import config_store
 import conductor
+import live
 import daypart
 import music
 import notemix
@@ -1660,6 +1661,21 @@ PLAYER_BUFFER = 65536          # bytes: 16384 frames, 0.37 s
 _coreaudio = []
 
 
+def note_midi(path, rate=None):
+    """The sounding pitch of a sample (its `_mNN` name, shifted by `rate`), or
+    None for unpitched samples (wood, sparkle, breath)."""
+    import re
+    m = re.search(r"_m(\d+)", str(path).rsplit("/", 1)[-1])
+    if not m:
+        return None
+    return round(int(m.group(1)) + (12 * math.log2(rate) if rate else 0.0), 2)
+
+
+def _voice_name(path):
+    parts = str(path).split("/")
+    return parts[-2] if len(parts) > 1 else None
+
+
 def output_device():
     """The default output device's CoreAudio id, or None (not macOS, or the
     query failed). SoX `play` binds to the default device when it starts and
@@ -1741,6 +1757,8 @@ class Bed:
         self.device = device            # () -> default output device id, or None
         self.proc_device = None         # the device the player started on
         self.writing_since = None       # monotonic time a pipe write began, while it blocks
+        self.live_sig = None            # the last song published to the live stream
+        self.live_bar = None            # ... and the last bar
         self.switching = False          # the watchdog killed the player for a device change
 
     # ----- stems -----
@@ -1961,14 +1979,79 @@ class Bed:
 
     # ----- notes (audio.play routes the receiver's notes here) -----
 
-    def play_note(self, path, gain, rate=None, delay_s=0.0):
+    def play_note(self, path, gain, rate=None, delay_s=0.0, echo=False):
         """Queue one note on the mixer; False if this mixer cannot play the
-        sample (the caller then spawns a player as before)."""
+        sample (the caller then spawns a player as before). Tells the live
+        stream what will sound, and when the listener hears it."""
         data = self.notes.sample(path)
         if data is None:
             return False
-        self.notes.add(data, gain, rate, self.pos + int(max(0.0, float(delay_s)) * SR))
+        start = self.pos + int(max(0.0, float(delay_s)) * SR)
+        self.notes.add(data, gain, rate, start)
+        try:
+            live.publish("note", at=round(self.heard_at(start), 3), midi=note_midi(path, rate),
+                         voice=_voice_name(path), gain=round(float(gain), 3), echo=bool(echo),
+                         **live.current())
+        except Exception:
+            pass
         return True
+
+    def heard_at(self, frame):
+        """Wall-clock time the listener hears mixer frame `frame`."""
+        return self.pos_wall + (frame - self.pos + LATENCY_FRAMES) / SR
+
+    # ----- the live stream (live.py): the song and the bar the listener hears -----
+
+    def song_snapshot(self, now=None):
+        """The song as the score view draws it: chords per bar spelled in
+        the key, the melody, the tempo and when bar 1 is heard. Melody notes
+        are (8th index 0..127, MIDI, length in 8ths); lofi swings its 8ths."""
+        now = self.clock() if now is None else now
+        pos = self.position(now, ear=True) if self.proc is not None and self.master > 0.02 else None
+        if pos is None or pos[0].song is None:
+            return {"playing": False}
+        deck = pos[0]
+        bars = len(deck.labels)
+        bar_s = deck.n / 4.0 / SR
+        heard = self.pos - LATENCY_FRAMES + (now - self.pos_wall) * SR
+        t_bar1 = now - (heard % (deck.n / 4.0 * bars)) / SR
+        scale = song_scale(deck.song)
+        minor = (self.key_pc + 4) % 12 not in scale and (self.key_pc + 3) % 12 in scale
+        spell = (self.key_pc + 3) % 12 if minor else self.key_pc
+        chords = [[{"name": music.chord_name([r, list(p)], spell), "root_pc": r, "pcs": list(p),
+                    "beat": j * 4 // len(bar)} for j, (r, p) in enumerate(bar)] for bar in deck.song]
+        melody = []
+        lay = deck.layers.get(MELODY_LAYER.get(deck.style, ""))
+        if lay is not None and lay.key is not None and lay.key[2] is not None:
+            melody = [[int(i), int(m), int(ln)] for i, m, ln in song_melody(lay.key[2], lay.key[5], lay.key[6], deck.style)]
+        return {"playing": True, "style": deck.style, "part": deck.part, "family": deck.family,
+                "bpm": deck.bpm, "bars": bars, "form": SONG_FORM if bars == 16 else None,
+                "bar_s": round(bar_s, 4), "beats_per_bar": 4, "t_bar1": round(t_bar1, 3),
+                "key": {"tonic_pc": self.key_pc, "tonic": music.note_name(self.key_pc, spell),
+                        "mode": "minor" if minor else "major",
+                        "fifths": music.key_signature(self.key_pc, minor)},
+                "chords": chords, "melody": melody, "swing": deck.style == "lofi"}
+
+    def publish_live(self, now=None):
+        """Publish a new `song` when it changes and a `bar` at each bar line."""
+        now = self.clock() if now is None else now
+        snap = self.song_snapshot(now)
+        sig = (snap.get("style"), snap.get("bpm"), repr(snap.get("chords")), repr(snap.get("melody")),
+               repr(snap.get("key")), snap.get("playing"))
+        if sig != self.live_sig:
+            self.live_sig = sig
+            live.publish("song", **snap)
+        if not snap["playing"]:
+            self.live_bar = None
+            return
+        bar = int((now - snap["t_bar1"]) // snap["bar_s"]) % snap["bars"]
+        if bar != self.live_bar:
+            self.live_bar = bar
+            loops = (now - snap["t_bar1"]) // (snap["bar_s"] * snap["bars"])
+            at = snap["t_bar1"] + (loops * snap["bars"] + bar) * snap["bar_s"]
+            live.publish("bar", bar=bar, at=round(at, 3),
+                         section=(snap["form"] or "")[bar // 4: bar // 4 + 1] or None,
+                         chord=snap["chords"][bar][0]["name"])
 
     def _tilt(self, out):
         """Temperature as timbre: split at the pivot, lift one side."""
@@ -2098,6 +2181,10 @@ class Bed:
             if tick % CONTROL_EVERY == 0:
                 active = self.control(BLOCK * CONTROL_EVERY / SR)
                 self.write_status()
+                try:
+                    self.publish_live()
+                except Exception as e:
+                    self.log(f"bed: live stream: {e}")
                 if not active:
                     self.decks.clear()
                     if not self.notes.active():

@@ -302,6 +302,32 @@ class SongClockTests(MixerBase):
         self.assertIsNone(self.bed.label_at())
 
 
+class LiveTests(MixerBase):
+    def test_song_snapshot_matches_what_the_listener_hears(self):
+        self.cfg["bed"]["style"] = "village"
+        self.cfg["progression"] = {"enabled": True, "steps": ["A", "E", "F#m", "D"], "step_s": 8, "t0": 0,
+                                   "preset": "pop"}
+        self.settle(3.0)
+        snap = self.bed.song_snapshot()
+        self.assertTrue(snap["playing"])
+        self.assertEqual((snap["bars"], snap["form"], snap["key"]["fifths"]), (16, "AABA", 3))
+        self.assertEqual([b[0]["name"] for b in snap["chords"][:4]], ["A", "E", "F♯m", "D"])
+        self.assertTrue(snap["melody"])
+        self.assertTrue(all(0 <= i < 128 and ln >= 1 for i, _, ln in snap["melody"]))
+        deck, bar, _ = self.bed.position(ear=True)
+        now = self.t[0]
+        self.assertEqual(int((now - snap["t_bar1"]) // snap["bar_s"]) % 16, bar)
+
+    def test_bar_events_are_published_once_per_bar(self):
+        import live
+        self.settle(2.0)
+        seq = live.BUS.last
+        self.bed.publish_live()
+        self.bed.publish_live()
+        bars = [e for e in live.BUS.since(seq, timeout=0) if e["kind"] == "bar"]
+        self.assertLessEqual(len(bars), 1)
+
+
 class DeviceTests(MixerBase):
     def test_a_new_default_output_device_restarts_the_player(self):
         dev = [98]

@@ -5,15 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Claudio</title>
   <link rel="stylesheet" href="/static/status.css">
+  <script src="/static/live.js" defer></script>
   <script src="/static/status.js" defer></script>
+  <script src="/static/score.js" defer></script>
+  <script src="/static/room.js" defer></script>
 </head>
 <body>
   <header>
     <h1>Claudio</h1>
+    <nav aria-label="Views">
+      <a href="#status" data-view="status">Status</a>
+      <a href="#score" data-view="score">Score</a>
+      <a href="#room" data-view="room">Room</a>
+    </nav>
     <p class="receiver"><span id="dot" class="dot"></span><span id="receiver">connecting…</span></p>
   </header>
 
-  <main>
+  <div id="view-score" class="view" hidden></div>
+  <div id="view-room" class="view" hidden></div>
+
+  <main id="view-status" class="view">
     <section class="now" aria-labelledby="now-h">
       <h2 id="now-h">Now playing</h2>
       <div class="chord-row">

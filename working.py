@@ -257,6 +257,13 @@ class WorkTracker:
             self._published = now_list
         except Exception:
             pass
+        try:
+            import live
+            import session_names
+            live.publish("wait", waiting=[{"session": session_names.slug(w["session"]), "reason": w["reason"],
+                                           "since": w["since"], "pages": w["pages"]} for w in now_list])
+        except Exception:
+            pass
 
     def tick(self):
         now = self.clock()
