@@ -345,7 +345,7 @@ Village is cozy and bouncy, in the spirit of small-town game music, but every no
 | waiting | sessions waiting on you (the pager) | motion × 0.35, bass × 0.7, pad × 0.8, so the page is heard |
 | tension | conductor (failures) | the sparkle rests; the conductor already holds the dominant chord |
 
-In lofi and village the drums (village: the shaker and woodblock) follow the same track: they enter from intensity 0.1 and reach full level by 0.4, ebb with a long quiet, and **stop while a session waits on you**, so silence in the groove means "your move". The vinyl dust never stops.
+In lofi the drums keep a **steady groove** (`BEAT_FLOOR`, 0.45 of full level, easing to 0.32 in a long quiet), swell to full level as the work picks up (intensity 0.1 to 0.4), and **stop while a session waits on you**, so silence in the groove means "your move". In village the shaker and woodblock have no floor: they enter with the work and stop the same way. The vinyl dust never stops.
 
 ### The day
 

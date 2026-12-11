@@ -233,6 +233,14 @@ class LofiTests(unittest.TestCase):
         self.assertEqual(bed.levels(0.0)["beat"], 0.0)
         self.assertGreater(bed.levels(0.0, quiet_s=3600)["dust"], 0.0)  # dust never stops
 
+    def test_lofi_keeps_a_steady_beat_that_still_stops_for_you(self):
+        floor = bed.BEAT_FLOOR["lofi"]
+        self.assertAlmostEqual(bed.levels(0.0, beat_floor=floor)["beat"], floor)
+        self.assertGreater(bed.levels(0.8, beat_floor=floor)["beat"], floor)      # swells with work
+        self.assertAlmostEqual(bed.levels(0.0, quiet_s=3600, beat_floor=floor)["beat"], floor * 0.7)
+        self.assertEqual(bed.levels(0.9, waiting=1, beat_floor=floor)["beat"], 0.0)
+        self.assertNotIn("village", bed.BEAT_FLOOR)                              # the shaker follows the work
+
     def test_lofi_stems_loop_and_swing(self):
         for layer in bed.STYLE_LAYERS["lofi"]:
             chord = None if layer in bed.CHORDLESS else A
@@ -330,6 +338,12 @@ class StyleMixerTests(MixerTests):
         (deck,) = self.bed.decks.values()
         self.assertEqual((deck.style, deck.bpm), ("lofi", 72))
         self.assertGreater(deck.layers["beat"].gain, 0.1)
+        self.sig.update(intensity=0.0, quiet_s=600.0)                          # you stop to listen
+        self.settle(30.0)
+        self.assertGreater(deck.layers["beat"].gain, 0.1)                       # the groove stays
+        self.sig.update(waiting=1)
+        self.settle(30.0)
+        self.assertLess(deck.layers["beat"].gain, 0.01)                         # until it is your move
 
     def test_switching_style_crossfades_decks(self):
         self.settle()

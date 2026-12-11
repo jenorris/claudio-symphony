@@ -178,7 +178,10 @@ def _smoothstep(e0, e1, x):
     return t * t * (3 - 2 * t)
 
 
-def levels(intensity=0.0, quiet_s=0.0, waiting=0, tense=False):
+BEAT_FLOOR = {"lofi": 0.45}     # a steady groove whenever lofi plays (0 = drums follow the work only)
+
+
+def levels(intensity=0.0, quiet_s=0.0, waiting=0, tense=False, beat_floor=0.0):
     """Target level of each layer (before LAYER_MIX) from the attention
     signals. The pad is the floor; bass, motion, the drums and sparkle
     enter as the room works harder. While a session waits on you the drums
@@ -194,7 +197,9 @@ def levels(intensity=0.0, quiet_s=0.0, waiting=0, tense=False):
         "bass": _smoothstep(0.05, 0.3, i) * ebb * (0.7 if wait else 1.0),
         "motion": _smoothstep(0.25, 0.55, i) * (0.35 if wait else 1.0),
         "sparkle": 0.0 if tense else _smoothstep(0.5, 0.85, i),
-        "beat": 0.0 if wait else _smoothstep(0.1, 0.4, i) * ebb,
+        # the drums keep `beat_floor` (eased only a little by a long quiet),
+        # swell with the work, and always stop while a session waits on you
+        "beat": 0.0 if wait else max(beat_floor * max(ebb, 0.7), _smoothstep(0.1, 0.4, i) * ebb),
         "dust": 0.5 * max(ebb, 0.6),
     }
 
@@ -775,7 +780,12 @@ class Bed:
                         lay.stem, lay.key = stem, key
                         lay.xf_len = max(1, int(CHORD_XF_S[name] * SR))
                         lay.xf = lay.xf_len if lay.prev is not None else 0
-                target = self.levels[name] * LAYER_MIX[name]
+                level = self.levels[name]
+                if name == "beat" and BEAT_FLOOR.get(deck.style):
+                    level = levels(sig.get("intensity", 0.0), sig.get("quiet_s", 0.0),
+                                   sig.get("waiting", 0), sig.get("tense", False),
+                                   BEAT_FLOOR[deck.style])["beat"]
+                target = level * LAYER_MIX[name]
                 lay.gain = _ramp(lay.gain, target, dt, TAU_UP_S, TAU_DOWN_S)
         return True
 
