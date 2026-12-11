@@ -59,6 +59,20 @@ class MidiFileTests(unittest.TestCase):
         self.assertEqual(max(v for *_, v in ons), 120)                  # loudest note scaled to 120
         self.assertEqual(min(v for *_, v in ons), 75)                   # accents keep their ratio
 
+    def test_every_pitched_channel_is_fine_tuned_to_a432(self):
+        smf = soundfont.midi_file([(0, 60, 0.5, 0.5, "nylon"), (0, 64, 0.5, 0.5, "vibes"),
+                                   (0, 0, 0.2, 0.6, "side_stick")], 44100)
+        _, evs = parse(smf)
+        cc = {}
+        for _, st, num, val in evs:
+            if st & 0xF0 == 0xB0:
+                cc.setdefault(st & 0x0F, []).append((num, val))
+        value = 8192 + round(soundfont.TUNE_CENTS / 100 * 8192)
+        for ch in (0, 1):
+            self.assertEqual(cc[ch][:4], [(101, 0), (100, 1), (6, value >> 7), (38, value & 0x7F)])
+        self.assertNotIn(9, cc)                                         # drums are untuned
+        self.assertAlmostEqual(soundfont.TUNE_CENTS, -31.77, places=2)
+
     def test_unknown_kinds_are_skipped_not_fatal(self):
         progs, evs = parse(soundfont.midi_file([(0, 60, 0.5, 1.0, "kazoo")], 44100))
         self.assertEqual(progs[0], 0)

@@ -478,6 +478,8 @@ It is on whenever it is installed (`claudio bed soundfont off` returns to the bu
 
 The drums come from the bank's kits too, one kit per style, playing the same patterns: cafe the Brush kit (taps, swirls, a cross-stick on the clave), lofi the Jazz kit (kick, snare, hats with ghost notes, under the lofi low-pass and saturation, so it sounds like a dusty sampled kit), village Standard 1's shaker and wood block. The vinyl dust and the weather stay built in.
 
+**Tuning.** The app is tuned to A = 432 Hz (`synth.A4`); General MIDI banks play at 440, 31.8 cents sharp, enough to sound sour against the notes. Every pitched channel gets a master fine-tune (RPN 1) of −31.8 cents (`soundfont.TUNE_CENTS`). Measured at A4 afterwards: electric piano +0.7, vibraphone −0.6, nylon +2.7, flute +3.4 cents (slow strings read −11.5, the ensemble sample's own spread; it read 11 cents flat of 440 before too).
+
 **Seamless loops from a sampler.** The notes are written three times round; the middle pass is the loop, so tails ring in from the first pass and pickups lean in from the third. FluidSynth places events on 64-sample blocks, so each pass lands a few dozen frames differently (inaudible, but it broke a hard seam in the spike): the loop head is crossfaded over 50 ms from the take that really follows the loop end.
 
 **Level.** Sampled instruments carry less energy per peak than the additive ones, so `SOUNDFONT_TRIM` lifts village (1.17), cafe (1.55) and ambient (1.32) back to the additive level; lofi and pulse already matched. `SOUNDFONT_LAYER_TRIM` keeps the drums where the built-in ones were balanced: the Jazz kit stem is 2.4 dB denser than the built-in lofi drums (× 0.76), the bank's shaker 3.2 dB thinner (× 1.44).
