@@ -1,15 +1,11 @@
 import tests  # noqa: F401  (first: isolates CLAUDIO_HOME before any app import)
 import http.client
 import json
-import shutil
-import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest import mock
 
 import webui
-import preset_store
 
 HERE = Path(__file__).resolve().parent.parent
 
@@ -23,12 +19,25 @@ class SafePathTests(unittest.TestCase):
         self.assertIsNone(webui.preset_path("../../tmp"))
         self.assertIsNone(webui.load_preset("../../tmp"))
 
-    def test_persisted_html_fields_are_escaped(self):
-        source = (HERE / "web" / "app.js").read_text()
-        self.assertIn("esc(s.cwd || s.id)", source)
-        self.assertIn("esc(s.base)", source)
-        self.assertIn("esc(r.pattern)", source)
-        self.assertIn("esc(p.description || '')", source)
+    def test_page_script_never_writes_html(self):
+        source = (HERE / "web" / "status.js").read_text()
+        self.assertNotIn("innerHTML", source)
+        self.assertNotIn("insertAdjacentHTML", source)
+
+
+class ChordNameTests(unittest.TestCase):
+    def test_triads_are_named_by_quality(self):
+        self.assertEqual(webui.chord_name([9, [9, 1, 4]]), "A")
+        self.assertEqual(webui.chord_name([6, [1, 6, 9]]), "F♯m")
+        self.assertEqual(webui.chord_name([11, [11, 2, 5]]), "B°")
+
+    def test_flat_keys_spell_with_flats(self):
+        self.assertEqual(webui.chord_name([10, [10, 2, 5]], key_pc=5), "B♭")
+        self.assertEqual(webui.chord_name([10, [10, 2, 5]], key_pc=9), "A♯")
+
+    def test_missing_chord_is_none(self):
+        self.assertIsNone(webui.chord_name(None))
+        self.assertIsNone(webui.chord_name([]))
 
 
 class WebHTTPTests(unittest.TestCase):
@@ -60,143 +69,90 @@ class WebHTTPTests(unittest.TestCase):
         return headers["Set-Cookie"].split(";", 1)[0]
 
     def json_headers(self, cookie):
-        return {
-            "Cookie": cookie, "Content-Type": "application/json",
-            "Origin": f"http://127.0.0.1:{self.port}",
-        }
+        return {"Cookie": cookie, "Content-Type": "application/json",
+                "Origin": f"http://127.0.0.1:{self.port}"}
+
+    def post(self, path, body, cookie):
+        return self.request("POST", path, json.dumps(body), self.json_headers(cookie))
 
     def test_root_sets_strict_cookie_and_security_headers(self):
-        status, headers, _ = self.request("GET", "/")
+        status, headers, body = self.request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn("HttpOnly", headers["Set-Cookie"])
         self.assertIn("SameSite=Strict", headers["Set-Cookie"])
-        self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
-        self.assertNotIn("script-src 'self' 'unsafe-inline'", headers["Content-Security-Policy"])
+        self.assertIn("default-src 'self'", headers["Content-Security-Policy"])
+        self.assertEqual(headers["X-Frame-Options"], "DENY")
+        self.assertIn(b"Now playing", body)
 
-    def test_root_serves_lite_and_full_console_moves(self):
-        status, headers, body = self.request("GET", "/")
-        self.assertEqual(status, 200)
-        self.assertIn(b"/static/lite.js", body)
-        self.assertIn("HttpOnly", headers["Set-Cookie"])
-        status, headers, body = self.request("GET", "/full")
-        self.assertEqual(status, 200)
-        self.assertIn(b"/static/app.js", body)
-        self.assertIn("HttpOnly", headers["Set-Cookie"])
+    def test_page_loads_no_external_assets(self):
+        _, headers, body = self.request("GET", "/")
+        self.assertNotIn(b"https://", body)
+        self.assertNotIn(b"<script>", body)
+        self.assertNotIn("https:", headers["Content-Security-Policy"])
 
-    def test_lite_page_has_no_inline_script_or_external_assets(self):
-        html = (HERE / "web" / "lite.html").read_text()
-        self.assertNotRegex(html, r"<script>(?!</script>)")
-        self.assertNotIn("https://", html)
-        self.assertNotIn("innerHTML", (HERE / "web" / "lite.js").read_text())
-
-    def test_static_traversal_is_rejected(self):
-        for path in ("/static/../event.py", "/static/%2e%2e/event.py"):
-            status, _, body = self.request("GET", path)
-            self.assertEqual(status, 404, body)
-
-    def test_valid_static_asset_is_served(self):
-        status, _, body = self.request("GET", "/static/app.js")
-        self.assertEqual(status, 200)
-        self.assertIn(b"Claudio Symphony", body)
+    def test_only_known_static_files_are_served(self):
+        self.assertEqual(self.request("GET", "/static/status.js")[0], 200)
+        self.assertEqual(self.request("GET", "/static/status.html")[0], 404)
+        self.assertEqual(self.request("GET", "/static/../webui.py")[0], 404)
+        self.assertEqual(self.request("GET", "/static/%2e%2e/webui.py")[0], 404)
 
     def test_api_requires_authentication(self):
-        status, _, _ = self.request("GET", "/api/state")
-        self.assertEqual(status, 403)
+        self.assertEqual(self.request("GET", "/api/status")[0], 403)
+        self.assertEqual(self.request("POST", "/api/sound", "{}", {"Content-Type": "application/json"})[0], 403)
 
     def test_host_header_must_be_loopback(self):
-        status, _, _ = self.request("GET", "/", headers={"Host": "attacker.example"})
+        status, _, _ = self.request("GET", "/", headers={"Host": f"evil.example:{self.port}"})
         self.assertEqual(status, 421)
 
     def test_plain_text_post_is_rejected(self):
         cookie = self.auth_cookie()
-        status, _, _ = self.request("POST", "/api/mute", '{"muted":true}', {
-            "Cookie": cookie, "Content-Type": "text/plain",
-            "Origin": f"http://127.0.0.1:{self.port}",
-        })
-        self.assertEqual(status, 415)
+        headers = self.json_headers(cookie) | {"Content-Type": "text/plain"}
+        self.assertEqual(self.request("POST", "/api/sound", '{"on": false}', headers)[0], 415)
 
     def test_cross_origin_post_is_rejected(self):
         cookie = self.auth_cookie()
-        status, _, _ = self.request("POST", "/api/mute", '{"muted":true}', {
-            "Cookie": cookie, "Content-Type": "application/json",
-            "Origin": "https://attacker.example",
-        })
-        self.assertEqual(status, 403)
+        headers = self.json_headers(cookie) | {"Origin": "http://evil.example"}
+        self.assertEqual(self.request("POST", "/api/sound", '{"on": false}', headers)[0], 403)
 
     def test_oversized_json_body_is_rejected_before_reading(self):
         cookie = self.auth_cookie()
-        status, _, _ = self.request("POST", "/api/mute", b"", {
-            "Cookie": cookie, "Content-Type": "application/json",
-            "Content-Length": str(webui.MAX_JSON_BODY + 1),
-            "Origin": f"http://127.0.0.1:{self.port}",
-        })
-        self.assertEqual(status, 413)
+        headers = self.json_headers(cookie) | {"Content-Length": str(webui.MAX_JSON_BODY + 1)}
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        conn.putrequest("POST", "/api/sound")
+        for k, v in headers.items():
+            conn.putheader(k, v)
+        conn.endheaders()
+        self.assertEqual(conn.getresponse().status, 413)
+        conn.close()
 
-    def test_authenticated_same_origin_post_succeeds(self):
+    def test_status_document_has_the_documented_shape(self):
         cookie = self.auth_cookie()
-        with tempfile.TemporaryDirectory() as td, \
-             mock.patch.object(webui, "CONFIG", Path(td) / "config.json"):
-            status, _, body = self.request("POST", "/api/mute", '{"muted":true}', {
-                "Cookie": cookie, "Content-Type": "application/json",
-                "Origin": f"http://127.0.0.1:{self.port}",
-            })
-            self.assertEqual(status, 200, body)
-            self.assertTrue(json.loads(body)["muted"])
-            self.assertTrue(json.loads(webui.CONFIG.read_text())["muted"])
+        status, _, body = self.request("GET", "/api/status", headers={"Cookie": cookie})
+        self.assertEqual(status, 200)
+        doc = json.loads(body)
+        for key in ("sound", "receiver", "key", "progression", "bed", "weather", "sessions", "waiting"):
+            self.assertIn(key, doc)
+        self.assertIn("auto", doc["bed"]["styles"])
 
-    def test_preset_import_export_and_history_are_authenticated(self):
+    def test_controls_write_config(self):
         cookie = self.auth_cookie()
-        name = "web-import-test"
-        try:
-            preset = dict(preset_store.load("meadow"))
-            preset["name"] = name
-            preset["description"] = "web import one"
-            body = json.dumps({"name": name, "preset": preset})
-            status, _, data = self.request(
-                "POST", "/api/preset/import", body, self.json_headers(cookie)
-            )
-            self.assertEqual(status, 200, data)
-            self.assertTrue(json.loads(data)["ok"])
+        self.assertEqual(self.post("/api/sound", {"on": False}, cookie)[0], 200)
+        self.assertTrue(json.loads(webui.CONFIG.read_text())["muted"])
+        self.assertEqual(self.post("/api/sound", {"on": True}, cookie)[0], 200)
+        self.assertEqual(self.post("/api/volume", {"volume": 7}, cookie)[0], 200)
+        self.assertEqual(json.loads(webui.CONFIG.read_text())["master_gain"], 1.0)
+        self.assertEqual(self.post("/api/bed", {"style": "lofi", "enabled": True}, cookie)[0], 200)
+        bed = json.loads(webui.CONFIG.read_text())["bed"]
+        self.assertEqual((bed["style"], bed["enabled"]), ("lofi", True))
+        self.assertEqual(self.post("/api/weather", {"enabled": False}, cookie)[0], 200)
 
-            preset["description"] = "web import two"
-            status, _, _ = self.request(
-                "POST", "/api/preset/import",
-                json.dumps({"name": name, "preset": preset}), self.json_headers(cookie),
-            )
-            self.assertEqual(status, 200)
-
-            status, _, data = self.request(
-                "GET", f"/api/preset/export?name={name}", headers={"Cookie": cookie}
-            )
-            exported = json.loads(data)
-            self.assertEqual(status, 200)
-            self.assertEqual(exported["preset"]["description"], "web import two")
-
-            status, _, data = self.request(
-                "GET", f"/api/preset/history?name={name}", headers={"Cookie": cookie}
-            )
-            self.assertEqual(status, 200)
-            self.assertGreaterEqual(len(json.loads(data)["history"]), 1)
-        finally:
-            shutil.rmtree(preset_store.user_dir(name), ignore_errors=True)
-            shutil.rmtree(preset_store._history_dir(name), ignore_errors=True)
-
-    def test_import_rejects_future_schema_and_cache_limit_is_bounded(self):
+    def test_bad_values_are_400_not_500(self):
         cookie = self.auth_cookie()
-        preset = dict(preset_store.load("meadow"))
-        preset["schema_version"] = 999
-        status, _, _ = self.request(
-            "POST", "/api/preset/import",
-            json.dumps({"name": "future-test", "preset": preset}), self.json_headers(cookie),
-        )
-        self.assertEqual(status, 400)
-        status, _, data = self.request("GET", "/api/cache", headers={"Cookie": cookie})
-        self.assertEqual(status, 200, data)
-        self.assertIn("total_bytes", json.loads(data))
-        status, _, _ = self.request(
-            "POST", "/api/cache/limit", '{"mb":1}', self.json_headers(cookie)
-        )
-        self.assertEqual(status, 400)
+        self.assertEqual(self.post("/api/bed", {"style": "polka"}, cookie)[0], 400)
+        self.assertEqual(self.post("/api/bed", {}, cookie)[0], 400)
+        self.assertEqual(self.post("/api/volume", {"volume": "loud"}, cookie)[0], 400)
+        self.assertEqual(self.post("/api/volume", {}, cookie)[0], 400)
+        self.assertEqual(self.post("/api/nope", {}, cookie)[0], 404)
 
 
 if __name__ == "__main__":
