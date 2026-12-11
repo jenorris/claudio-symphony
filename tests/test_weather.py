@@ -159,7 +159,7 @@ class FakeWeather:
         return dict(self.now)
 
 
-class WeatherMixerTests(test_bed.MixerTests):
+class WeatherMixerTests(test_bed.MixerBase):
     def setUp(self):
         super().setUp()
         self.wx = FakeWeather()

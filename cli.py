@@ -99,6 +99,9 @@ Backing bed — an always-playing track that follows the work (needs SoX `play`)
   bed style <name>                 ambient, lofi, village, pulse, cafe, or auto (village
                                    mornings, cafe at midday, ambient afternoons, lofi
                                    evenings and nights; pulse takes over after 20 busy minutes)
+  bed soundfont fetch              Real instruments: download the GeneralUser GS bank (32 MB;
+                                   needs FluidSynth: brew install fluidsynth)
+  bed soundfont on|off             Use the bank when installed (default on), or the built-in synth
   bed status                       What it plays: chord, families and day blend, layer levels
 
 Daylight — the day parts follow the sun (computed locally; nothing leaves the machine)
@@ -1248,6 +1251,30 @@ def cmd_bed(args):
         config_store.update(lambda c: c.setdefault("bed", {}).update(gain=g))
         print(f"bed gain {g}")
         return
+    if sub == "soundfont":
+        import soundfont
+        act = args[1] if len(args) > 1 else "status"
+        if act in ("on", "off"):
+            config_store.update(lambda c: c.setdefault("bed", {}).update(soundfont=act == "on"))
+            print(f"bed soundfont {act}" + ("" if act == "off" or soundfont.available()
+                                            else "  (not installed yet: claudio bed soundfont fetch)"))
+            return
+        if act == "fetch":
+            if not soundfont.binary():
+                print("FluidSynth is not installed: brew install fluidsynth"); return
+            print(f"downloading GeneralUser GS (about 32 MB) from {soundfont.BANK_URL}")
+            try:
+                path = soundfont.fetch()
+            except Exception as e:
+                print(f"download failed: {e}"); return
+            print(f"installed: {path}")
+            return
+        on = bed_mod.settings().get("soundfont", True)
+        print(f"soundfont: {'on' if on else 'off'}  fluidsynth {soundfont.binary() or 'missing'}"
+              f"  bank {soundfont.BANK if soundfont.BANK.exists() else 'missing'}")
+        if soundfont.last_error:
+            print(f"last fallback: {soundfont.last_error}")
+        return
     if sub == "style" and len(args) > 1:
         if args[1] not in bed_mod.STYLES:
             print("usage: claudio bed style ambient|lofi|village|pulse|cafe|auto"); return
@@ -1255,11 +1282,12 @@ def cmd_bed(args):
         print(f"bed style {args[1]}")
         return
     if sub != "status":
-        print("usage: claudio bed on|off|gain <0..1>|style <name>|status"); return
+        print("usage: claudio bed on|off|gain <0..1>|style <name>|soundfont [on|off|fetch]|status"); return
     s = bed_mod.settings()
     st = bed_mod.status()
     print(f"bed:      {'on' if s['enabled'] else 'off'}  gain {s['gain']}  style {s['style']}"
-          f"  {'playing' if st.get('playing') else 'not playing'}")
+          f"  {'playing' if st.get('playing') else 'not playing'}"
+          f"  instruments {'soundfont' if st.get('soundfont') else 'built-in'}")
     f = st.get("focus") or {}
     if s["style"] == "auto":
         if f.get("focus"):
@@ -1267,6 +1295,11 @@ def cmd_bed(args):
         elif f.get("busy_since"):
             mins = (time.time() - f["busy_since"]) / 60
             print(f"focus:    busy for {mins:.0f} min (pulse after 20)")
+    song = st.get("song")
+    if song:
+        secs = song.get("sections") or []
+        print(f"song:     bar {song['bar']}/{song['bars']} ({song['section']})"
+              + (f"  A: {secs[0]}  B: {secs[2]}" if len(secs) == 4 else f"  {' | '.join(secs)}"))
     if st.get("chord"):
         root, pcs = st["chord"]
         print(f"chord:    root pc {root}  pcs {pcs}")

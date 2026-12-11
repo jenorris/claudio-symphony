@@ -265,16 +265,47 @@ flowchart LR
     M --> P["One SoX player"]
 ```
 
+### The song
+
+The bed plays a **16-bar song in AABA form**, and the loop is the whole song, so the harmony moves inside it the way a game's area theme does. A is the day's progression, one chord per bar (two per bar for the eight-chord canon); B is a bridge that contrasts and turns back toward the tonic:
+
+| Progression | A (bars 1–4, 5–8, 13–16) | B (bars 9–12) |
+|---|---|---|
+| pop | A · E · F♯m · D | D · E · C♯m · F♯m |
+| doo-wop | A · F♯m · D · E | D · E · C♯m · E |
+| lofi | Bm · E · A · F♯m | D · C♯m · Bm · E |
+| canon | A E · F♯m C♯m · D A · D E | D · C♯m · Bm · E |
+| andalusian | Am · G · F · E | F · G · Am · E |
+
+| Style | Progressions (the day of the year picks one) |
+|---|---|
+| lofi | lofi |
+| cafe | lofi, doo-wop |
+| village | pop, doo-wop, canon |
+| ambient, pulse | the day part's (`daypart.PROFILES`) |
+
+A progression you hold yourself (`claudio chords …`) becomes A, with its bridge. Everything sounds in the room key, so a key change re-renders the song a few steps up or down. While the conductor holds the dominant (or lands on the tonic), the bed crossfades to four bars of that chord and back.
+
+**The notes follow the bed's bar lines.** While the bed plays, `room_state.chord` takes the chord from the bed's own clock (`Bed.label_at`), allowing for the 0.74 s the mixer runs ahead of the speakers. Every voice note, harmony and page lands in the bar it sounds in. When the bed is off or muted, the conductor's timed progression takes over as before.
+
+**The melody is a song too** (`song_melody`, in village, cafe and lofi). Each A phrase states a one-bar motif, repeats it a step lower over the next chord, moves freely for a bar, and cadences: the first A ends open (on the chord's 3rd or 5th), the second closed (on the tonic or the chord root). B is sparser and higher. The last A repeats the second. Strong beats land on chord tones. The melody is seeded by the date, the part, the style and the family, so **a day part plays the same tune all day**: you hear it each time the part comes round, and learn it.
+
+| Style | Melody rhythm | Pitches |
+|---|---|---|
+| village | bouncy 8th-note cells | the key's major pentatonic, MIDI 67–86 |
+| cafe | syncopated, off the beat | each bar's colour tones (3rd, 5th, 7th, 9th), MIDI 69–88 |
+| lofi | sparse, two or three notes a bar | each bar's chord tones and 9th, MIDI 64–81 |
+
 ### Layers
 
-Each family renders four seamless loops for the live chord. A loop is 4 bars (16 beats) at the day part's bed tempo:
+Each family renders four seamless layers for the song. Their unit is 4 bars (16 beats) at the day part's bed tempo; a song is four of them:
 
 | Layer | What it plays | Register (MIDI) |
 |---|---|---|
 | pad | the chord, sustained, with a slow swell; always on | root 48–59, upper voices 55–66 |
-| bass | the root on each bar, the fifth answering on bars 2 and 4 | 36–54 |
-| motion | an up-and-down arpeggio of chord tones in the family's instrument | 57–79 |
-| sparkle | five high chord tones per loop with a three-tap echo | 76–93 |
+| bass | the root on each bar, the fifth answering on every other bar | 36–54 |
+| motion | an up-and-down arpeggio of each bar's chord tones in the family's instrument | 57–79 |
+| sparkle | five high chord tones per four bars, with a three-tap echo | 76–93 |
 
 | Family | Motion instrument | Note every | Pad brightness | Reverb |
 |---|---|---|---|---|
@@ -285,7 +316,7 @@ Each family renders four seamless loops for the live chord. A loop is 4 bars (16
 | air | flute | half | 0.30 | 0.45 |
 | sparse | sine | half | 0.25 | 0.50 |
 
-**Why the loops are seamless.** Every pad partial and LFO is tuned to a whole number of cycles per loop (the pitch error is under 0.05 Hz). Note tails wrap into the loop head, and the reverb is a circular convolution, so its tail wraps too. All layers of a deck share one sample clock, so a chord change crossfades (pad 2.5 s, bass 0.4 s, motion 0.25 s, sparkle 1.5 s) without losing the beat.
+**Why the loops are seamless.** Held chords are segments that fade in over 0.3 s and ring 1.2 s past their bar, so each change is a soft voice-leading blur. LFOs are tuned to a whole number of cycles per loop. Note tails wrap into the loop head, and the reverb is a circular convolution, so its tail wraps too. All layers of a deck share one sample clock, and each stem wraps at its own length (four or sixteen bars), so the drums and the song stay locked. A new song (a key change, a hold) crossfades (pad 2.5 s, bass 0.4 s, motion 0.25 s, sparkle 1.5 s) without losing the beat.
 
 ### Styles
 
@@ -305,8 +336,8 @@ Lofi keeps the same harmony and attention track, with different layers:
 | Layer | What it plays |
 |---|---|
 | pad | Rhodes comping: the chord on beat 1 of each bar and a pushed hit on the "and" of 3 (or of 2 on bars 2 and 4), in rootless jazz voicings |
-| bass | an upright: the root on 1, the fifth on the "and" of 3 every other bar, an octave pickup at the end of the loop |
-| motion | a sparse call-and-response melody (three notes in bars 2 and 4) on chord tones and the 9th, in the family's instrument |
+| bass | an upright: the root on 1, the fifth on the "and" of 3 every other bar, an octave pickup into each phrase |
+| motion | the song's melody, sparse (two or three notes a bar), in the family's instrument |
 | beat | boom-bap drums: kick on 1 and the "and" of 3, snare on 2 and 4, 8th-note hats with ghost 16ths, a fill in the last bar |
 | dust | vinyl crackle and tape hiss, the same under every chord |
 
@@ -325,7 +356,7 @@ Village is cozy and bouncy, in the spirit of small-town game music, but every no
 |---|---|
 | bass | "oom": pizzicato root on beat 1 and fifth on beat 3 of every bar |
 | pad | "pah": a pizzicato chord on beats 2 and 4 |
-| motion | a hummable melody: a one-bar phrase, its echo with a new ending, a contrasting bar, and a landing on the chord root; major pentatonic in the key (MIDI 67–88), chord tones on the strong beats |
+| motion | the song's melody: hummable, bouncy, on the key's major pentatonic (MIDI 67–86), chord tones on the strong beats |
 | sparkle | two glockenspiel notes in bars 2 and 4 |
 | beat | a soft shaker on 8ths (off-beats accented, the "ch-CHK" bounce) and a woodblock on 2 and 4 |
 
@@ -341,16 +372,16 @@ Pulse is minimalist music for deep focus, in the tradition of phase music: no tu
 | Layer | What it plays |
 |---|---|
 | motion | the cell: 10 notes in 16 sixteenths, always on the downbeat, on marimba, panned left |
-| phase | the twin: the same cell on the family's instrument (vibraphone for bells and keys, harp for strings, flute for air, an octave-up marimba for wood, sine for sparse), panned right, drifting live |
+| phase | the twin: the same rhythm on the family's instrument (vibraphone for bells and keys, harp for strings, flute for air, an octave-up marimba for wood, sine for sparse), panned right, drifting live. It plays the key's major pentatonic rather than the chord: it runs up to 15 16ths ahead, across the bar line, and the pentatonic sits over every chord of the key |
 | pad | the chord pulsing in 8th notes, breathing louder and softer over 2 bars |
 | bass | one long swelling root note per 2 bars |
 
 | Pulse setting (`bed.PULSE`) | Value |
 |---|---|
 | Tempo | morning 104, midday 108, afternoon 104, evening 96, night 92 bpm |
-| The cell | its rhythm is fixed per family, so the phasing keeps its shape when the chord changes; its five pitches are the chord tones plus the 9th and 6th, MIDI 64–79 |
+| The cell | its rhythm is fixed per family, so the phasing keeps its shape when the chord changes; its five pitches are each bar's chord tones plus the 9th and 6th, MIDI 64–79 |
 | Phasing | the twin holds each offset for 3 loops (about 28 s), then crossfades to the next 16th over 1 loop; after 16 steps (about 10 minutes) it is back in unison. The offsets are whole 16ths, read at integer positions, so the pitch never bends |
-| Level | trim 0.8: it measured 1.7 dB hotter than ambient, and focus music should sit just under the rest |
+| Level | trim 1.1: with a bass swell per chord it measured 2.6 dB under ambient (it was 1.7 dB over with one bass note per two bars, trim 0.8) |
 
 Cafe is bossa nova, the sound of a coffee shop at lunch: straight 8ths (bossa is not swung), jazz colour in every chord, and a groove carried by the guitar rather than the drums.
 
@@ -359,7 +390,7 @@ Cafe is bossa nova, the sound of a coffee shop at lunch: straight 8ths (bossa is
 | motion | a nylon-string guitar comping the bossa clave (8ths 1, 4, 7 of the first bar, 3 and 5 of the second), each chord a quick low-to-high roll of the rootless 3rd, 5th, 7th and 9th (`lofi_chord`), damped after a third of a second; panned left |
 | bass | an upright on root and fifth, with the bossa pickups: root on 1, fifth on the "and" of 2 and on 3, root on the "and" of 4 |
 | pad | the 7th chord held softly under everything, with the root below |
-| sparkle | the melody: two phrases of four long, syncopated notes that mostly step down through the chord's colour tones; the first breathes before the second, which lands on the 9th or the 3rd. Vibraphone for wood, bells and sparse, flute for air and strings, Rhodes for keys |
+| sparkle | the song's melody: long, syncopated notes through each bar's colour tones. Vibraphone for wood, bells and sparse, flute for air and strings, Rhodes for keys |
 | beat | brushes on every beat (sharper on 2 and 4) and a cross-stick rim click on the clave |
 
 | Cafe setting (`bed.CAFE`) | Value |
@@ -424,6 +455,33 @@ Rain and snow sit over every style and both decks of a day blend (one of each, n
 
 Offline, with no location, or with an answer more than three hours old, the mood is neutral and the bed plays as it would without weather. `claudio weather` shows the conditions, the mood, and what the bed is hearing now; `claudio weather check` fetches at once.
 
+### Real instruments (SoundFont)
+
+The bed decides every note itself; `soundfont.py` only changes how a note sounds. With FluidSynth and the bank installed, each layer's notes go through a General MIDI SoundFont (GeneralUser GS by S. Christian Collins, free for any use) instead of the built-in additive instruments. FluidSynth renders dry; the bed's own room, tone, pan and levels apply as before, and so do the song clock, the attention track and the key.
+
+```bash
+brew install fluidsynth
+claudio bed soundfont fetch      # GeneralUser GS, 32 MB, to the Claudio data folder
+```
+
+It is on whenever it is installed (`claudio bed soundfont off` returns to the built-in synth). If FluidSynth fails on a render, that layer plays on the built-in instruments, and `claudio bed soundfont` shows why.
+
+| Bed instrument | General MIDI | Bed instrument | General MIDI |
+|---|---|---|---|
+| ep (Rhodes) | Electric Piano 1 | nylon | Nylon Guitar |
+| vibes | Vibraphone | upright, bass | Acoustic Bass |
+| marimba | Marimba | pizz | Pizzicato Strings |
+| harp | Harp | glock | Glockenspiel |
+| flute | Flute | toy piano, bell | Celesta |
+| pad (ambient) | Warm Pad | pad (cafe) | Slow Strings |
+| sine (sparse) | New Age pad | pulse bass | Contrabass |
+
+Percussion stays built in (the lofi boom-bap, village shaker and woodblock, vinyl dust and weather), except cafe, whose brushes and cross-stick come from the bank's brush kit.
+
+**Seamless loops from a sampler.** The notes are written three times round; the middle pass is the loop, so tails ring in from the first pass and pickups lean in from the third. FluidSynth places events on 64-sample blocks, so each pass lands a few dozen frames differently (inaudible, but it broke a hard seam in the spike): the loop head is crossfaded over 50 ms from the take that really follows the loop end.
+
+**Level.** Sampled instruments carry less energy per peak than the additive ones, so `SOUNDFONT_TRIM` lifts village (1.17), cafe (1.55) and ambient (1.32) back to the additive level; lofi and pulse already matched.
+
 ### Level and gating
 
 The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it out in about half a second and then closes the player. One SoX `play` process reads 16-bit stereo PCM from the mixer. If it dies, the mixer restarts it after 2 s; if it cannot start, the mixer retries every 30 s. Stems render on a separate thread (about 0.3 s for all four layers of a family), and the last 20 are cached as float16 (about 2.4 MB each).
@@ -461,6 +519,11 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 | Pulse before the trim, gain 0.6 | busy −22.0 against ambient's −23.7 |
 | Pulse with the trim (0.8) | calm −34.3, working −26.8, busy −23.9, waiting −28.1, long quiet −34.3 |
 | Pulse render time, all four layers of one family | 0.55–0.58 s |
+| Song render time per layer (16 bars) | village 0.1–0.24 s, cafe 0.1–0.37 s, pulse 0.6–0.8 s, ambient 0.8–1.3 s, lofi 1.5–1.7 s; loops of 30–49 s |
+| SoundFont render time per layer, 16-bar song | 0.9–2.6 s (fluidsynth, three passes, dry) |
+| SoundFont loop seams | at or below the neighbouring step on every layer of every style |
+| SoundFont busy level, gain 0.6 | before trims: village −25.6, cafe −28.0, ambient −26.6, lofi −24.4, pulse −24.3; after: −24.2 to −24.4 |
+| Busy level with songs, gain 0.6 | ambient −24.2, cafe −24.2, village −24.6; lofi −25.2 and pulse −26.8 before their new trims (1.12 and 1.1), −24.2 and −24.1 after |
 | Cafe render time, all five layers of one family | 0.02–0.06 s each |
 | Cafe, midday, gain 0.6 | calm −32.5, working −25.6, busy −23.4, waiting −26.7, long quiet −32.4 dBFS RMS; ambient busy at midday is −23.5 |
 | Cafe guitar before `_room` | no distinct attacks: the unnormalised reverb tail swamped the plucks (a test of attacks on the clave failed) |
@@ -591,7 +654,8 @@ Net: about +6 dB on turns and alerts, and +8 to +10 dB on tool events.
 | `rooms.json` | `order`, `families`, `dayparts` | which presets form each family and which families each part uses |
 | `orchestra.py` | `LEVELS`, `COUNTER_PRE_AT`, `BELLS_AT` | how loud added parts are, and when they join |
 | `orchestra.py` | `ATTACK_S`, `RELEASE_S`, `RATE_FULL` | how fast the band swells and settles |
-| `config.json` | `bed.enabled`, `bed.gain` | the backing bed (see [The bed](#the-bed)) |
+| `config.json` | `bed.enabled`, `bed.gain`, `bed.soundfont` | the backing bed (see [The bed](#the-bed)), and whether it uses real instruments |
+| `soundfont.py`, `bed.py` | `PROGRAMS`, `DRUMS`; `SOUNDFONT_TRIM` | which General MIDI instrument plays each bed instrument, and its level |
 | `bed.py` | `levels`, `LAYER_MIX`, `FAMILY`, `EBB_*` | how the bed answers the attention track, and each family's colour |
 | `weather.py`, `bed.py` | `CODES`, `TEMP_MID_C`, `TEMP_SPAN_C`; `TILT`, `WX_TAU_S` | how conditions become a mood, and how far and fast the bed follows it |
 | `config.json` | `otel.working.page_*` | when and how insistently a waiting session pages (see [Paging](#paging)) |

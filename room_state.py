@@ -162,6 +162,18 @@ def effective(cfg=None, ov=None):
     return c
 
 
+def _bed_label(now=None):
+    import sys
+    b = sys.modules.get("bed")
+    cur = getattr(b, "current", None) if b else None
+    if cur is None:
+        return None
+    try:
+        return cur.label_at(now)
+    except Exception:
+        return None
+
+
 def _dominant_hold(raw, now=None):
     """The conductor's chord hold, unless the user holds the progression."""
     if "progression" in raw:
@@ -220,6 +232,8 @@ def chord(cfg=None, now=None):
     label = None
     if prog.get("enabled"):
         _, label = music.chord_step(prog, now)
+    # While the bed plays, its song sets the chord, on its own bar lines.
+    label = _bed_label(now) or label
     # Outcome harmony: while the conductor hears trouble, the room sits on the
     # dominant until the work resolves.
     label = _dominant_hold(raw, now) or label

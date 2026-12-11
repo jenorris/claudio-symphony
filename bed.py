@@ -10,7 +10,9 @@ its dominant hold, the room key) each family renders four loopable layers,
   motion   an arpeggio in the family's instrument (marimba, harp, keys, ...)
   sparkle  sparse high chord tones with an echo
 
-and one long-running mixer blends them into a single player process. The
+and one long-running mixer blends them into a single player process.
+The loops play a 16-bar song in AABA form (see "the song" below): the
+harmony moves bar by bar inside the loop, and the notes follow its clock. The
 **attention track** (room intensity, how long the room has been quiet,
 whether a session waits on you, the conductor's tension) sets each layer's
 level, with slow attack and release, so the music ebbs and swells with the
@@ -56,6 +58,10 @@ tails wrap into the loop head, and the reverb is a circular convolution.
 All layers of a deck share one sample clock, so a chord change crossfades
 without losing the beat.
 
+Instruments are built in (additive synthesis) unless FluidSynth and a
+SoundFont are installed (soundfont.py), in which case the pitched layers,
+and the cafe brushes, play on real sampled instruments.
+
 Off by default: config.json {"bed": {"enabled": true, "gain": 0.5, "style": "auto"}}, or
 `claudio bed on`. Mute, master volume and the room key apply. Needs numpy
 and SoX's `play` (Homebrew: `brew install sox`).
@@ -76,8 +82,10 @@ import numpy as np
 import config_store
 import conductor
 import daypart
+import music
 import paths
 import room_state
+import soundfont
 import rooms as rooms_mod
 import stateio
 import synth
@@ -98,9 +106,15 @@ KEYED_STYLES = frozenset({"lofi", "village", "pulse", "cafe"})   # stems follow 
 # Level match between styles at the same bed gain. Measured equal within
 # about 0.5 dB (busy: ambient -23.6, lofi -24 dBFS RMS at gain 0.6), so both
 # are 1.0; the trim stays so a new style can be matched without touching gain.
-STYLE_TRIM = {"ambient": 1.0, "lofi": 1.0, "village": 1.35,   # village: plucked, gappy, ~2.6 dB lower RMS
-              "pulse": 0.8,    # pulse: measured 1.7 dB hot; focus music sits just under the rest
-              "cafe": 1.0}     # cafe: measured level with ambient (busy -23.5 dBFS both)
+# Measured busy at gain 0.6 with 16-bar songs: ambient -24.2, cafe -24.2,
+# village -24.6 (with its trim), lofi -25.2 and pulse -26.8 before theirs.
+STYLE_TRIM = {"ambient": 1.0, "lofi": 1.12, "village": 1.35,   # village: plucked, gappy
+              "pulse": 1.1,    # pulse: one swelling bass per chord now, not per two bars
+              "cafe": 1.0}
+# On top of STYLE_TRIM when the SoundFont plays. Busy at gain 0.6 before
+# these: village -25.6, cafe -28.0, ambient -26.6, lofi -24.4, pulse -24.3
+# (target -24.2, the additive styles' level).
+SOUNDFONT_TRIM = {"village": 1.17, "cafe": 1.55, "ambient": 1.32}
 AUTO_STYLE = {"morning": "village", "midday": "cafe", "afternoon": "ambient",
               "evening": "lofi", "night": "lofi"}
 BLOCK = 2048                    # frames per mix block (46 ms)
@@ -119,9 +133,9 @@ TILT = {"pivot_hz": 700.0, "low_db": 2.0, "high_db": 3.0, "trim_db": 1.2, "taps"
 TAU_UP_S, TAU_DOWN_S = 3.0, 6.0     # layer level smoothing
 TAU_DECK_S = 8.0                    # day-blend weight smoothing
 TAU_MASTER_S = 0.4                  # master (mute, volume) smoothing
-CACHE_STEMS = 20                # float16 stereo, ~2.4 MB each at 70 bpm
+CACHE_STEMS = 16                # float16 stereo; a 16-bar song stem is 5-9 MB
 STEM_PEAK = 0.7                 # every stem is normalised to this peak
-DEFAULTS = {"enabled": False, "gain": 0.5, "style": "ambient"}
+DEFAULTS = {"enabled": False, "gain": 0.5, "style": "ambient", "soundfont": True}
 
 # Lofi: tempo per day part, 16th-note swing (0.5 = straight), the tone
 # (low-pass cutoffs, drive) and the live tape wobble.
@@ -168,7 +182,6 @@ VILLAGE = {
              "air": "flute", "sparse": "toypiano"},
 }
 # Melody rhythm cells: 8th-note onsets within one bar (0..7).
-VILLAGE_CELLS = ((0, 2, 4, 6), (0, 1, 2, 4, 6), (0, 3, 4, 6), (0, 2, 3, 4), (0, 2, 4, 5, 6), (0, 4, 6))
 
 
 def settings(cfg=None):
@@ -183,6 +196,8 @@ def settings(cfg=None):
             pass
         if b.get("style") in STYLES:
             out["style"] = b["style"]
+        if "soundfont" in b:
+            out["soundfont"] = bool(b["soundfont"])
     return out
 
 
@@ -196,7 +211,6 @@ CAFE = {
              "air": "flute", "sparse": "vibes"},
     "cutoff_hz": 6000.0,
 }
-CAFE_PHRASES = ((1, 4, 7, 12), (0, 3, 6, 10), (2, 5, 8, 13), (1, 3, 6, 11))
 
 # Pulse: tempo per day part, the cell, the phasing schedule, and the voice the
 # drifting twin plays on, by family. The leading voice is always marimba.
@@ -361,10 +375,212 @@ def lofi_chord(chord, key_pc=9):
     return out
 
 
+# ---------------- the song (what the bed plays, bar by bar) ----------------
+#
+# The bed plays a 16-bar song in AABA form: the day's progression one chord
+# per bar (two per bar for 8-chord progressions) for A, a bridge for B. The
+# loop is the whole song, so the harmony moves inside it, and the notes take
+# their chords from the bed's own clock (Bed.label_at), so a change lands on
+# the bed's bar line. A song is a tuple of bars; a bar is a tuple of chords;
+# a chord is (root pc, pcs).
+
+SONG_FORM = "AABA"
+# Progressions each style draws from (the day of the year picks one); styles
+# not listed use their day part's progressions.
+STYLE_PROGRESSIONS = {"lofi": ("lofi",), "cafe": ("lofi", "doo_wop"),
+                      "village": ("pop", "doo_wop", "canon")}
+# The B section: a contrasting run that turns back toward the tonic.
+BRIDGES = {"pop": ("D", "E", "C#m", "F#m"), "doo_wop": ("D", "E", "C#m", "E"),
+           "canon": ("D", "C#m", "Bm", "E"), "lofi": ("D", "C#m", "Bm", "E"),
+           "andalusian": ("F", "G", "Am", "E")}
+LATENCY_FRAMES = 2 * 16384      # pipe + player buffer: how far the mixer runs ahead of the ear
+MELODY_LAYER = {"village": "motion", "cafe": "sparkle", "lofi": "motion"}
+current = None                  # the receiver's playing Bed (room_state.chord asks it)
+
+
+def as_song(x):
+    """A song from a song, a single chord (four bars of it), or None."""
+    if x is None:
+        return None
+    if isinstance(x[0], int):
+        return ((x,),) * 4
+    return x
+
+
+def chord_at(song, bar, beat=0):
+    chords = song[bar % len(song)]
+    return chords[min(len(chords) - 1, int(beat) * len(chords) // 4)]
+
+
+def song_plan(part, style, raw, now):
+    """(A labels, B labels, name) for a day part and style: the user's held
+    progression if they hold one, else the style's (or the part's) choice
+    for today."""
+    prog = raw.get("progression") if isinstance(raw, dict) else None
+    if isinstance(prog, dict):
+        a = tuple(x for x in (prog.get("steps") or []) if x in music.CHORDS) if prog.get("enabled") else ()
+        a = a or ("A",)
+        b = BRIDGES.get(prog.get("preset")) or (a[2:] + a[:2] if len(a) >= 4 else a)
+        return a, tuple(b), prog.get("preset") or "custom"
+    names = STYLE_PROGRESSIONS.get(style) or tuple(daypart.PROFILES[part]["progressions"])
+    name = names[time.localtime(now).tm_yday % len(names)]
+    return tuple(music.PROGRESSIONS[name]), BRIDGES.get(name, tuple(music.PROGRESSIONS[name])), name
+
+
+def _section(labels):
+    """Four bars of `labels`: one chord per bar, two per bar for eight, each
+    held two bars for two, and so on."""
+    labels = tuple(labels)
+    if len(labels) >= 4:
+        per = math.ceil(len(labels) / 4)
+        return tuple(tuple(labels[i * per:(i + 1) * per]) or (labels[-1],) for i in range(4))
+    return tuple((labels[i * len(labels) // 4],) for i in range(4))
+
+
+def song_labels(a, b):
+    return tuple(bar for part in SONG_FORM for bar in _section(a if part == "A" else b))
+
+
+def song_chords(labels, offset=0):
+    """Chord labels (in A) -> a song in the room key (`offset` semitones)."""
+    def one(label):
+        pcs, root = music.CHORDS[label]
+        return (root + offset) % 12, tuple(sorted((p + offset) % 12 for p in pcs))
+    return tuple(tuple(one(x) for x in bar) for bar in labels)
+
+
+def song_for(part, style, cfg=None, now=None):
+    """(labels, song) the bed plays now for a deck: the 16-bar song, or four
+    bars of one chord while the conductor holds the dominant (or lands on
+    the tonic)."""
+    now = time.time() if now is None else now
+    raw = room_state.load(cfg)
+    hold = room_state._dominant_hold(raw, now)
+    if hold in music.CHORDS:
+        labels = ((hold,),) * 4
+    else:
+        a, b, _ = song_plan(part, style, raw, now)
+        labels = song_labels(a, b)
+    off = conductor.fold_offset(room_state.root_offset(cfg))
+    return labels, song_chords(labels, off)
+
+
+def melody_seed(part, style, family, labels, now):
+    """Same seed all day for a part's song: you hear the same tune each time
+    the part comes round, and learn it."""
+    day = time.strftime("%Y-%m-%d", time.localtime(now))
+    return zlib.crc32(repr(("melody", day, part, style, family, labels)).encode())
+
+
+# Melody styles: rhythm cells (8th-note onsets in a bar), register, and how
+# the pitch pool is built from a bar's chord.
+MELODY = {
+    "village": {"cells": ((0, 2, 4, 6), (0, 1, 2, 4, 6), (0, 3, 4, 6), (0, 2, 3, 4), (0, 2, 4, 5, 6)),
+                "bridge": ((0, 4), (0, 3, 6), (0, 2, 4)), "lo": 67, "hi": 86, "center": 76},
+    "cafe":    {"cells": ((1, 4, 6), (0, 3, 6), (1, 3, 6), (2, 5, 7)),
+                "bridge": ((1, 5), (0, 3), (2, 6)), "lo": 69, "hi": 88, "center": 79},
+    "lofi":    {"cells": ((0, 3), (2, 5, 6), (1, 4), (0, 2, 5)),
+                "bridge": ((0,), (2, 6), (1, 5)), "lo": 64, "hi": 81, "center": 72},
+}
+
+
+def _melody_pool(kind, chord, key_pc):
+    spec = MELODY[kind]
+    root, pcs = chord
+    if kind == "village":                       # the key's major pentatonic
+        want = {(key_pc + i) % 12 for i in (0, 2, 4, 7, 9)}
+    elif kind == "cafe":                        # the chord's colour tones
+        want = {m % 12 for m in lofi_chord(chord, key_pc)}
+    else:                                       # chord tones and the 9th
+        want = set(pcs) | {(root + 2) % 12}
+    return [m for m in range(spec["lo"], spec["hi"] + 1) if m % 12 in want]
+
+
+def song_melody(song, key_pc, seed, kind):
+    """A 16-bar AABA melody as [(8th index 0..127, MIDI, length in 8ths)].
+    A: a one-bar motif, the motif again a step lower (a sequence), a freer
+    bar, and a cadence that ends open (the chord's 3rd or 5th); the second A
+    is the same phrase ending closed, on the tonic or the chord root. B: a
+    sparser, higher contrast that turns back. The last A repeats the second.
+    Strong beats land on chord tones."""
+    spec = MELODY[kind]
+    rng = np.random.default_rng(seed)
+    cells = spec["cells"]
+    cell_a = cells[int(rng.integers(len(cells)))]
+    cell_b = cells[int(rng.integers(len(cells)))]
+    cell_c = spec["bridge"][int(rng.integers(len(spec["bridge"])))]
+    contour = [int(x) for x in rng.choice([-1, -1, -1, 1, 1, 1, -2, 2], size=8)]
+
+    def pool(bar, step=0):
+        return _melody_pool(kind, chord_at(song, bar, step // 2), key_pc)
+
+    def tones(bar, step=0):
+        c = chord_at(song, bar, step // 2)
+        p = pool(bar, step)
+        return [m for m in p if m % 12 in c[1]] or p
+
+    def near(m, options):
+        return min(options, key=lambda x: (abs(x - m), x))
+
+    def move(m, steps, options):
+        i = options.index(near(m, options))
+        return options[int(np.clip(i + steps, 0, len(options) - 1))]
+
+    def fit(m, bar, step):
+        return near(m, tones(bar, step)) if step in (0, 4) or kind == "cafe" else near(m, pool(bar, step))
+
+    def lengths(cell):
+        return [((cell[k + 1] if k + 1 < len(cell) else 8) - x) for k, x in enumerate(cell)]
+
+    def motif(bar, start):
+        out, m = [], start
+        for k, (step, ln) in enumerate(zip(cell_a, lengths(cell_a))):
+            m = fit(m if k == 0 else move(m, contour[k], pool(bar, step)), bar, step)
+            out.append((bar * 8 + step, m, ln))
+        return out
+
+    def phrase(bar0, closed):
+        start = near(spec["center"], tones(bar0))
+        notes = motif(bar0, start)
+        notes += motif(bar0 + 1, move(start, -1, pool(bar0 + 1)))
+        m = notes[-1][1]
+        for k, (step, ln) in enumerate(zip(cell_b, lengths(cell_b))):
+            m = fit(move(m, contour[(k + 3) % 8], pool(bar0 + 2, step)), bar0 + 2, step)
+            notes.append(((bar0 + 2) * 8 + step, m, ln))
+        bar = bar0 + 3
+        root, pcs = chord_at(song, bar, 0)
+        if closed:
+            want = key_pc if key_pc in pcs else root
+        else:
+            want = (root + 4) % 12 if (root + 4) % 12 in pcs else (root + 3) % 12 if (root + 3) % 12 in pcs else (root + 7) % 12
+        land = [x for x in pool(bar) if x % 12 == want] or tones(bar)
+        notes.append((bar * 8, fit(move(m, -1, pool(bar)), bar, 0), 2 if closed else 2))
+        notes.append((bar * 8 + 2, near(notes[-1][1], land), 6 if closed else 5))
+        return notes
+
+    a1 = phrase(0, closed=False)
+    a2 = phrase(4, closed=True)
+    a2 = [(i + 32, m, ln) for i, m, ln in a1[:-2]] + a2[-2:]       # the same phrase, closed
+    b = []
+    m = move(near(spec["center"], tones(8)), 3, pool(8))
+    for bar in range(8, 12):
+        cell = cell_c if bar < 11 else (0, 4)
+        for k, (step, ln) in enumerate(zip(cell, lengths(cell))):
+            m = fit(move(m, contour[(bar + k) % 8], pool(bar, step)), bar, step)
+            b.append((bar * 8 + step, m, ln))
+    a3 = [(i + 64, m, ln) for i, m, ln in a2]
+    return a1 + a2 + b + a3
+
+
 # ---------------- stems (pure numpy) ----------------
 
 def loop_frames(bpm):
+    """Frames in four bars at `bpm` (the unit every loop is a multiple of)."""
     return int(round(BEATS * 60.0 / float(bpm) * SR))
+
+
+def song_frames(bpm, song):
+    return loop_frames(bpm) * max(1, len(song) // 4)
 
 
 def _cyc(f, n):
@@ -408,65 +624,143 @@ def _circular_reverb(mono, wet, decay_s):
                      mono * (1 - wet) + wr * wet * 0.7], axis=1)
 
 
-def render_stem(family, layer, chord, bpm, style="ambient", key_pc=9):
-    """One seamless stereo loop (float32, peak STEM_PEAK) of `layer` for `chord` in
-    `family`'s colour at `bpm`, in `style`."""
+_collect = None         # notes for the SoundFont while a SoundFont render runs
+
+
+def _note(buf, pos, midi, kind, length_s, vel, damp_s=None):
+    """Play one note into `buf` at frame `pos`: the additive instrument now,
+    or, during a SoundFont render, collected for FluidSynth (_flush)."""
+    if _collect is not None:
+        _collect.append((int(pos) % len(buf), int(midi), float(length_s), float(vel), kind))
+        return
+    if kind == "upright":
+        sig = _upright(midi, length_s)
+    elif kind == "sine_bass":
+        sig = _pluck(midi, "sine", length_s)
+    elif kind == "bowed_bass":
+        t = np.arange(int(length_s * SR)) / SR
+        f = synth.freq(midi)
+        sig = (np.sin(2 * np.pi * f * t) + 0.3 * np.sin(2 * np.pi * 3 * f * t)
+               + 0.12 * np.sin(2 * np.pi * 5 * f * t)) * np.sin(np.pi * np.clip(t / t[-1], 0, 1)) ** 1.2
+    else:
+        sig = _pluck(midi, kind, length_s)
+    if damp_s is not None and sig.size > int(damp_s * SR):
+        d = int(damp_s * SR)
+        sig[d:] *= np.linspace(1.0, 0.0, sig.size - d)
+    _place(buf, pos, sig * vel)
+
+
+def _flush(buf):
+    """Add the collected notes, rendered by FluidSynth, to `buf`."""
+    global _collect
+    if _collect:
+        buf += soundfont.render(_collect, len(buf))
+        _collect = []
+
+
+def render_stem(family, layer, song, bpm, style="ambient", key_pc=9, seed=0, sf=False):
+    """One seamless stereo loop (float32, peak STEM_PEAK) of `layer` for
+    `song` (a song, a single chord, or None for chordless layers) in
+    `family`'s colour at `bpm`, in `style`. `seed` picks the melody. With
+    `sf`, pitched notes (and the cafe brushes) play through the SoundFont;
+    if FluidSynth fails, the additive instruments play instead."""
+    global _collect
+    if sf:
+        _collect = []
+        try:
+            return _render_stem(family, layer, song, bpm, style, key_pc, seed)
+        except Exception as e:
+            soundfont.last_error = f"{layer}: {e}"
+        finally:
+            _collect = None
+    return _render_stem(family, layer, song, bpm, style, key_pc, seed)
+
+
+def _render_stem(family, layer, song, bpm, style="ambient", key_pc=9, seed=0):
+    song = as_song(song)
     if style == "lofi":
-        return _render_lofi(family, layer, chord, bpm, key_pc)
+        return _render_lofi(family, layer, song, bpm, key_pc, seed)
     if style == "village":
-        return _render_village(family, layer, chord, bpm, key_pc)
+        return _render_village(family, layer, song, bpm, key_pc, seed)
     if style == "pulse":
-        return _render_pulse(family, layer, chord, bpm, key_pc)
+        return _render_pulse(family, layer, song, bpm, key_pc)
     if style == "cafe":
-        return _render_cafe(family, layer, chord, bpm, key_pc)
+        return _render_cafe(family, layer, song, bpm, key_pc, seed)
     fam = FAMILY.get(family, FAMILY["keys"])
-    n = loop_frames(bpm)
-    beat = n // BEATS
+    n = song_frames(bpm, song)
+    bars = len(song)
+    beat = loop_frames(bpm) // BEATS
     eighth = beat // 2
-    notes = voicing(layer, chord)
-    seed = zlib.crc32(repr((family, layer, chord, bpm)).encode())
-    rng = np.random.default_rng(seed)
+    rng = np.random.default_rng(zlib.crc32(repr((family, layer, song, bpm)).encode()))
     buf = np.zeros(n)
-    t = np.arange(n) / SR
     if layer == "pad":
-        swell = 1.0 + 0.15 * np.sin(2 * np.pi * _cyc(1.0 / (n / SR), n) * t)
-        for m in notes:
-            f = synth.freq(m)
-            for det in (1.0, 1.003):
-                for h in range(1, 7):
-                    fh = f * det * h
-                    if fh > 5000:
-                        break
-                    buf += (fam["bright"] ** (h - 1)) / h * np.sin(2 * np.pi * _cyc(fh, n) * t)
-        buf *= swell / len(notes)
+        _sustain(buf, song, beat, lambda c: voicing("pad", c), fam["bright"], 6, sf_kind="pad")
+        _flush(buf)
+        t = np.arange(n) / SR
+        buf *= 1.0 + 0.15 * np.sin(2 * np.pi * _cyc(1.0 / (loop_frames(bpm) / SR), n) * t)
     elif layer == "bass":
-        root, fifth = notes
-        for bar in range(BEATS // 4):
-            note = _pluck(root, "sine", 2.2)
-            note[:int(1.2 * SR)] += 0.3 * _pluck(root + 12, "sine", 1.2)
-            _place(buf, bar * 4 * beat, note * 0.9)
-            if bar % 2 == 1:
-                _place(buf, bar * 4 * beat + 2 * beat, _pluck(fifth, "sine", 1.6) * 0.5)
+        for bar in range(bars):
+            root, fifth = voicing("bass", chord_at(song, bar))
+            _note(buf, bar * 4 * beat, root, "sine_bass", 2.2, 0.9)
+            if _collect is None:                       # the additive bass's octave shimmer
+                _note(buf, bar * 4 * beat, root + 12, "sine_bass", 1.2, 0.27)
+            if len(song[bar % bars]) > 1:
+                _note(buf, bar * 4 * beat + 2 * beat, voicing("bass", chord_at(song, bar, 2))[0], "sine_bass", 1.6, 0.7)
+            elif bar % 2 == 1:
+                _note(buf, bar * 4 * beat + 2 * beat, fifth, "sine_bass", 1.6, 0.5)
     elif layer == "motion":
-        seq = notes + notes[-2:0:-1] if len(notes) > 2 else notes
-        steps = BEATS * 2 // fam["every"]
-        for i in range(steps):
-            m = seq[i % len(seq)]
-            vel = (1.0 if i % (8 // fam["every"] or 1) == 0 else 0.72) * rng.uniform(0.85, 1.0)
-            _place(buf, i * eighth * fam["every"], _pluck(m, fam["pluck"], fam["decay"] * 0.6) * vel)
+        per_bar = 8 // fam["every"]
+        for bar in range(bars):
+            for i in range(per_bar):
+                notes = voicing("motion", chord_at(song, bar, i * fam["every"] // 2))
+                seq = notes + notes[-2:0:-1] if len(notes) > 2 else notes
+                m = seq[(bar * per_bar + i) % len(seq)]
+                vel = (1.0 if i == 0 else 0.72) * rng.uniform(0.85, 1.0)
+                _note(buf, (bar * 8 + i * fam["every"]) * eighth, m, fam["pluck"], fam["decay"] * 0.6, vel)
     else:
         sixteenth = beat // 4
-        for pos in sorted(rng.choice(BEATS * 4, size=5, replace=False)):
-            m = int(rng.choice(notes))
-            note = _pluck(m, "bell", 2.5) * rng.uniform(0.6, 1.0)
+        for pos in sorted(rng.choice(bars * 16, size=5 * bars // 4, replace=False)):
+            bar, step = divmod(int(pos), 16)
+            m = int(rng.choice(voicing("sparkle", chord_at(song, bar, step // 4))))
+            vel = rng.uniform(0.6, 1.0)
             for tap in range(3):
-                _place(buf, int(pos) * sixteenth + tap * int(0.375 * SR), note * (0.35 ** tap))
+                _note(buf, int(pos) * sixteenth + tap * int(0.375 * SR), m, "bell", 2.5, vel * (0.35 ** tap))
+    _flush(buf)
     stereo = _circular_reverb(buf, fam["wet"], fam["decay"])
     pan = {"pad": 0.0, "bass": 0.0, "motion": -0.25, "sparkle": 0.3}[layer]
     stereo[:, 0] *= math.cos((pan + 1) * math.pi / 4) * math.sqrt(2)
     stereo[:, 1] *= math.sin((pan + 1) * math.pi / 4) * math.sqrt(2)
     peak = float(np.max(np.abs(stereo))) or 1.0
     return (stereo * (STEM_PEAK / peak)).astype(np.float32)
+
+
+def _sustain(buf, song, beat, voices, bright, harmonics, gain=1.0, sf_kind="pad"):
+    """Held chords, one segment per chord slot, each fading in over 0.3 s and
+    ringing 1.2 s past its slot so the change is a smooth voice-leading blur
+    rather than a cut."""
+    n = len(buf)
+    bar_len = 4 * beat
+    for bar in range(len(song)):
+        chords = song[bar]
+        slot = bar_len // len(chords)
+        for j, chord in enumerate(chords):
+            if _collect is not None:                   # the SoundFont holds the chord itself
+                for m in voices(chord):
+                    _note(buf, bar * bar_len + j * slot, m, sf_kind, slot / SR + 0.15, 0.7 * gain)
+                continue
+            length = slot + int(1.2 * SR)
+            t = np.arange(length) / SR
+            env = np.minimum(1.0, t / 0.3) * np.where(t < slot / SR, 1.0, np.exp(-(t - slot / SR) / 0.35))
+            seg = np.zeros(length)
+            notes = voices(chord)
+            for m in notes:
+                f = synth.freq(m)
+                for det in (1.0, 1.003):
+                    for h in range(1, harmonics + 1):
+                        if f * det * h > 5000:
+                            break
+                        seg += (bright ** (h - 1)) / h * np.sin(2 * np.pi * f * det * h * t)
+            _place(buf, bar * bar_len + j * slot, seg * env * gain / len(notes))
 
 
 def _swung(step16, sixteenth, swing):
@@ -525,16 +819,16 @@ def _tone(stereo, cutoff, drive):
     return np.tanh(stereo * (TONE_IN_PEAK / peak) * drive) / drive
 
 
-def _render_lofi(family, layer, chord, bpm, key_pc):
+def _render_lofi(family, layer, song, bpm, key_pc, seed=0):
     fam = FAMILY.get(family, FAMILY["keys"])
-    n = loop_frames(bpm)
-    beat = n // BEATS
+    n = loop_frames(bpm) if song is None else song_frames(bpm, song)
+    beat = loop_frames(bpm) // BEATS
     six = beat // 4
     sw = LOFI["swing"]
-    rng = np.random.default_rng(zlib.crc32(repr(("lofi", family, layer, chord, bpm, key_pc)).encode()))
+    rng = np.random.default_rng(zlib.crc32(repr(("lofi", family, layer, song, bpm, key_pc, seed)).encode()))
     human = int(0.006 * SR)
     buf = np.zeros(n)
-    bars = BEATS // 4
+    bars = BEATS // 4 if song is None else len(song)
 
     def at(bar, step):
         return bar * 16 * six + _swung(step, six, sw) + int(rng.integers(-human, human + 1))
@@ -570,30 +864,30 @@ def _render_lofi(family, layer, chord, bpm, key_pc):
         stereo = np.stack([buf + hiss, np.roll(buf, n // 3) + np.roll(hiss, n // 2)], axis=1)
     else:
         if layer == "pad":                       # Rhodes comping
-            voices = lofi_chord(chord, key_pc)
             for bar in range(bars):
-                for step, vel, length in ((0, 0.9, 2.4), (6 if bar % 2 else 10, 0.62, 1.4)):
+                two = len(song[bar]) > 1
+                hits = ((0, 0.9, 2.4), (8, 0.8, 1.6)) if two else ((0, 0.9, 2.4), (6 if bar % 2 else 10, 0.62, 1.4))
+                for step, vel, length in hits:
                     start = at(bar, step)
+                    voices = lofi_chord(chord_at(song, bar, step // 4), key_pc)
                     for j, m in enumerate(voices):
-                        _place(buf, start + j * int(0.005 * SR), _pluck(m, "ep", length) * vel)
-            buf /= len(voices)
+                        _note(buf, start + j * int(0.005 * SR), m, "ep", length, vel / len(voices))
         elif layer == "bass":                    # upright
-            root = _in_range(chord[0], 36, 47)[0]
             for bar in range(bars):
-                _place(buf, at(bar, 0), _upright(root))
-                if bar % 2 == 1:
-                    _place(buf, at(bar, 10), _upright(root + 7, 0.9) * 0.7)
-                if bar == bars - 1:
-                    _place(buf, at(bar, 14), _upright(root + 12, 0.6) * 0.5)
-        else:                                    # a sparse melody, call and response
-            root, pcs = chord
-            pool = sorted(m for pc in set(pcs) | {(root + 2) % 12} for m in _in_range(pc, 64, 79))
-            i = int(rng.integers(0, len(pool)))
-            for bar in (1, 3):
-                for step in sorted(rng.choice(range(0, 16, 2), size=3, replace=False)):
-                    i = int(np.clip(i + rng.choice([-2, -1, 1, 2]), 0, len(pool) - 1))
-                    note = _pluck(pool[i], fam["pluck"], 1.6) * rng.uniform(0.7, 0.95)
-                    _place(buf, at(bar, int(step)), note)
+                root = _in_range(chord_at(song, bar)[0], 36, 47)[0]
+                _note(buf, at(bar, 0), root, "upright", 1.4, 1.0)
+                if len(song[bar]) > 1:
+                    _note(buf, at(bar, 8), _in_range(chord_at(song, bar, 2)[0], 36, 47)[0], "upright", 0.9, 0.8)
+                elif bar % 2 == 1:
+                    _note(buf, at(bar, 10), root + 7, "upright", 0.9, 0.7)
+                if bar % 4 == 3:                 # a pickup into the next phrase
+                    _note(buf, at(bar, 14), root + 12, "upright", 0.6, 0.5)
+        else:                                    # the song's melody, sparse and swung
+            for index, m, length in song_melody(song, key_pc, seed, "lofi"):
+                bar, step8 = divmod(index, 8)
+                _note(buf, at(bar, step8 * 2), m, fam["pluck"], max(0.8, length * beat / 2 / SR * 1.3),
+                      rng.uniform(0.75, 0.95))
+        _flush(buf)
         stereo = _circular_reverb(buf, 0.25, 2.5)
         stereo = _tone(stereo, LOFI["cutoff_hz"], LOFI["drive"])
     pan = {"pad": -0.1, "bass": 0.0, "motion": 0.25, "beat": 0.0, "dust": 0.0}[layer]
@@ -603,45 +897,7 @@ def _render_lofi(family, layer, chord, bpm, key_pc):
     return (stereo * (STEM_PEAK / peak)).astype(np.float32)
 
 
-def village_melody(chord, key_pc, seed):
-    """One loop of melody as [(8th-note index 0..31, MIDI, length in 8ths)]:
-    a phrase, its echo with a new ending, a contrasting bar, and a landing on
-    the chord root. Notes come from the key's major pentatonic (68-88);
-    strong beats land on chord tones."""
-    root, pcs = chord
-    rng = np.random.default_rng(seed)
-    pent = [m for m in range(67, 89) if (m - key_pc) % 12 in (0, 2, 4, 7, 9)]
-    tones = [m for m in pent if m % 12 in pcs] or pent
-    cell_a = VILLAGE_CELLS[int(rng.integers(len(VILLAGE_CELLS)))]
-    cell_b = VILLAGE_CELLS[int(rng.integers(len(VILLAGE_CELLS)))]
-    i = pent.index(min(tones, key=lambda m: abs(m - 76)))
-    notes = []
 
-    def walk(bar, cell, end_on=None):
-        nonlocal i
-        out = []
-        for k, step in enumerate(cell):
-            i = int(np.clip(i + rng.choice([-2, -1, 1, 1, 2]), 0, len(pent) - 1))
-            m = pent[i]
-            if step in (0, 4):                         # strong beats: a chord tone
-                m = min(tones, key=lambda t: (abs(t - m), t))
-                i = pent.index(m)
-            if end_on is not None and k == len(cell) - 1:
-                m = end_on
-            nxt = cell[k + 1] if k + 1 < len(cell) else 8
-            out.append((bar * 8 + step, m, nxt - step))
-        return out
-
-    start = i
-    a = walk(0, cell_a)
-    notes += a
-    i = start
-    echo = walk(1, cell_a)
-    notes += echo
-    notes += walk(2, cell_b)
-    home = min((t for t in tones if t % 12 == root), key=lambda t: abs(t - 76), default=tones[0])
-    notes += walk(3, (0, 2, 4), end_on=home)
-    return notes
 
 
 def _shaker(rng):
@@ -657,17 +913,16 @@ def _woodblock():
     return (np.sin(2 * np.pi * 1050 * t) + 0.5 * np.sin(2 * np.pi * 1720 * t)) * np.exp(-t / 0.025)
 
 
-def _render_village(family, layer, chord, bpm, key_pc):
-    n = loop_frames(bpm)
-    beat = n // BEATS
+def _render_village(family, layer, song, bpm, key_pc, seed=0):
+    n = loop_frames(bpm) if song is None else song_frames(bpm, song)
+    beat = loop_frames(bpm) // BEATS
     six = beat // 4
     eighth = beat // 2
     sw = VILLAGE["swing"]
-    seed = zlib.crc32(repr(("village", family, layer, chord, bpm, key_pc)).encode())
-    rng = np.random.default_rng(seed)
+    rng = np.random.default_rng(zlib.crc32(repr(("village", family, layer, song, bpm, key_pc, seed)).encode()))
     human = int(0.004 * SR)
     buf = np.zeros(n)
-    bars = BEATS // 4
+    bars = BEATS // 4 if song is None else len(song)
 
     def at8(index):                                   # 8th-note index across the loop
         bar, step = divmod(index, 8)                  # off-8ths land at `sw` of the beat
@@ -675,32 +930,33 @@ def _render_village(family, layer, chord, bpm, key_pc):
         return bar * 16 * six + step * eighth + late + int(rng.integers(-human, human + 1))
 
     if layer == "pad":                                # "pah": pizzicato chord on 2 and 4
-        root, pcs = chord
-        voices = sorted(next(m for m in range(60, 72) if m % 12 == pc) for pc in pcs)
         for bar in range(bars):
             for b in (1, 3):
+                voices = sorted(next(m for m in range(60, 72) if m % 12 == pc) for pc in chord_at(song, bar, b)[1])
                 for j, m in enumerate(voices):
-                    _place(buf, at8(bar * 8 + b * 2) + j * int(0.004 * SR), _pluck(m, "pizz", 0.6) * 0.8)
-        buf /= len(voices)
+                    _note(buf, at8(bar * 8 + b * 2) + j * int(0.004 * SR), m, "pizz", 0.6, 0.8 / len(voices))
         wet, decay = 0.2, 1.6
     elif layer == "bass":                             # "oom": root and fifth on 1 and 3
-        root = _in_range(chord[0], 40, 51)[0]
         for bar in range(bars):
-            _place(buf, at8(bar * 8), _pluck(root, "pizz", 0.9))
-            _place(buf, at8(bar * 8 + 4), _pluck(root + 7 if root + 7 <= 55 else root - 5, "pizz", 0.8) * 0.8)
+            root = _in_range(chord_at(song, bar)[0], 40, 51)[0]
+            _note(buf, at8(bar * 8), root, "pizz", 0.9, 1.0)
+            if len(song[bar]) > 1:
+                third = _in_range(chord_at(song, bar, 2)[0], 40, 51)[0]
+            else:
+                third = root + 7 if root + 7 <= 55 else root - 5
+            _note(buf, at8(bar * 8 + 4), third, "pizz", 0.8, 0.8)
         wet, decay = 0.15, 1.2
     elif layer == "motion":                           # the melody
         lead = VILLAGE["lead"].get(family, "toypiano")
-        for index, m, length in village_melody(chord, key_pc, seed):
+        for index, m, length in song_melody(song, key_pc, seed, "village"):
             dur = max(0.35, length * eighth / SR * 1.4)
-            _place(buf, at8(index), _pluck(m, lead, dur) * rng.uniform(0.8, 1.0))
+            _note(buf, at8(index), m, lead, dur, rng.uniform(0.8, 1.0))
         wet, decay = 0.25, 2.0
-    elif layer == "sparkle":                          # glockenspiel twinkles in bars 2 and 4
-        root, pcs = chord
-        high = sorted(m for pc in pcs for m in _in_range(pc, 81, 93))
-        for bar in (1, 3):
+    elif layer == "sparkle":                          # glockenspiel twinkles in every other bar
+        for bar in range(1, bars, 2):
+            high = sorted(m for pc in chord_at(song, bar)[1] for m in _in_range(pc, 81, 93))
             for step in sorted(rng.choice(range(1, 8), size=2, replace=False)):
-                _place(buf, at8(bar * 8 + int(step)), _pluck(int(rng.choice(high)), "glock", 1.2) * 0.7)
+                _note(buf, at8(bar * 8 + int(step)), int(rng.choice(high)), "glock", 1.2, 0.7)
         wet, decay = 0.35, 2.5
     else:                                             # shaker 8ths, woodblock on 2 and 4
         block = _woodblock()
@@ -710,6 +966,7 @@ def _render_village(family, layer, chord, bpm, key_pc):
             if index % 8 in (2, 6):
                 _place(buf, at8(index), block * 0.3)
         wet, decay = 0.12, 0.9
+    _flush(buf)
     stereo = _circular_reverb(buf, wet, decay)
     pan = {"pad": -0.2, "bass": 0.0, "motion": 0.15, "sparkle": 0.35, "beat": 0.1}[layer]
     stereo[:, 0] *= math.cos((pan + 1) * math.pi / 4) * math.sqrt(2)
@@ -718,34 +975,7 @@ def _render_village(family, layer, chord, bpm, key_pc):
     return (stereo * (STEM_PEAK / peak)).astype(np.float32)
 
 
-def cafe_melody(chord, key_pc, seed):
-    """One loop of bossa melody as [(8th index 0..31, MIDI, length in 8ths)]:
-    two phrases of four long, syncopated notes that mostly step down through
-    the chord's colour tones (3rd, 5th, 7th, 9th, from lofi_chord), the first
-    ending with a breath, the second landing on the 9th or the 3rd."""
-    rng = np.random.default_rng(seed)
-    colour = {m % 12 for m in lofi_chord(chord, key_pc)}
-    tones = [m for m in range(69, 89) if m % 12 in colour]
-    a = CAFE_PHRASES[int(rng.integers(len(CAFE_PHRASES)))]
-    b = CAFE_PHRASES[int(rng.integers(len(CAFE_PHRASES)))]
-    i = min(range(len(tones)), key=lambda k: abs(tones[k] - 81))
-    notes = []
-    for bar0, cell, last in ((0, a, False), (2, b, True)):
-        for k, step in enumerate(cell):
-            if k:
-                i = int(np.clip(i + rng.choice([-1, -1, -1, 1, -2, 2]), 0, len(tones) - 1))
-            m = tones[i]
-            nxt = cell[k + 1] if k + 1 < len(cell) else 16
-            length = nxt - step
-            if k == len(cell) - 1:
-                if last:
-                    land = [t for t in tones if t % 12 in ((chord[0] + 2) % 12, lofi_chord(chord, key_pc)[0] % 12)]
-                    m = min(land or tones, key=lambda t: abs(t - m))
-                if not last:                          # a breath before the answer
-                    length = max(1, min(length, 3, 15 - step))
-            notes.append((bar0 * 8 + step, m, length))
-        i = min(range(len(tones)), key=lambda k: abs(tones[k] - 79))
-    return notes
+
 
 
 def _rim():
@@ -776,61 +1006,63 @@ def _room(mono, wet, decay_s):
     return mono[:, None] * (1.0 - wet) + tail * wet
 
 
-def _render_cafe(family, layer, chord, bpm, key_pc):
-    n = loop_frames(bpm)
-    beat = n // BEATS
+def _render_cafe(family, layer, song, bpm, key_pc, seed=0):
+    n = loop_frames(bpm) if song is None else song_frames(bpm, song)
+    beat = loop_frames(bpm) // BEATS
     eighth = beat // 2
-    seed = zlib.crc32(repr(("cafe", family, layer, chord, bpm, key_pc)).encode())
-    rng = np.random.default_rng(seed)
+    rng = np.random.default_rng(zlib.crc32(repr(("cafe", family, layer, song, bpm, key_pc, seed)).encode()))
     human = int(0.004 * SR)
     buf = np.zeros(n)
-    t = np.arange(n) / SR
+    bars = BEATS // 4 if song is None else len(song)
 
     def at8(index):                                   # straight 8ths, a little human
         return index * eighth + int(rng.integers(-human, human + 1))
 
     if layer == "pad":                                # a soft sustained 7th chord
-        voices = [_in_range(chord[0], 48, 59)[0]] + lofi_chord(chord, key_pc)
-        swell = 1.0 + 0.12 * np.sin(2 * np.pi * _cyc(0.5 / (n / SR), n) * t)
-        for m in voices:
-            f = synth.freq(m)
-            for h in range(1, 5):
-                buf += (0.3 ** (h - 1)) / h * np.sin(2 * np.pi * _cyc(f * h, n) * t)
-        buf *= swell / len(voices)
+        _sustain(buf, song, beat, lambda c: [_in_range(c[0], 48, 59)[0]] + lofi_chord(c, key_pc), 0.3, 4,
+                 sf_kind="strings")
         wet, decay = 0.35, 2.5
     elif layer == "bass":                             # root on 1, fifth on 3, with pickups
-        root = _in_range(chord[0], 40, 51)[0]
-        for bar in range(BEATS // 4):
-            for step, m, vel, length in ((0, root, 1.0, 0.75), (3, root + 7, 0.55, 0.3),
-                                         (4, root + 7, 0.85, 0.75), (7, root, 0.5, 0.3)):
-                _place(buf, at8(bar * 8 + step), _upright(m, length) * vel)
+        for bar in range(bars):
+            r1 = _in_range(chord_at(song, bar)[0], 40, 51)[0]
+            r3 = _in_range(chord_at(song, bar, 2)[0], 40, 51)[0]
+            nxt = _in_range(chord_at(song, bar + 1)[0], 40, 51)[0]
+            fifth = r3 + 7 if r3 == r1 else r3
+            for step, m, vel, length in ((0, r1, 1.0, 0.75), (3, fifth, 0.55, 0.3),
+                                         (4, fifth, 0.85, 0.75), (7, nxt, 0.5, 0.3)):
+                _note(buf, at8(bar * 8 + step), m, "upright", length, vel)
         wet, decay = 0.12, 1.2
     elif layer == "motion":                           # nylon guitar on the clave
-        voices = lofi_chord(chord, key_pc)
-        mute = int(0.32 * SR)
-        for rep in range(BEATS // 8):
+        for rep in range(bars // 2):
             for k, step in enumerate(CAFE["clave8"]):
+                voices = lofi_chord(chord_at(song, rep * 2 + step // 8, (step % 8) // 2), key_pc)
                 vel = (0.95 if step % 2 else 0.75) * rng.uniform(0.9, 1.0)
                 for j, m in enumerate(voices):        # a quick roll, low string first
-                    note = _pluck(m, "nylon", 0.5)
-                    note[mute:] *= np.linspace(1.0, 0.0, note.size - mute)
-                    _place(buf, at8(rep * 16 + step) + j * int(0.009 * SR), note * vel)
-        buf /= len(voices) ** 0.5
+                    _note(buf, at8(rep * 16 + step) + j * int(0.009 * SR), m, "nylon", 0.45, vel / 2.0,
+                          damp_s=0.32)
         wet, decay = 0.2, 1.5
     elif layer == "sparkle":                          # the melody
         lead = CAFE["lead"].get(family, "vibes")
-        for index, m, length in cafe_melody(chord, key_pc, seed):
+        for index, m, length in song_melody(song, key_pc, seed, "cafe"):
             dur = max(0.5, length * eighth / SR * 1.2)
-            _place(buf, at8(index), _pluck(m, lead, dur) * rng.uniform(0.8, 1.0))
+            _note(buf, at8(index), m, lead, dur, rng.uniform(0.8, 1.0))
         wet, decay = 0.3, 2.2
+    elif _collect is not None:                        # the bank's brush kit
+        for q in range(bars * 4):
+            _note(buf, at8(q * 2), 0, "brush_tap" if q % 2 else "brush_swirl", 0.3, 0.55 if q % 2 else 0.4)
+        for rep in range(bars // 2):
+            for step in CAFE["clave8"]:
+                _note(buf, at8(rep * 16 + step), 0, "side_stick", 0.2, 0.6)
+        wet, decay = 0.15, 1.0
     else:                                             # brushes, rim click on the clave
         rim = _rim()
-        for q in range(BEATS):
+        for q in range(bars * 4):
             _place(buf, at8(q * 2), _brush(rng, q % 2 == 1) * (0.5 if q % 2 else 0.3))
-        for rep in range(BEATS // 8):
+        for rep in range(bars // 2):
             for step in CAFE["clave8"]:
                 _place(buf, at8(rep * 16 + step), rim * 0.45)
         wet, decay = 0.15, 1.0
+    _flush(buf)
     buf = synth.lowpass_fft(buf, CAFE["cutoff_hz"], 2)
     stereo = _room(buf, wet, decay)
     pan = {"pad": 0.0, "bass": 0.0, "motion": -0.3, "sparkle": 0.25, "beat": 0.15}[layer]
@@ -852,12 +1084,19 @@ def pulse_cell(family, seed_extra=0):
 
 def pulse_pitches(chord, key_pc):
     """Five pitches the cell walks: the chord's tones plus its 9th and 6th,
-    in the key's scale where possible, MIDI 64-79."""
+    MIDI 64-79."""
     root, pcs = chord
     want = list(pcs) + [(root + 2) % 12, (root + 9) % 12]
     pool = sorted({m for pc in want for m in _in_range(pc, 64, 79)})
     step = max(1, len(pool) // 5)
     return pool[::step][:5] if len(pool) >= 5 else (pool * 5)[:5]
+
+
+def twin_pitches(key_pc):
+    """The drifting twin's five pitches: the key's major pentatonic, which
+    sits over every chord of the key. The twin plays k 16ths ahead, across
+    the bar line, so it cannot follow the chords itself."""
+    return [m for m in range(64, 80) if (m - key_pc) % 12 in (0, 2, 4, 7, 9)][:5]
 
 
 def phase_at(loops):
@@ -871,42 +1110,41 @@ def phase_at(loops):
     return k % PULSE["cell16"], x
 
 
-def _render_pulse(family, layer, chord, bpm, key_pc):
-    n = loop_frames(bpm)
-    beat = n // BEATS
+def _render_pulse(family, layer, song, bpm, key_pc):
+    n = song_frames(bpm, song)
+    beat = loop_frames(bpm) // BEATS
     six = beat // 4
     eighth = beat // 2
-    bars = BEATS // 4
+    bars = len(song)
     buf = np.zeros(n)
     if layer in ("motion", "phase"):
         onsets, order = pulse_cell(family)
-        pitches = pulse_pitches(chord, key_pc)
         voice = "marimba" if layer == "motion" else PULSE["phase"].get(family, "vibes")
         shift = 0 if layer == "motion" else 12 if voice in ("marimba", "sine", "flute") else 0
         for bar in range(bars):
+            pitches = (pulse_pitches(chord_at(song, bar), key_pc) if layer == "motion"
+                       else twin_pitches(key_pc))
             for j, slot in enumerate(onsets):
                 m = pitches[order[j]] + shift
                 vel = 1.0 if slot % 4 == 0 else 0.78
-                _place(buf, bar * 16 * six + slot * six, _pluck(m, voice, 0.9) * vel)
+                _note(buf, bar * 16 * six + slot * six, m, voice, 0.9, vel)
         wet, decay = (0.22, 1.8) if layer == "motion" else (0.3, 2.2)
     elif layer == "pad":                               # pulsing 8th-note chords that breathe
-        voices = sorted(next(m for m in range(55, 67) if m % 12 == pc) for pc in chord[1])
         for i in range(bars * 8):
+            voices = sorted(next(m for m in range(55, 67) if m % 12 == pc)
+                            for pc in chord_at(song, i // 8, (i % 8) // 2)[1])
             breath = 0.55 + 0.45 * math.sin(math.pi * (i % 16) / 16.0)   # swell over 2 bars
             for j, m in enumerate(voices):
-                _place(buf, i * eighth + j * int(0.003 * SR), _pluck(m, "ep", 0.5) * breath * 0.6)
-        buf /= len(voices)
+                _note(buf, i * eighth + j * int(0.003 * SR), m, "ep", 0.5, breath * 0.6 / len(voices))
         wet, decay = 0.3, 2.0
-    else:                                              # a long bass note per 2 bars, swelling
-        root = _in_range(chord[0], 36, 47)[0]
-        t = np.arange(2 * 4 * beat) / SR
-        f = synth.freq(root)
-        tone = (np.sin(2 * np.pi * f * t) + 0.3 * np.sin(2 * np.pi * 3 * f * t)
-                + 0.12 * np.sin(2 * np.pi * 5 * f * t))
-        env = np.sin(np.pi * np.clip(t / t[-1], 0, 1)) ** 1.5
-        for half in range(2):
-            _place(buf, half * 8 * beat, tone * env)
+    else:                                              # a swelling bass note per chord
+        for bar in range(bars):
+            chords = song[bar]
+            slot = 4 * beat // len(chords)
+            for j, chord in enumerate(chords):
+                _note(buf, bar * 4 * beat + j * slot, _in_range(chord[0], 36, 47)[0], "bowed_bass", slot / SR, 1.0)
         wet, decay = 0.25, 2.5
+    _flush(buf)
     stereo = _circular_reverb(buf, wet, decay)
     pan = {"pad": 0.0, "bass": 0.0, "motion": -0.35, "phase": 0.35}[layer]
     stereo[:, 0] *= math.cos((pan + 1) * math.pi / 4) * math.sqrt(2)
@@ -1007,7 +1245,9 @@ class _Layer:
 class _Deck:
     def __init__(self, part, family, bpm, style="ambient"):
         self.part, self.family, self.bpm, self.style = part, family, bpm, style
-        self.n = loop_frames(bpm)
+        self.n = loop_frames(bpm)       # four bars: the unit of every loop
+        self.labels = None              # the song, as chord labels per bar
+        self.song = None                # ... and as chords in the room key
         self.weight = 0.0
         self.target = 0.0
         self.layers = {name: _Layer() for name in STYLE_LAYERS[style]}
@@ -1116,6 +1356,8 @@ class Bed:
         self.proc = None
         self.pos = 0
         self.chord = None
+        self.pos_wall = clock()
+        self.sf = False                 # pitched layers play through the SoundFont
         self.levels = {k: 0.0 for k in ALL_LAYERS + WEATHER_LAYERS}
         self.weather = weather if weather is not None else weather_mod.Weather(log=self.log)
         self.wx = dict(weather_mod.NEUTRAL)          # the eased weather mood
@@ -1200,10 +1442,11 @@ class Bed:
             if deck.target == 0.0 and deck.weight < 1e-3:
                 del self.decks[key]
         try:
-            self.chord = chord_spec(cfg, now)
             self.key_pc = (9 + conductor.fold_offset(room_state.root_offset(cfg))) % 12
+            for deck in self.decks.values():
+                deck.labels, deck.song = song_for(deck.part, deck.style, cfg, now)
         except Exception as e:
-            self.log(f"bed: chord: {e}")
+            self.log(f"bed: song: {e}")
         try:
             mood = self.weather.mood(cfg, now)
         except Exception as e:
@@ -1213,11 +1456,16 @@ class Bed:
             self.wx[k] = _ramp(self.wx[k], float(mood.get(k, 0.0)), dt, WX_TAU_S, WX_TAU_S)
         self.levels = levels(sig.get("intensity", 0.0), sig.get("quiet_s", 0.0),
                              sig.get("waiting", 0), sig.get("tense", False), wx=self.wx)
+        sf = self.sf = soundfont.enabled(cfg)
         for deck in self.decks.values():
             deck.weight = _ramp(deck.weight, deck.target, dt, TAU_DECK_S, TAU_DECK_S)
             for name, lay in deck.layers.items():
-                key = (deck.family, name, None if name in CHORDLESS else self.chord, deck.bpm,
-                       deck.style, self.key_pc if deck.style in KEYED_STYLES else 9)
+                if deck.song is None:
+                    continue
+                seed = (melody_seed(deck.part, deck.style, deck.family, deck.labels, now)
+                        if MELODY_LAYER.get(deck.style) == name else 0)
+                key = (deck.family, name, None if name in CHORDLESS else deck.song, deck.bpm,
+                       deck.style, self.key_pc if deck.style in KEYED_STYLES else 9, seed, sf)
                 if key != lay.key:
                     stem = self._want(key)
                     if stem is not None:
@@ -1254,14 +1502,16 @@ class Bed:
         dt = frames / SR if dt is None else dt
         m0 = self.master
         self.master = _ramp(self.master, self.master_target, dt, TAU_MASTER_S, TAU_MASTER_S)
+        self.pos_wall = self.clock()
         for deck in self.decks.values():
-            idx = (self.pos + np.arange(frames)) % deck.n
+            idx = self.pos + np.arange(frames)          # each stem wraps at its own length
             wob = _wobble(self.pos, frames) if deck.style == "lofi" else None
             ph = phase_at(self.pos / deck.n) if deck.style == "pulse" else None
             six = deck.n // BEATS // 4
             for name, lay in deck.layers.items():
                 # equal-power: two unrelated decks at 0.5 each keep the level
-                g = lay.gain * math.sqrt(max(0.0, deck.weight)) * STYLE_TRIM.get(deck.style, 1.0)
+                g = (lay.gain * math.sqrt(max(0.0, deck.weight)) * STYLE_TRIM.get(deck.style, 1.0)
+                     * (SOUNDFONT_TRIM.get(deck.style, 1.0) if lay.key and lay.key[-1] else 1.0))
                 if lay.stem is None or g < 1e-4:
                     lay.xf = 0
                     continue
@@ -1311,6 +1561,34 @@ class Bed:
             res[:, c] = low * gl + (out[:, c] - low) * gh
         return res
 
+    # ----- the song clock (the notes follow it) -----
+
+    def position(self, now=None):
+        """(deck, bar, beat) the listener hears now, on the leading deck, or
+        None. The mixer runs LATENCY_FRAMES ahead of the speakers."""
+        decks = [d for d in list(self.decks.values()) if d.labels and d.weight > 0.05]
+        if not decks:
+            return None
+        deck = max(decks, key=lambda d: d.weight)
+        now = self.clock() if now is None else now
+        f = self.pos - LATENCY_FRAMES + (now - self.pos_wall) * SR
+        bar_len = deck.n / 4.0
+        p = f % (bar_len * len(deck.labels))
+        bar = int(p // bar_len)
+        return deck, bar, int((p - bar * bar_len) // (bar_len / 4))
+
+    def label_at(self, now=None):
+        """The chord label (in A) the bed plays at `now`, or None when it is
+        not playing."""
+        if self.proc is None or self.master < 0.02:
+            return None
+        pos = self.position(now)
+        if pos is None:
+            return None
+        deck, bar, beat = pos
+        labels = deck.labels[bar % len(deck.labels)]
+        return labels[min(len(labels) - 1, beat * len(labels) // 4)]
+
     def _write(self, block):
         if self.proc is None:
             if self.clock() < self.retry_at:
@@ -1346,14 +1624,33 @@ class Bed:
                     pass
             self.proc = None
 
+    def _chord_now(self):
+        pos = self.position()
+        if pos is None or pos[0].song is None:
+            return None
+        deck, bar, beat = pos
+        root, pcs = chord_at(deck.song, bar, beat)
+        return [root, list(pcs)]
+
+    def _song_status(self):
+        pos = self.position()
+        if pos is None:
+            return None
+        deck, bar, beat = pos
+        sections = [" ".join("/".join(b) for b in deck.labels[i:i + 4]) for i in range(0, len(deck.labels), 4)]
+        return {"bar": bar + 1, "bars": len(deck.labels), "section": SONG_FORM[bar // 4] if len(deck.labels) == 16 else "hold",
+                "sections": sections}
+
     def write_status(self):
         try:
             stateio.save_json(STATUS_FILE, {
                 "updated": self.clock(), "playing": self.proc is not None,
-                "master": round(self.master, 3), "chord": self.chord,
+                "master": round(self.master, 3), "chord": self._chord_now(),
+                "song": self._song_status(),
                 "levels": {k: round(v, 3) for k, v in self.levels.items()},
                 "style": settings(self.load_config())["style"],
                 "focus": self.focus,
+                "soundfont": self.sf,
                 "weather": {k: round(v, 3) for k, v in self.wx.items()},
                 "decks": [{"part": d.part, "style": d.style, "family": d.family, "bpm": d.bpm,
                            "weight": round(d.weight, 3),
@@ -1381,6 +1678,8 @@ class Bed:
             self._write(block)              # blocks while the device drains: the clock
 
     def start(self):
+        global current
+        current = self
         threading.Thread(target=self._render_loop, name="claudio-bed-render",
                          daemon=True).start()
         t = threading.Thread(target=self.run, name="claudio-bed", daemon=True)

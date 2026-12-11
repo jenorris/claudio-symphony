@@ -86,6 +86,64 @@ class HarmonyTests(unittest.TestCase):
         self.assertEqual(bed.voicing("pad", E)[0] % 12, 4)                   # root in the bass
 
 
+class SongTests(unittest.TestCase):
+    def test_aaba_one_chord_per_bar_two_for_eight(self):
+        labels = bed.song_labels(("A", "E", "F#m", "D"), ("D", "E", "C#m", "F#m"))
+        self.assertEqual(len(labels), 16)
+        self.assertEqual(labels[0:4], labels[4:8])
+        self.assertEqual(labels[0:4], labels[12:16])
+        self.assertEqual([b[0] for b in labels[8:12]], ["D", "E", "C#m", "F#m"])
+        canon = bed.song_labels(tuple(bed.music.PROGRESSIONS["canon"]), bed.BRIDGES["canon"])
+        self.assertEqual(canon[0], ("A", "E"))
+        self.assertEqual(bed.song_labels(("A", "E"), ("D",))[0:4], (("A",), ("A",), ("E",), ("E",)))
+
+    def test_the_plan_follows_style_part_day_and_your_hold(self):
+        self.assertEqual(bed.song_plan("night", "lofi", {}, 0)[2], "lofi")
+        days = {bed.song_plan("morning", "village", {}, d * 86400.0)[2] for d in range(10)}
+        self.assertGreater(len(days), 1)                                    # varies by day
+        held = {"progression": {"enabled": True, "steps": ["Am", "G", "F", "E"], "preset": "andalusian"}}
+        a, b, name = bed.song_plan("night", "lofi", held, 0)
+        self.assertEqual((a, b, name), (("Am", "G", "F", "E"), bed.BRIDGES["andalusian"], "andalusian"))
+
+    def test_the_song_follows_the_key_and_the_dominant_hold(self):
+        labels, song = bed.song_for("night", "lofi", {"root_offset": 2, "conductor": {"enabled": False}}, 0)
+        self.assertEqual(len(song), 16)
+        self.assertEqual(song[0][0][0], (bed.music.CHORDS[labels[0][0]][1] + 2) % 12)
+        with mock.patch.object(bed.room_state, "_dominant_hold", return_value="E"):
+            labels, song = bed.song_for("night", "lofi", {}, 0)
+        self.assertEqual(labels, (("E",),) * 4)
+
+    def test_one_melody_per_part_all_day(self):
+        lab = bed.song_labels(("A", "E", "F#m", "D"), ("D", "E", "C#m", "F#m"))
+        day = time.mktime((2026, 12, 11, 9, 0, 0, 0, 0, -1))
+        self.assertEqual(bed.melody_seed("morning", "village", "air", lab, day),
+                         bed.melody_seed("morning", "village", "air", lab, day + 3 * 3600))
+        self.assertNotEqual(bed.melody_seed("morning", "village", "air", lab, day),
+                            bed.melody_seed("morning", "village", "air", lab, day + 86400))
+
+    def test_song_stems_change_chord_on_the_bar(self):
+        song = bed.song_chords(bed.song_labels(("A", "E", "F#m", "D"), ("D", "E", "C#m", "F#m")))
+        stem = bed.render_stem("keys", "bass", song, 80)
+        bar = bed.loop_frames(80) // 4
+        self.assertEqual(len(stem), 4 * bed.loop_frames(80))
+        x = stem[:, 0].astype(np.float64)
+        f = np.fft.rfftfreq(bar // 2, 1 / bed.SR)
+        def low_pc(b):                                  # strongest pitch in the bar's first half
+            spec = np.abs(np.fft.rfft(x[b * bar:b * bar + bar // 2]))
+            band = (f > 60) & (f < 130)
+            hz = f[band][np.argmax(spec[band])]
+            return int(round(12 * np.log2(hz / 440.0))) % 12
+        self.assertEqual([low_pc(b) for b in range(4)], [0, 7, 9, 5])   # A E F# D, relative to A
+
+    def test_seams_hold_for_whole_songs(self):
+        song = bed.song_chords(bed.song_labels(("Bm", "E", "A", "F#m"), ("D", "C#m", "Bm", "E")))
+        for style, layers in (("ambient", ("pad", "motion")), ("lofi", ("pad", "motion")), ("cafe", ("pad",))):
+            for layer in layers:
+                x = bed.render_stem("keys", layer, song, 84, style, 9, 5).astype(np.float64)
+                near = max(np.abs(np.diff(x[-9:], axis=0)).max(), np.abs(np.diff(x[:9], axis=0)).max())
+                self.assertLessEqual(float(np.abs(x[0] - x[-1]).max()), max(near * 1.5, 0.02), (style, layer))
+
+
 class StemTests(unittest.TestCase):
     def test_stems_loop_seamlessly_at_the_bed_tempo(self):
         for fam in ("wood", "air"):
@@ -123,8 +181,25 @@ class FakeProc:
         self.closed = True
 
 
-class MixerTests(unittest.TestCase):
+_RENDERED = {}
+_render = bed.render_stem
+
+
+def _memo_render(*key):
+    """Stems are pure functions of their key: render each once per test run."""
+    if key not in _RENDERED:
+        _RENDERED[key] = _render(*key)
+    return _RENDERED[key].copy()
+
+
+class MixerBase(unittest.TestCase):
+    """A mixer on a fake player and clock. No tests of its own, so the
+    classes built on it do not re-run each other's."""
+
     def setUp(self):
+        patcher = mock.patch.object(bed, "render_stem", _memo_render)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.cfg = {"bed": {"enabled": True, "gain": 0.8}, "master_gain": 0.5,
                     "progression": {"enabled": True, "steps": ["A"], "step_s": 8, "t0": 0}}
         self.t = [time.mktime((2026, 4, 10, 15, 0, 0, 0, 0, -1))]   # afternoon, no blend
@@ -144,6 +219,8 @@ class MixerTests(unittest.TestCase):
                 self.bed._write(self.bed.mix_block())
             self.t[0] += 0.37
 
+
+class MixerTests(MixerBase):
     def test_plays_through_one_player_with_every_layer(self):
         self.settle()
         self.assertEqual(len(self.procs), 1)
@@ -160,7 +237,7 @@ class MixerTests(unittest.TestCase):
         self.cfg["progression"] = {"enabled": True, "steps": ["E"], "step_s": 8, "t0": 0}
         self.bed.control(0.37); self.bed.render_pending(block=False); self.bed.control(0.0)
         pad = next(iter(self.bed.decks.values())).layers["pad"]
-        self.assertEqual(pad.key[2], E)
+        self.assertEqual(bed.chord_at(pad.key[2], 0), E)
         self.assertIsNotNone(pad.prev)
         self.assertGreater(pad.xf, 0)
 
@@ -197,7 +274,34 @@ class MixerTests(unittest.TestCase):
         self.assertEqual(len(self.procs), 2)
 
 
-class DeviceTests(MixerTests):
+class SongClockTests(MixerBase):
+    def test_the_notes_follow_the_beds_bar_line(self):
+        self.cfg["progression"] = {"enabled": True, "steps": ["A", "E", "F#m", "D"], "preset": "pop"}
+        self.settle(4.0)
+        deck = next(iter(self.bed.decks.values()))
+        self.assertEqual(len(deck.labels), 16)
+        bar = deck.n / 4.0
+        now = self.t[0]
+        seen = []
+        for k in range(5):                                  # the middle of bars 0..4 at the ear
+            self.bed.pos = int(bed.LATENCY_FRAMES + (k + 0.5) * bar)
+            self.bed.pos_wall = now
+            seen.append(self.bed.label_at(now))
+        self.assertEqual(seen, ["A", "E", "F#m", "D", "A"])
+        old = bed.current
+        bed.current = self.bed
+        try:
+            self.assertEqual(bed.room_state.chord(self.cfg, now)[2], "A")
+        finally:
+            bed.current = old
+
+    def test_silent_bed_leaves_the_chords_to_the_conductor(self):
+        self.settle(2.0)
+        self.bed.proc = None
+        self.assertIsNone(self.bed.label_at())
+
+
+class DeviceTests(MixerBase):
     def test_a_new_default_output_device_restarts_the_player(self):
         dev = [98]
         self.bed.device = lambda: dev[0]
@@ -223,9 +327,9 @@ class DeviceTests(MixerTests):
 
 class SettingsTests(unittest.TestCase):
     def test_off_by_default_and_clamped(self):
-        self.assertEqual(bed.settings({}), {"enabled": False, "gain": 0.5, "style": "ambient"})
+        self.assertEqual(bed.settings({}), {"enabled": False, "gain": 0.5, "style": "ambient", "soundfont": True})
         self.assertEqual(bed.settings({"bed": {"enabled": 1, "gain": 7, "style": "jazz"}}),
-                         {"enabled": True, "gain": 1.0, "style": "ambient"})
+                         {"enabled": True, "gain": 1.0, "style": "ambient", "soundfont": True})
         self.assertEqual(bed.settings({"bed": {"style": "auto"}})["style"], "auto")
         self.assertEqual(bed.settings({"bed": {"gain": "loud"}})["gain"], 0.5)
 
@@ -318,17 +422,27 @@ class LofiTests(unittest.TestCase):
 
 
 class VillageTests(unittest.TestCase):
-    def test_melody_phrase_echo_contrast_and_landing(self):
-        for chord in (A, E, (11, (2, 6, 11))):
-            mel = bed.village_melody(chord, 9, 3)
-            pent = {(9 + i) % 12 for i in (0, 2, 4, 7, 9)}
-            self.assertTrue(all(m % 12 in pent and 67 <= m <= 88 for _, m, _ in mel))
-            strong = [m for i, m, _ in mel if i % 4 == 0 and i < 24]
-            self.assertTrue(all(m % 12 in chord[1] for m in strong), chord)
-            bar = lambda b: [i - b * 8 for i, _, _ in mel if b * 8 <= i < b * 8 + 8]
-            self.assertEqual(bar(0), bar(1))                  # the echo keeps the rhythm
-            self.assertEqual(mel[-1][1] % 12, chord[0])       # and the loop lands home
+    def test_the_melody_is_a_song_in_aaba(self):
+        song = bed.song_chords(bed.song_labels(*bed.song_plan("morning", "village", {}, 0)[:2]))
+        pent = {(9 + i) % 12 for i in (0, 2, 4, 7, 9)}
+        for seed in range(8):
+            mel = bed.song_melody(song, 9, seed, "village")
+            self.assertTrue(all(m % 12 in pent and 67 <= m <= 86 for _, m, _ in mel))
             self.assertTrue(all(length >= 1 for _, _, length in mel))
+            bars = lambda lo, hi: [(i - lo * 8, m) for i, m, _ in mel if lo * 8 <= i < hi * 8]
+            self.assertEqual(bars(0, 3), bars(4, 7))            # A again ...
+            self.assertNotEqual(bars(0, 4), bars(4, 8))         # ... with a new ending
+            self.assertEqual(bars(4, 8), bars(12, 16))          # the last A repeats the second
+            self.assertNotEqual(bars(8, 12), bars(0, 4))        # B contrasts
+            rhythm = lambda b: [i - b * 8 for i, _, _ in mel if b * 8 <= i < b * 8 + 8]
+            self.assertEqual(rhythm(0), rhythm(1))              # bar 2 sequences the motif
+            for i, m, _ in mel:                                 # strong beats are chord tones
+                if i % 4 == 0:
+                    self.assertIn(m % 12, bed.chord_at(song, i // 8, (i % 8) // 2)[1], (seed, i))
+            closed = [m for i, m, _ in mel if 7 * 8 <= i < 8 * 8][-1]
+            self.assertIn(closed % 12, {9, bed.chord_at(song, 7)[0]})   # A2 closes home
+            self.assertGreater(min(m for i, m, _ in mel if 64 <= i < 88),   # the bridge sits higher
+                               min(m for i, m, _ in mel if i < 24) - 1)
 
     def test_oom_pah_and_the_family_lead(self):
         self.assertEqual(bed.VILLAGE["lead"]["bells"], "glock")
@@ -347,19 +461,15 @@ class VillageTests(unittest.TestCase):
 
 
 class CafeTests(unittest.TestCase):
-    def test_melody_moves_through_colour_tones_and_lands_on_the_9th_or_3rd(self):
-        for chord in (A, E, (11, (2, 6, 11))):
-            colour = {m % 12 for m in bed.lofi_chord(chord, 9)}
-            for seed in range(6):
-                mel = bed.cafe_melody(chord, 9, seed)
-                self.assertEqual(len(mel), 8)                         # two phrases of four
-                self.assertTrue(all(m % 12 in colour and 69 <= m <= 88 for _, m, _ in mel))
-                self.assertTrue(all(length >= 1 for _, _, length in mel))
-                self.assertIn(mel[-1][1] % 12, {(chord[0] + 2) % 12, bed.lofi_chord(chord, 9)[0] % 12})
-                off = [i for i, _, _ in mel if i % 2]
-                self.assertGreaterEqual(len(off), 2, "bossa melodies sit off the beat")
-                end1 = mel[3][0] + mel[3][2]
-                self.assertLess(end1, 16, "the first phrase breathes before the second")
+    def test_melody_moves_through_each_bars_colour_tones(self):
+        song = bed.song_chords(bed.song_labels(*bed.song_plan("midday", "cafe", {}, 0)[:2]))
+        for seed in range(6):
+            mel = bed.song_melody(song, 9, seed, "cafe")
+            for i, m, _ in mel[:-1]:                    # the closing note may land on the tonic
+                colour = {x % 12 for x in bed.lofi_chord(bed.chord_at(song, i // 8, (i % 8) // 2), 9)}
+                self.assertIn(m % 12, colour, (seed, i))
+            off = [i for i, _, _ in mel if i % 2]
+            self.assertGreaterEqual(len(off), 4, "bossa melodies sit off the beat")
 
     def test_guitar_and_rim_play_the_bossa_clave(self):
         bpm = 120
@@ -457,7 +567,7 @@ class PulseTests(unittest.TestCase):
         self.assertEqual(bed.deck_bpm("night", "pulse"), 92)
 
 
-class StyleMixerTests(MixerTests):
+class StyleMixerTests(MixerBase):
     def test_auto_in_the_morning_plays_village(self):
         self.cfg["bed"]["style"] = "auto"
         self.t[0] = time.mktime((2026, 4, 10, 8, 30, 0, 0, 0, -1))

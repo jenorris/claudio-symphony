@@ -375,7 +375,8 @@ claudio otel  (one long-lived process on 127.0.0.1:4319)
        │  ├─ resolves the preset: session pin → attribute / cwd rule → room / default
        │  ├─ room mode: each session plays a part (lead, counter, bass, bells) in one band
        │  ├─ pages you (a short rising figure) while a session waits on a prompt or question
-       │  ├─ optional backing bed (`claudio bed on`): generated chord layers that swell with the work
+       │  ├─ optional backing bed (`claudio bed on`): a 16-bar song whose layers swell with the work;
+       │  │    real instruments with FluidSynth (`claudio bed soundfont fetch`)
        │  ├─ the day follows the sun: styles and colours turn at sunrise and golden hour (`claudio daylight`)
        │  ├─ optional weather (`claudio weather on`): rain and snow textures; cold sounds crisp, warm round
        │  ├─ rate-limits per voice, banks "pressure" for the next note
