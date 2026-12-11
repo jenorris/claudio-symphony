@@ -29,10 +29,14 @@ Styles (config bed.style):
            stabs on 2 and 4), a hummable melody in the family's lead
            instrument (glockenspiel, ocarina, marimba, harp, toy piano),
            glockenspiel twinkles and a soft shaker with a woodblock
+  cafe     bossa nova: a nylon guitar comping the clave in rootless 7th and
+           9th voicings, an upright bass on root and fifth with the bossa
+           pickups, a soft pad, a lyrical melody in the family's lead (vibes,
+           flute, Rhodes), and brushes with a rim click on the clave
   pulse    minimalist, for deep focus: a one-bar mallet cell and its twin,
            which slowly drifts out of phase with it a 16th at a time (live,
            in the mixer), over pulsing 8th-note chords and a long bass
-  auto     village in the morning and at midday, ambient in the
+  auto     village in the morning, cafe at midday, ambient in the
            afternoon, lofi in the evening and at night; the day blend
            crossfades one into the next. Focus mode: after a long busy
            stretch auto crossfades into pulse, and back when it calms
@@ -84,17 +88,20 @@ BEATS = 16                      # one loop = 4 bars of 4 beats
 LAYERS = ("pad", "bass", "motion", "sparkle")          # the ambient style
 STYLE_LAYERS = {"ambient": LAYERS, "lofi": ("pad", "bass", "motion", "beat", "dust"),
                 "village": ("pad", "bass", "motion", "sparkle", "beat"),
-                "pulse": ("pad", "bass", "motion", "phase")}
+                "pulse": ("pad", "bass", "motion", "phase"),
+                "cafe": ("pad", "bass", "motion", "sparkle", "beat")}
 ALL_LAYERS = ("pad", "bass", "motion", "sparkle", "beat", "dust", "phase")
 WEATHER_LAYERS = ("rain", "snow")                       # over every style, one of each
 CHORDLESS = frozenset({"beat", "dust"})                 # same stem under every chord
-STYLES = ("ambient", "lofi", "village", "pulse", "auto")
+STYLES = ("ambient", "lofi", "village", "pulse", "cafe", "auto")
+KEYED_STYLES = frozenset({"lofi", "village", "pulse", "cafe"})   # stems follow the room key
 # Level match between styles at the same bed gain. Measured equal within
 # about 0.5 dB (busy: ambient -23.6, lofi -24 dBFS RMS at gain 0.6), so both
 # are 1.0; the trim stays so a new style can be matched without touching gain.
 STYLE_TRIM = {"ambient": 1.0, "lofi": 1.0, "village": 1.35,   # village: plucked, gappy, ~2.6 dB lower RMS
-              "pulse": 0.8}    # pulse: measured 1.7 dB hot; focus music sits just under the rest
-AUTO_STYLE = {"morning": "village", "midday": "village", "afternoon": "ambient",
+              "pulse": 0.8,    # pulse: measured 1.7 dB hot; focus music sits just under the rest
+              "cafe": 1.0}     # cafe: measured level with ambient (busy -23.5 dBFS both)
+AUTO_STYLE = {"morning": "village", "midday": "cafe", "afternoon": "ambient",
               "evening": "lofi", "night": "lofi"}
 BLOCK = 2048                    # frames per mix block (46 ms)
 CONTROL_EVERY = 8               # blocks between control ticks (~0.37 s)
@@ -148,6 +155,8 @@ PLUCKS = {
     "glock":   ((1.0, 1.0, 1.0), (2.76, 0.35, 0.45), (5.4, 0.15, 0.2)),
     "pizz":    ((1.0, 1.0, 0.28), (2.0, 0.45, 0.16), (3.0, 0.22, 0.1)),
     "vibes":   ((1.0, 1.0, 1.5), (4.0, 0.12, 0.25)),
+    "nylon":   ((1.0, 1.0, 0.8), (2.0, 0.55, 0.45), (3.0, 0.3, 0.28), (4.0, 0.16, 0.18),
+                (5.0, 0.08, 0.1)),
 }
 
 # Village: tempo per day part, a hint of swing, and the lead instrument each
@@ -176,6 +185,18 @@ def settings(cfg=None):
             out["style"] = b["style"]
     return out
 
+
+# Cafe: tempo per day part (straight 8ths; bossa is not swung), the clave
+# the guitar and rim click play (8th-note indices over two bars), and the
+# melody instrument by family.
+CAFE = {
+    "bpm": {"morning": 120, "midday": 126, "afternoon": 122, "evening": 112, "night": 104},
+    "clave8": (0, 3, 6, 10, 12),
+    "lead": {"wood": "vibes", "bells": "vibes", "strings": "flute", "keys": "ep",
+             "air": "flute", "sparse": "vibes"},
+    "cutoff_hz": 6000.0,
+}
+CAFE_PHRASES = ((1, 4, 7, 12), (0, 3, 6, 10), (2, 5, 8, 13), (1, 3, 6, 11))
 
 # Pulse: tempo per day part, the cell, the phasing schedule, and the voice the
 # drifting twin plays on, by family. The leading voice is always marimba.
@@ -230,6 +251,8 @@ def deck_bpm(part, style):
         return VILLAGE["bpm"][part]
     if style == "pulse":
         return PULSE["bpm"][part]
+    if style == "cafe":
+        return CAFE["bpm"][part]
     return daypart.PROFILES[part]["bed_bpm"]
 
 
@@ -245,7 +268,7 @@ def _smoothstep(e0, e1, x):
     return t * t * (3 - 2 * t)
 
 
-BEAT_FLOOR = {"lofi": 0.45}     # a steady groove whenever lofi plays (0 = drums follow the work only)
+BEAT_FLOOR = {"lofi": 0.45, "cafe": 0.3}     # a steady groove whenever lofi plays (0 = drums follow the work only)
 
 
 def levels(intensity=0.0, quiet_s=0.0, waiting=0, tense=False, beat_floor=0.0, wx=None):
@@ -394,6 +417,8 @@ def render_stem(family, layer, chord, bpm, style="ambient", key_pc=9):
         return _render_village(family, layer, chord, bpm, key_pc)
     if style == "pulse":
         return _render_pulse(family, layer, chord, bpm, key_pc)
+    if style == "cafe":
+        return _render_cafe(family, layer, chord, bpm, key_pc)
     fam = FAMILY.get(family, FAMILY["keys"])
     n = loop_frames(bpm)
     beat = n // BEATS
@@ -693,6 +718,128 @@ def _render_village(family, layer, chord, bpm, key_pc):
     return (stereo * (STEM_PEAK / peak)).astype(np.float32)
 
 
+def cafe_melody(chord, key_pc, seed):
+    """One loop of bossa melody as [(8th index 0..31, MIDI, length in 8ths)]:
+    two phrases of four long, syncopated notes that mostly step down through
+    the chord's colour tones (3rd, 5th, 7th, 9th, from lofi_chord), the first
+    ending with a breath, the second landing on the 9th or the 3rd."""
+    rng = np.random.default_rng(seed)
+    colour = {m % 12 for m in lofi_chord(chord, key_pc)}
+    tones = [m for m in range(69, 89) if m % 12 in colour]
+    a = CAFE_PHRASES[int(rng.integers(len(CAFE_PHRASES)))]
+    b = CAFE_PHRASES[int(rng.integers(len(CAFE_PHRASES)))]
+    i = min(range(len(tones)), key=lambda k: abs(tones[k] - 81))
+    notes = []
+    for bar0, cell, last in ((0, a, False), (2, b, True)):
+        for k, step in enumerate(cell):
+            if k:
+                i = int(np.clip(i + rng.choice([-1, -1, -1, 1, -2, 2]), 0, len(tones) - 1))
+            m = tones[i]
+            nxt = cell[k + 1] if k + 1 < len(cell) else 16
+            length = nxt - step
+            if k == len(cell) - 1:
+                if last:
+                    land = [t for t in tones if t % 12 in ((chord[0] + 2) % 12, lofi_chord(chord, key_pc)[0] % 12)]
+                    m = min(land or tones, key=lambda t: abs(t - m))
+                if not last:                          # a breath before the answer
+                    length = max(1, min(length, 3, 15 - step))
+            notes.append((bar0 * 8 + step, m, length))
+        i = min(range(len(tones)), key=lambda k: abs(tones[k] - 79))
+    return notes
+
+
+def _rim():
+    """A cross-stick click."""
+    t = np.arange(int(0.05 * SR)) / SR
+    tone = np.sin(2 * np.pi * 1750 * t) * np.exp(-t / 0.012)
+    click = np.random.default_rng(5).standard_normal(t.size)
+    click = (click - synth.lowpass_fft(click, 3000, 2)) * np.exp(-t / 0.004)
+    return 0.6 * tone + 0.5 * click
+
+
+def _brush(rng, accent):
+    """A brush on the snare: a short swish, sharper on 2 and 4."""
+    t = np.arange(int(0.3 * SR)) / SR
+    x = rng.standard_normal(t.size)
+    x = synth.lowpass_fft(x, 7000, 2) - synth.lowpass_fft(x, 1500, 2)
+    att = 0.012 if accent else 0.07
+    return x * np.minimum(1.0, t / att) * np.exp(-t / (0.09 if accent else 0.16))
+
+
+def _room(mono, wet, decay_s):
+    """Like _circular_reverb, but with the tail level-matched to the dry
+    signal first, so `wet` is a real ratio and plucks keep their attack
+    (the raw tail runs 4-40x the dry level and washes them out)."""
+    tail = _circular_reverb(mono, 1.0, decay_s)
+    dry = float(np.sqrt(np.mean(mono ** 2))) or 1.0
+    tail *= dry / (float(np.sqrt(np.mean(tail ** 2))) or 1.0)
+    return mono[:, None] * (1.0 - wet) + tail * wet
+
+
+def _render_cafe(family, layer, chord, bpm, key_pc):
+    n = loop_frames(bpm)
+    beat = n // BEATS
+    eighth = beat // 2
+    seed = zlib.crc32(repr(("cafe", family, layer, chord, bpm, key_pc)).encode())
+    rng = np.random.default_rng(seed)
+    human = int(0.004 * SR)
+    buf = np.zeros(n)
+    t = np.arange(n) / SR
+
+    def at8(index):                                   # straight 8ths, a little human
+        return index * eighth + int(rng.integers(-human, human + 1))
+
+    if layer == "pad":                                # a soft sustained 7th chord
+        voices = [_in_range(chord[0], 48, 59)[0]] + lofi_chord(chord, key_pc)
+        swell = 1.0 + 0.12 * np.sin(2 * np.pi * _cyc(0.5 / (n / SR), n) * t)
+        for m in voices:
+            f = synth.freq(m)
+            for h in range(1, 5):
+                buf += (0.3 ** (h - 1)) / h * np.sin(2 * np.pi * _cyc(f * h, n) * t)
+        buf *= swell / len(voices)
+        wet, decay = 0.35, 2.5
+    elif layer == "bass":                             # root on 1, fifth on 3, with pickups
+        root = _in_range(chord[0], 40, 51)[0]
+        for bar in range(BEATS // 4):
+            for step, m, vel, length in ((0, root, 1.0, 0.75), (3, root + 7, 0.55, 0.3),
+                                         (4, root + 7, 0.85, 0.75), (7, root, 0.5, 0.3)):
+                _place(buf, at8(bar * 8 + step), _upright(m, length) * vel)
+        wet, decay = 0.12, 1.2
+    elif layer == "motion":                           # nylon guitar on the clave
+        voices = lofi_chord(chord, key_pc)
+        mute = int(0.32 * SR)
+        for rep in range(BEATS // 8):
+            for k, step in enumerate(CAFE["clave8"]):
+                vel = (0.95 if step % 2 else 0.75) * rng.uniform(0.9, 1.0)
+                for j, m in enumerate(voices):        # a quick roll, low string first
+                    note = _pluck(m, "nylon", 0.5)
+                    note[mute:] *= np.linspace(1.0, 0.0, note.size - mute)
+                    _place(buf, at8(rep * 16 + step) + j * int(0.009 * SR), note * vel)
+        buf /= len(voices) ** 0.5
+        wet, decay = 0.2, 1.5
+    elif layer == "sparkle":                          # the melody
+        lead = CAFE["lead"].get(family, "vibes")
+        for index, m, length in cafe_melody(chord, key_pc, seed):
+            dur = max(0.5, length * eighth / SR * 1.2)
+            _place(buf, at8(index), _pluck(m, lead, dur) * rng.uniform(0.8, 1.0))
+        wet, decay = 0.3, 2.2
+    else:                                             # brushes, rim click on the clave
+        rim = _rim()
+        for q in range(BEATS):
+            _place(buf, at8(q * 2), _brush(rng, q % 2 == 1) * (0.5 if q % 2 else 0.3))
+        for rep in range(BEATS // 8):
+            for step in CAFE["clave8"]:
+                _place(buf, at8(rep * 16 + step), rim * 0.45)
+        wet, decay = 0.15, 1.0
+    buf = synth.lowpass_fft(buf, CAFE["cutoff_hz"], 2)
+    stereo = _room(buf, wet, decay)
+    pan = {"pad": 0.0, "bass": 0.0, "motion": -0.3, "sparkle": 0.25, "beat": 0.15}[layer]
+    stereo[:, 0] *= math.cos((pan + 1) * math.pi / 4) * math.sqrt(2)
+    stereo[:, 1] *= math.sin((pan + 1) * math.pi / 4) * math.sqrt(2)
+    peak = float(np.max(np.abs(stereo))) or 1.0
+    return (stereo * (STEM_PEAK / peak)).astype(np.float32)
+
+
 def pulse_cell(family, seed_extra=0):
     """The cell's rhythm: PULSE onsets 16th slots of one bar, always on the
     downbeat, fixed per family so phasing keeps its shape across chords."""
@@ -903,11 +1050,45 @@ def _ramp(cur, target, dt, tau_up, tau_down):
     return cur + (target - cur) * (1.0 - math.exp(-dt / max(1e-3, tau)))
 
 
+PLAYER_BUFFER = 65536          # bytes: 16384 frames, 0.37 s
+_coreaudio = []
+
+
+def output_device():
+    """The default output device's CoreAudio id, or None (not macOS, or the
+    query failed). SoX `play` binds to the default device when it starts and
+    stays there, so the mixer restarts it when this changes."""
+    try:
+        if not _coreaudio:
+            import ctypes
+            import ctypes.util
+            lib = ctypes.util.find_library("CoreAudio")
+            _coreaudio.append(ctypes.CDLL(lib) if lib else None)
+        lib = _coreaudio[0]
+        if lib is None:
+            return None
+        import ctypes
+
+        class _Addr(ctypes.Structure):
+            _fields_ = [("sel", ctypes.c_uint32), ("scope", ctypes.c_uint32), ("elem", ctypes.c_uint32)]
+        addr = _Addr(0x644F7574, 0x676C6F62, 0)            # 'dOut', 'glob', main element
+        dev, size = ctypes.c_uint32(0), ctypes.c_uint32(4)
+        if lib.AudioObjectGetPropertyData(ctypes.c_uint32(1), ctypes.byref(addr), 0, None,
+                                          ctypes.byref(size), ctypes.byref(dev)) != 0:
+            return None
+        return int(dev.value)
+    except Exception:
+        return None
+
+
 def open_player():
-    """One long-running SoX `play` reading 16-bit stereo PCM from stdin."""
+    """One long-running SoX `play` reading 16-bit stereo PCM from stdin. Its
+    buffer is PLAYER_BUFFER bytes: SoX's default (8 KB, 46 ms) underruns,
+    with an audible crackle, whenever the machine is busy for longer than
+    that; the bed does not mind the extra latency."""
     exe = shutil.which("play") or "/opt/homebrew/bin/play"
     return subprocess.Popen(
-        [exe, "-q", "-t", "raw", "-r", str(SR), "-e", "signed-integer", "-b", "16",
+        [exe, "-q", "--buffer", str(PLAYER_BUFFER), "-t", "raw", "-r", str(SR), "-e", "signed-integer", "-b", "16",
          "-c", "2", "-"],
         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -917,7 +1098,8 @@ class Bed:
     render thread fills the stem cache; signals() is read once per tick."""
 
     def __init__(self, signals=None, *, load_config=config_store.load,
-                 player=open_player, clock=time.time, log=None, names=None, weather=None):
+                 player=open_player, clock=time.time, log=None, names=None, weather=None,
+                 device=output_device):
         self.signals = signals or (lambda: {})
         self.load_config = load_config
         self.player = player
@@ -944,6 +1126,8 @@ class Bed:
         self.focus = {"focus": False, "busy_since": None, "calm_since": None}
         self.stop_flag = False
         self.retry_at = 0.0
+        self.device = device            # () -> default output device id, or None
+        self.proc_device = None         # the device the player started on
 
     # ----- stems -----
 
@@ -995,6 +1179,12 @@ class Bed:
         self.master_target = (s["gain"] * room_state.master(None, cfg)) if on else 0.0
         if not on and self.master < 1e-3:
             return False                                  # idle: no decks, no player
+        if self.proc is not None:
+            dev = self.device()
+            if dev is not None and self.proc_device is not None and dev != self.proc_device:
+                self.log(f"bed: output device changed ({self.proc_device} -> {dev}); restarting the player")
+                self._close()
+                self.retry_at = 0.0
         fams, overrides = self._families()
         sig = self.signals() or {}
         self.focus = focus_step(self.focus, sig.get("intensity", 0.0), now)
@@ -1027,7 +1217,7 @@ class Bed:
             deck.weight = _ramp(deck.weight, deck.target, dt, TAU_DECK_S, TAU_DECK_S)
             for name, lay in deck.layers.items():
                 key = (deck.family, name, None if name in CHORDLESS else self.chord, deck.bpm,
-                       deck.style, self.key_pc if deck.style in ("lofi", "village", "pulse") else 9)
+                       deck.style, self.key_pc if deck.style in KEYED_STYLES else 9)
                 if key != lay.key:
                     stem = self._want(key)
                     if stem is not None:
@@ -1126,6 +1316,7 @@ class Bed:
             if self.clock() < self.retry_at:
                 return
             try:
+                self.proc_device = self.device()
                 self.proc = self.player()
                 self.log("bed: player started")
             except Exception as e:
@@ -1147,8 +1338,12 @@ class Bed:
                 pass
             try:
                 self.proc.terminate()
+                self.proc.wait(timeout=1.0)
             except Exception:
-                pass
+                try:
+                    self.proc.kill()      # a player stuck in CoreAudio ignores SIGTERM
+                except Exception:
+                    pass
             self.proc = None
 
     def write_status(self):

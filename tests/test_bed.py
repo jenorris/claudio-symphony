@@ -197,6 +197,30 @@ class MixerTests(unittest.TestCase):
         self.assertEqual(len(self.procs), 2)
 
 
+class DeviceTests(MixerTests):
+    def test_a_new_default_output_device_restarts_the_player(self):
+        dev = [98]
+        self.bed.device = lambda: dev[0]
+        self.settle(2.0)
+        self.assertEqual(len(self.procs), 1)
+        self.settle(2.0)
+        self.assertEqual(len(self.procs), 1)                  # same device: keep playing
+        dev[0] = 61                                           # headphones plugged in
+        self.settle(1.0)
+        self.assertTrue(self.procs[0].closed)
+        self.assertEqual(len(self.procs), 2)
+        self.assertEqual(self.bed.proc_device, 61)
+
+    def test_unknown_device_never_restarts(self):
+        self.bed.device = lambda: None
+        self.settle(3.0)
+        self.assertEqual(len(self.procs), 1)
+
+    def test_the_real_query_answers_on_macos(self):
+        dev = bed.output_device()
+        self.assertTrue(dev is None or isinstance(dev, int))
+
+
 class SettingsTests(unittest.TestCase):
     def test_off_by_default_and_clamped(self):
         self.assertEqual(bed.settings({}), {"enabled": False, "gain": 0.5, "style": "ambient"})
@@ -209,7 +233,7 @@ class SettingsTests(unittest.TestCase):
 class LofiTests(unittest.TestCase):
     def test_auto_plays_lofi_evenings_and_nights(self):
         self.assertEqual({p: bed.style_for(p, "auto") for p in daypart.PROFILES},
-                         {"morning": "village", "midday": "village", "afternoon": "ambient",
+                         {"morning": "village", "midday": "cafe", "afternoon": "ambient",
                           "evening": "lofi", "night": "lofi"})
         self.assertEqual(bed.style_for("night", "ambient"), "ambient")
         self.assertEqual(bed.style_for("morning", "lofi"), "lofi")
@@ -322,6 +346,58 @@ class VillageTests(unittest.TestCase):
         self.assertEqual(bed.levels(0.8, waiting=1)["beat"], 0.0)
 
 
+class CafeTests(unittest.TestCase):
+    def test_melody_moves_through_colour_tones_and_lands_on_the_9th_or_3rd(self):
+        for chord in (A, E, (11, (2, 6, 11))):
+            colour = {m % 12 for m in bed.lofi_chord(chord, 9)}
+            for seed in range(6):
+                mel = bed.cafe_melody(chord, 9, seed)
+                self.assertEqual(len(mel), 8)                         # two phrases of four
+                self.assertTrue(all(m % 12 in colour and 69 <= m <= 88 for _, m, _ in mel))
+                self.assertTrue(all(length >= 1 for _, _, length in mel))
+                self.assertIn(mel[-1][1] % 12, {(chord[0] + 2) % 12, bed.lofi_chord(chord, 9)[0] % 12})
+                off = [i for i, _, _ in mel if i % 2]
+                self.assertGreaterEqual(len(off), 2, "bossa melodies sit off the beat")
+                end1 = mel[3][0] + mel[3][2]
+                self.assertLess(end1, 16, "the first phrase breathes before the second")
+
+    def test_guitar_and_rim_play_the_bossa_clave(self):
+        bpm = 120
+        n = bed.loop_frames(bpm)
+        eighth = n // bed.BEATS // 2
+        for layer in ("motion", "beat"):
+            stem = bed.render_stem("keys", layer, None if layer in bed.CHORDLESS else A, bpm, "cafe", 9)
+            frame = int(0.01 * bed.SR)                                # 10 ms energy frames
+            x = stem.astype(np.float64).sum(axis=1)
+            env = np.sqrt(np.mean(x[:len(x) // frame * frame].reshape(-1, frame) ** 2, axis=1))
+            flux = np.maximum(0.0, np.diff(env, prepend=env[-1]))   # attacks, not ringing
+            hits = [float(flux[max(0, i * eighth // frame - 1):i * eighth // frame + 6].sum())
+                    for i in range(32)]
+            clave = {r * 16 + c for r in range(2) for c in bed.CAFE["clave8"]}
+            on = np.mean([hits[i] for i in clave])
+            off = np.mean([hits[i] for i in range(32) if i not in clave and i % 2])
+            self.assertGreater(on, off * 1.5, layer)
+
+    def test_stems_loop_follow_the_key_and_keep_level(self):
+        self.assertIn("cafe", bed.KEYED_STYLES)
+        self.assertEqual(bed.deck_bpm("midday", "cafe"), 126)
+        self.assertEqual(bed.CAFE["lead"]["air"], "flute")
+        for layer in bed.STYLE_LAYERS["cafe"]:
+            chord = None if layer in bed.CHORDLESS else A
+            stem = bed.render_stem("air", layer, chord, 112, "cafe", 9)
+            self.assertEqual(len(stem), bed.loop_frames(112))
+            self.assertAlmostEqual(float(np.abs(stem).max()), bed.STEM_PEAK, places=3)
+            x = stem.astype(np.float64)                             # the seam step vs its neighbours
+            near = max(np.abs(np.diff(x[-9:], axis=0)).max(), np.abs(np.diff(x[:9], axis=0)).max())
+            self.assertLessEqual(float(np.abs(x[0] - x[-1]).max()), max(near * 1.5, 0.02), layer)
+
+    def test_brushes_keep_a_soft_floor_and_stop_for_you(self):
+        floor = bed.BEAT_FLOOR["cafe"]
+        self.assertLess(floor, bed.BEAT_FLOOR["lofi"])
+        self.assertAlmostEqual(bed.levels(0.0, beat_floor=floor)["beat"], floor)
+        self.assertEqual(bed.levels(0.9, waiting=1, beat_floor=floor)["beat"], 0.0)
+
+
 class PulseTests(unittest.TestCase):
     def test_the_cell_and_its_twin_repeat_every_bar(self):
         n = bed.loop_frames(104)
@@ -389,6 +465,16 @@ class StyleMixerTests(MixerTests):
         (deck,) = self.bed.decks.values()
         self.assertEqual((deck.style, deck.bpm), ("village", 96))
         self.assertIn(deck.family, ("bells", "air"))
+
+    def test_auto_at_midday_plays_cafe(self):
+        self.cfg["bed"]["style"] = "auto"
+        self.t[0] = time.mktime((2026, 4, 10, 12, 30, 0, 0, 0, -1))
+        self.settle()
+        (deck,) = self.bed.decks.values()
+        self.assertEqual((deck.style, deck.bpm), ("cafe", 126))
+        self.assertEqual(set(deck.layers), set(bed.STYLE_LAYERS["cafe"]))
+        self.assertTrue(all(l.stem is not None for l in deck.layers.values()))
+        self.assertLess(float(np.abs(self.bed.mix_block()).max()), 1.0)
 
     def test_a_long_busy_stretch_crossfades_auto_into_pulse_and_back(self):
         self.cfg["bed"]["style"] = "auto"

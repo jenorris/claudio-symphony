@@ -289,11 +289,12 @@ Each family renders four seamless loops for the live chord. A loop is 4 bars (16
 
 ### Styles
 
-`bed.style` picks the sound: `ambient` (the layers above), `lofi`, `village`, `pulse`, or `auto`. Auto follows the day, and switches to pulse for deep focus (see [Focus mode](#focus-mode)):
+`bed.style` picks the sound: `ambient` (the layers above), `lofi`, `village`, `pulse`, `cafe`, or `auto`. Auto follows the day, and switches to pulse for deep focus (see [Focus mode](#focus-mode)):
 
 | Part | Auto style |
 |---|---|
-| morning, midday | village |
+| morning | village |
+| midday | cafe |
 | afternoon | ambient |
 | evening, night | lofi |
 
@@ -350,6 +351,23 @@ Pulse is minimalist music for deep focus, in the tradition of phase music: no tu
 | The cell | its rhythm is fixed per family, so the phasing keeps its shape when the chord changes; its five pitches are the chord tones plus the 9th and 6th, MIDI 64–79 |
 | Phasing | the twin holds each offset for 3 loops (about 28 s), then crossfades to the next 16th over 1 loop; after 16 steps (about 10 minutes) it is back in unison. The offsets are whole 16ths, read at integer positions, so the pitch never bends |
 | Level | trim 0.8: it measured 1.7 dB hotter than ambient, and focus music should sit just under the rest |
+
+Cafe is bossa nova, the sound of a coffee shop at lunch: straight 8ths (bossa is not swung), jazz colour in every chord, and a groove carried by the guitar rather than the drums.
+
+| Layer | What it plays |
+|---|---|
+| motion | a nylon-string guitar comping the bossa clave (8ths 1, 4, 7 of the first bar, 3 and 5 of the second), each chord a quick low-to-high roll of the rootless 3rd, 5th, 7th and 9th (`lofi_chord`), damped after a third of a second; panned left |
+| bass | an upright on root and fifth, with the bossa pickups: root on 1, fifth on the "and" of 2 and on 3, root on the "and" of 4 |
+| pad | the 7th chord held softly under everything, with the root below |
+| sparkle | the melody: two phrases of four long, syncopated notes that mostly step down through the chord's colour tones; the first breathes before the second, which lands on the 9th or the 3rd. Vibraphone for wood, bells and sparse, flute for air and strings, Rhodes for keys |
+| beat | brushes on every beat (sharper on 2 and 4) and a cross-stick rim click on the clave |
+
+| Cafe setting (`bed.CAFE`) | Value |
+|---|---|
+| Tempo | morning 120, midday 126, afternoon 122, evening 112, night 104 bpm |
+| Tone | a gentle 6 kHz low-pass and a small room. Its reverb tail is level-matched to the dry signal (`_room`), so the guitar keeps its attack |
+| Drums | a soft floor (`BEAT_FLOOR` 0.3, under lofi's 0.45) that swells with the work and stops while a session waits on you |
+| Level | trim 1.0: it measured level with ambient |
 
 ### Focus mode
 
@@ -414,7 +432,7 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 |---|---|---|
 | `enabled` | `false` | play the bed (`claudio bed on` / `off`) |
 | `gain` | 0.5 | bed level under the master volume (`claudio bed gain 0.6`) |
-| `style` | `ambient` | `ambient`, `lofi`, `village`, `pulse` or `auto` (`claudio bed style auto`) |
+| `style` | `ambient` | `ambient`, `lofi`, `village`, `pulse`, `cafe` or `auto` (`claudio bed style auto`) |
 | `weather.enabled` | `false` | rain, snow and temperature (`claudio weather on`; see [Weather](#weather)) |
 
 `claudio bed status` shows the style, the chord, each deck's style, family, tempo and blend weight, and each layer's level.
@@ -443,6 +461,9 @@ The bed's level is `bed.gain` (default 0.5) × the master volume. Mute fades it 
 | Pulse before the trim, gain 0.6 | busy −22.0 against ambient's −23.7 |
 | Pulse with the trim (0.8) | calm −34.3, working −26.8, busy −23.9, waiting −28.1, long quiet −34.3 |
 | Pulse render time, all four layers of one family | 0.55–0.58 s |
+| Cafe render time, all five layers of one family | 0.02–0.06 s each |
+| Cafe, midday, gain 0.6 | calm −32.5, working −25.6, busy −23.4, waiting −26.7, long quiet −32.4 dBFS RMS; ambient busy at midday is −23.5 |
+| Cafe guitar before `_room` | no distinct attacks: the unnormalised reverb tail swamped the plucks (a test of attacks on the clave failed) |
 | Weather render time | rain 0.15 s (20 s loop), snow 0.26 s (36 s loop) |
 | Weather loop seams | the wrap step is below the 99th-percentile inner step for both textures |
 | Lofi at night, gain 0.6, busy: dry / rain (wet 0.75) / snow (0.7) | −23.9 / −24.0 / −23.8 dBFS RMS: the texture replaces what the softer drums give up |
@@ -509,7 +530,12 @@ A note's linear level is the product of:
 voice gain × master × event level × role level × phrase × 10^(pressure/20) × NOTE_MAKEUP
 ```
 
-clamped to 1.0 at the player. The samples peak near full scale, so the clamp means a single note never clips.
+then given headroom at the player (`room_state.note_gain`), and clamped to 1.0:
+
+- **Loudness trim.** Samples share a peak (about 0.8) but not a loudness. The loudest 400 ms of the median sample sits at −12 dB RMS, but long, sustained samples reach −6.7 dB. A note whose sample is louder than −12 dB is turned down by the difference (never up), so loud, long tones sit with the rest.
+- **Peak ceiling.** No note peaks above 0.6 (−4.4 dBFS), leaving room for the bed and a second note on the same output.
+
+Each sample is measured once and the result is cached by path and modification time (`sample-stats.json` in the cache directory). Over the 1,773 rendered samples the median note is unchanged; the loudest long tones come down 5.3 dB.
 
 | Factor | Source | Typical |
 |---|---|---|
@@ -520,6 +546,7 @@ clamped to 1.0 at the player. The samples peak near full scale, so the clamp mea
 | phrase | motif position | 0.92–1.08 |
 | pressure | −0.5 dB per note the rate limit swallowed, down to −3 dB | 0 to −3 dB |
 | `NOTE_MAKEUP` | `room_state.py` | 2.0 (+6 dB) |
+| loudness trim, peak ceiling | `NOTE_LOUD_REF_DB`, `NOTE_PEAK_CEILING` (`room_state.py`) | 0 dB for most notes; down to −5.3 dB for the loudest long tones; peak ≤ −4.4 dBFS |
 
 | Event | Level | Busy room (> 30 notes/min) |
 |---|---|---|
@@ -569,7 +596,7 @@ Net: about +6 dB on turns and alerts, and +8 to +10 dB on tool events.
 | `weather.py`, `bed.py` | `CODES`, `TEMP_MID_C`, `TEMP_SPAN_C`; `TILT`, `WX_TAU_S` | how conditions become a mood, and how far and fast the bed follows it |
 | `config.json` | `otel.working.page_*` | when and how insistently a waiting session pages (see [Paging](#paging)) |
 | `daypart.py` | `PARTS`, `PROFILES` | the hours, and each part's colour |
-| `room_state.py` | `NOTE_MAKEUP` | the global level lift for voice notes |
+| `room_state.py` | `NOTE_MAKEUP`, `NOTE_LOUD_REF_DB`, `NOTE_PEAK_CEILING` | the global level lift for voice notes, and their headroom |
 
 > [!NOTE]
 > The receiver loads code at start. After you edit a module, restart it: `launchctl kickstart -k gui/$(id -u)/com.claudio-symphony.otel` (macOS login service) or `claudio otel start`.
