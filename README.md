@@ -37,8 +37,8 @@ The day parts follow your local sunrise and sunset. With weather on, rain and sn
 ## Quick start
 
 ```bash
-uv tool install git+https://github.com/jenorris/claudio-symphony.git   # installs numpy
-# or: pipx install git+https://github.com/jenorris/claudio-symphony.git
+uv tool install git+https://github.com/jenorris/roomtone.git   # installs numpy
+# or: pipx install git+https://github.com/jenorris/roomtone.git
 roomtone setup              # render the sample library once (a few minutes)
 roomtone otel install       # run the receiver as a macOS login service
 roomtone bed on             # optional: the backing track (needs SoX: brew install sox)
@@ -166,7 +166,7 @@ Pitch selection, in order: a conductor motif or cadence when one is due, else a 
 ## Development
 
 ```bash
-git clone https://github.com/jenorris/claudio-symphony.git roomtone && cd roomtone
+git clone https://github.com/jenorris/roomtone.git && cd roomtone
 python3 -m unittest discover -s tests      # about 390 tests, under a minute
 ./bin/roomtone help
 ```

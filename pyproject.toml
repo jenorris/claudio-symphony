@@ -29,9 +29,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/jenorris/claudio-symphony"
-Repository = "https://github.com/jenorris/claudio-symphony"
-Issues = "https://github.com/jenorris/claudio-symphony/issues"
+Homepage = "https://github.com/jenorris/roomtone"
+Repository = "https://github.com/jenorris/roomtone"
+Issues = "https://github.com/jenorris/roomtone/issues"
 
 [project.scripts]
 roomtone = "roomtone.cli:entrypoint"

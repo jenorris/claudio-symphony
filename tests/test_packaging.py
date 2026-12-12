@@ -33,8 +33,8 @@ class PackagingTests(unittest.TestCase):
 
     def test_readme_documents_isolated_tool_installation(self):
         readme = (ROOT / "README.md").read_text()
-        self.assertIn("uv tool install git+https://github.com/jenorris/claudio-symphony.git", readme)
-        self.assertIn("pipx install git+https://github.com/jenorris/claudio-symphony.git", readme)
+        self.assertIn("uv tool install git+https://github.com/jenorris/roomtone.git", readme)
+        self.assertIn("pipx install git+https://github.com/jenorris/roomtone.git", readme)
 
 
 if __name__ == "__main__":
